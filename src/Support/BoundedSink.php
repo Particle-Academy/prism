@@ -12,10 +12,13 @@ use RuntimeException;
  * deadline.
  *
  * It is a PHP stream wrapper, so the HTTP client (and Laravel's HTTP fake)
- * can write to it as an ordinary resource. A refused write throws, which stops
- * the transfer at once under curl and Guzzle's stream handler, whatever the
- * guzzlehttp/psr7 version; the reason is kept for the caller to read with
- * refusal().
+ * can write to it as an ordinary resource. The first refused write writes
+ * nothing and returns 0, which stops the transfer at once under curl (a short
+ * write aborts it, on Guzzle 7 and 8) and under Guzzle's stream handler. Any
+ * later write throws, so a writer that ignores a short write still stops. An
+ * exception on the first refusal would not do: inside Guzzle 7's curl write
+ * callback it does not abort the transfer. The reason is kept for the caller
+ * to read with refusal().
  *
  * @internal
  */
@@ -43,6 +46,8 @@ class BoundedSink
     private ?StreamDeadline $deadline = null;
 
     private int $written = 0;
+
+    private bool $refused = false;
 
     /**
      * Open a sink capped at $maxBytes and bounded by $deadline.
@@ -168,12 +173,18 @@ class BoundedSink
         $this->buffer = null;
     }
 
-    protected function refuse(string $reason): never
+    protected function refuse(string $reason): int
     {
         if (isset(self::$sinks[$this->id]) && self::$sinks[$this->id]['refused'] === null) {
             self::$sinks[$this->id]['refused'] = $reason;
         }
 
-        throw new RuntimeException('The response sink refused the body ('.$reason.').');
+        if ($this->refused) {
+            throw new RuntimeException('The response sink refused the body ('.$reason.').');
+        }
+
+        $this->refused = true;
+
+        return 0;
     }
 }
