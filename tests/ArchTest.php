@@ -1,5 +1,7 @@
 <?php
 
+use Prism\Prism\ValueObjects\Media\Media;
+
 describe('Arch presets', function (): void {
     arch('Security preset')->preset()->security();
     arch('PHP preset')->preset()->php();
@@ -18,4 +20,30 @@ describe('Custom relaxed preset', function (): void {
         ->classes()
         ->not
         ->toHavePrivateMethods();
+});
+
+it('lets no class in src/ override the guarded media fetch seams', function (): void {
+    $seams = ['assertPublicUrl', 'guardedClient', 'curlOptions', 'idleLimitSeconds', 'curlAvailable', 'guardedRequest'];
+    $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(dirname(__DIR__).'/src'));
+    $checked = 0;
+
+    foreach ($files as $file) {
+        if (! $file->isFile() || $file->getExtension() !== 'php') {
+            continue;
+        }
+        $relative = substr($file->getPathname(), strlen(dirname(__DIR__).'/src/'));
+        $class = 'Prism'.chr(92).'Prism'.chr(92).str_replace(['/', chr(92), '.php'], [chr(92), chr(92), ''], $relative);
+
+        if (! class_exists($class) || ! is_subclass_of($class, Media::class)) {
+            continue;
+        }
+
+        foreach ($seams as $seam) {
+            expect((new ReflectionMethod($class, $seam))->getDeclaringClass()->getName())
+                ->toBe(Media::class, "{$class} overrides {$seam}");
+        }
+        $checked++;
+    }
+
+    expect($checked)->toBeGreaterThan(0);
 });

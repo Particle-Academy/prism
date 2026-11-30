@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use GuzzleHttp\Handler\StreamHandler;
 use GuzzleHttp\Promise\Create;
 use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Psr7\Response as Psr7Response;
@@ -386,41 +385,72 @@ class LoopbackFetchImage extends Image
     }
 }
 
-/** The same, forced onto Guzzle's PHP stream handler (no curl). */
-class LoopbackStreamHandlerImage extends LoopbackFetchImage
+/** The same, as where ext-curl is not loaded. */
+class LoopbackNoCurlImage extends LoopbackFetchImage
 {
-    protected function guardedClient(): PendingRequest
+    protected function curlAvailable(): bool
     {
-        return parent::guardedClient()->setHandler(new StreamHandler);
-    }
-
-    // Guzzle 8's stream handler refuses curl options, as it would where
-    // ext-curl is not loaded.
-    protected function curlOptions(int $idleSeconds): array
-    {
-        return [];
+        return false;
     }
 }
 
-it('stops fetchPublicUrlContent at the byte cap and the deadline on the Guzzle stream handler too', function (string $limit): void {
-    config()->set('prism.stream_deadline', $limit === 'deadline' ? 1 : 30);
-    $server = startFollowupServer('trickle');
-    $started = hrtime(true);
+it('refuses to fetch an untrusted URL without ext-curl, before any request', function (): void {
+    Http::fake();
+
     $caught = null;
     try {
-        LoopbackStreamHandlerImage::fromUrl($server['url'])->fetchPublicUrlContent(maxBytes: $limit === 'cap' ? 64 : 32 * 1024 * 1024);
+        LoopbackNoCurlImage::fromUrl('http://127.0.0.1:9/picture.png?sig=secret-signature')->fetchPublicUrlContent();
     } catch (Throwable $exception) {
         $caught = $exception;
-    } finally {
-        ($server['stop'])();
     }
-    $seconds = (hrtime(true) - $started) / 1e9;
 
-    $limit === 'cap'
-        ? expect($caught)->toBeInstanceOf(PrismUrlRefused::class, $caught instanceof Throwable ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')->and($caught->code())->toBe('media_too_large')
-        : expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class, $caught instanceof Throwable ? $caught::class.': '.$caught->getMessage() : 'nothing thrown');
-    expect($seconds)->toBeLessThan(1.0 + 1.0);
-})->with(['cap', 'deadline']);
+    expect($caught)->toBeInstanceOf(PrismException::class, $caught instanceof Throwable ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
+        ->and($caught->getMessage())->toContain('curl')
+        ->and($caught->getMessage())->not->toContain('secret-signature');
+    Http::assertNothingSent();
+});
+
+it('caps a sink, refuses a write past the cap, and throws on the write after', function (): void {
+    [$sink, $id] = Prism\Prism\Support\BoundedSink::open(4, null);
+
+    try {
+        expect(fwrite($sink, 'abc'))->toBe(3)
+            ->and(fwrite($sink, 'def'))->toBe(0)
+            ->and(Prism\Prism\Support\BoundedSink::refusal($id))->toBe(Prism\Prism\Support\BoundedSink::REFUSED_SIZE)
+            ->and(fn (): int|false => fwrite($sink, 'g'))->toThrow(RuntimeException::class);
+        rewind($sink);
+        expect(stream_get_contents($sink))->toBe('abc');
+    } finally {
+        Prism\Prism\Support\BoundedSink::release($id);
+        fclose($sink);
+    }
+});
+
+it('refuses a sink write past its deadline, and a discarded sink takes nothing', function (): void {
+    $now = 0.0;
+    StreamDeadline::useClock(function () use (&$now): float {
+        return $now;
+    });
+    [$late, $lateId] = Prism\Prism\Support\BoundedSink::open(1024, StreamDeadline::fromOptions([StreamDeadline::OPTION => 5]));
+    [$dropped, $droppedId] = Prism\Prism\Support\BoundedSink::open(1024, null);
+
+    try {
+        expect(fwrite($late, 'ok'))->toBe(2);
+        $now = 6.0;
+        expect(fwrite($late, 'late'))->toBe(0)
+            ->and(Prism\Prism\Support\BoundedSink::refusal($lateId))->toBe(Prism\Prism\Support\BoundedSink::REFUSED_DEADLINE);
+
+        Prism\Prism\Support\BoundedSink::discard($droppedId);
+        expect(fwrite($dropped, 'body'))->toBe(0)
+            ->and(Prism\Prism\Support\BoundedSink::refusal($droppedId))->toBe(Prism\Prism\Support\BoundedSink::REFUSED_DISCARDED)
+            ->and(Prism\Prism\Support\BoundedSink::written($droppedId))->toBe(0);
+    } finally {
+        Prism\Prism\Support\BoundedSink::release($lateId);
+        Prism\Prism\Support\BoundedSink::release($droppedId);
+        fclose($late);
+        fclose($dropped);
+    }
+});
 
 /** @return array{0: ?Throwable, 1: float} */
 function fetchOverLoopback(string $mode, string $suffix = '', int $maxBytes = 32 * 1024 * 1024): array
