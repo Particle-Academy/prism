@@ -111,7 +111,12 @@ it('lowers a longer or missing per-read timeout to the deadline, and leaves the 
     'no timeout' => [['stream' => true, 'timeout' => 0, StreamDeadline::OPTION => 60], ['timeout' => 60.0, 'read_timeout' => 60.0]],
     'timeout unset' => [['stream' => true, StreamDeadline::OPTION => 60], ['timeout' => 60.0, 'read_timeout' => 60.0]],
     'long deadline, timeout unset' => [['stream' => true, StreamDeadline::OPTION => 300], ['timeout' => 300.0, 'read_timeout' => 60.0]],
-    'short deadline' => [['stream' => true, 'timeout' => 5, StreamDeadline::OPTION => 0.5], ['timeout' => 0.5, 'read_timeout' => 0.5]],
+    // A read_timeout Prism sets is rounded up to whole seconds: Guzzle 7
+    // scales the fraction of a read_timeout ten times too short.
+    'short deadline' => [['stream' => true, 'timeout' => 5, StreamDeadline::OPTION => 0.5], ['timeout' => 0.5, 'read_timeout' => 1.0]],
+    'fractional deadline' => [['stream' => true, 'timeout' => 30, StreamDeadline::OPTION => 2.5], ['timeout' => 2.5, 'read_timeout' => 3.0]],
+    'fractional timeout' => [['stream' => true, 'timeout' => 7.2, StreamDeadline::OPTION => 60], ['timeout' => 7.2, 'read_timeout' => 8.0]],
+    'fractional read_timeout above the deadline' => [['stream' => true, 'timeout' => 30, 'read_timeout' => 90, StreamDeadline::OPTION => 45.5], ['read_timeout' => 46.0]],
     'read_timeout above the deadline' => [['stream' => true, 'timeout' => 30, 'read_timeout' => 900, StreamDeadline::OPTION => 60], ['read_timeout' => 60.0]],
     'read_timeout below the deadline' => [['stream' => true, 'timeout' => 30, 'read_timeout' => 20, StreamDeadline::OPTION => 60], ['read_timeout' => 20]],
     'read_timeout zero' => [['stream' => true, 'timeout' => 30, 'read_timeout' => 0, StreamDeadline::OPTION => 60], ['read_timeout' => 30.0]],
@@ -184,6 +189,67 @@ it('closes the body of every redirect hop in a guarded media fetch', function ()
     Image::fromUrl('https://media.example/start.png')->fetchPublicUrlContent();
 
     expect($hop->closed)->toBeTrue();
+});
+
+/** A body whose read fails, after the deadline, with a message naming a signed URL. */
+function signedUrlFailureBody(): NeverStream
+{
+    $body = new class extends NeverStream
+    {
+        public float $now = 0.0;
+
+        public function read(int $length): string
+        {
+            $this->now = 1000.0;
+
+            throw new RuntimeException('Unable to read from https://cdn.example/clip?X-Amz-Signature=secret-signature');
+        }
+    };
+    StreamDeadline::useClock(fn (): float => $body->now);
+
+    return $body;
+}
+
+it('drops the transport failure from a Replicate download deadline, so no signed URL rides along', function (): void {
+    config()->set('prism.providers.replicate.api_key', 'fake-key');
+    $body = signedUrlFailureBody();
+    Http::fake([
+        'https://api.replicate.com/v1/predictions' => Http::response(['id' => 'p1', 'status' => 'succeeded', 'output' => 'https://replicate.delivery/clip'], 201),
+        'replicate.delivery/*' => fn (): PromiseInterface => Create::promiseFor(new Psr7Response(200, [], $body)),
+    ]);
+
+    $caught = null;
+    try {
+        Prism::audio()->using('replicate', 'owned/tts')->withInput('Hello')->withVoice('v')->asAudio();
+    } catch (Throwable $exception) {
+        $caught = $exception;
+    }
+
+    expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($caught->getPrevious())->toBeNull()
+        ->and(json_encode($caught))->not->toContain('secret-signature');
+});
+
+it('drops the transport failure from a guarded media fetch deadline, so no signed URL rides along', function (): void {
+    app()->instance(HostResolver::class, new class implements HostResolver
+    {
+        public function resolve(string $host): array
+        {
+            return $host === 'media.example' ? ['93.184.216.34'] : [];
+        }
+    });
+    $body = signedUrlFailureBody();
+    Http::fake(['media.example/*' => fn (): PromiseInterface => Create::promiseFor(new Psr7Response(200, [], $body))]);
+
+    $caught = null;
+    try {
+        Image::fromUrl('https://media.example/picture.png')->fetchPublicUrlContent();
+    } catch (Throwable $exception) {
+        $caught = $exception;
+    }
+
+    expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($caught->getPrevious())->toBeNull();
 });
 
 it('refuses the clock seam outside unit tests', function (): void {
