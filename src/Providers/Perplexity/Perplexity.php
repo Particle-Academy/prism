@@ -87,7 +87,7 @@ class Perplexity extends Provider
         if ($configured !== null) {
             $callerTimeout = $request->clientOptions()['timeout'] ?? null;
             $callerTimeout = is_numeric($callerTimeout) && is_finite((float) $callerTimeout) && (float) $callerTimeout > 0 ? (float) $callerTimeout : 0.0;
-            $defaults[StreamDeadline::OPTION] = max($configured, (float) $timeout, $callerTimeout);
+            $defaults[StreamDeadline::OPTION] = min((float) StreamDeadline::MAXIMUM_SECONDS, max($configured, (float) $timeout, $callerTimeout));
         }
 
         return $this->client($request->clientOptions() + $defaults, $request->clientRetry());

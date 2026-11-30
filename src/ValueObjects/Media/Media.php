@@ -12,12 +12,15 @@ use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
 use Prism\Prism\Concerns\CopiesWithProviderOptions;
 use Prism\Prism\Concerns\HasProviderOptions;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
 use Prism\Prism\Exceptions\PrismUrlRefused;
 use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Support\BoundedSink;
 use Prism\Prism\Support\HostResolver;
 use Prism\Prism\Support\PublicUrl;
+use Psr\Http\Message\ResponseInterface;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -469,7 +472,7 @@ class Media implements Arrayable
 
         for ($hop = 0; $hop <= $maxRedirects; $hop++) {
             try {
-                PublicUrl::assert($url, $resolver);
+                $this->assertPublicUrl($url, $resolver);
             } catch (PrismUrlRefused $refused) {
                 // A refusal on a LATER hop is a different finding from one on
                 // the URL the caller passed: their input was fine and the
@@ -581,19 +584,26 @@ class Media implements Arrayable
      * One request of a guarded fetch, bounded in TOTAL by the stream deadline
      * (G-422) and in size by `$maxBytes`.
      *
-     * The body is not streamed: it is written to a BoundedSink, which refuses
-     * a write past the cap or past the deadline, and a refused write stops the
-     * transfer at once. With curl (the HTTP client's handler whenever ext-curl
-     * is loaded) the `timeout` is the total time of the whole request,
-     * including the wait for the headers. Without curl it limits each wait,
-     * and the sink still stops the body at the deadline. With the deadline off,
-     * a transfer slower than 1 byte a second for 30 seconds is stopped.
+     * - The body is not streamed. It is written to a BoundedSink, which refuses
+     *   a write past the cap or past the deadline, and a refused write stops
+     *   the transfer at once.
+     * - A declared Content-Length over the cap is refused when the headers
+     *   arrive, before any body is written.
+     * - With curl (the HTTP client's handler whenever ext-curl is loaded) the
+     *   `timeout` is the time left of the deadline for the whole request,
+     *   including the wait for the headers, and a transfer slower than 1 byte
+     *   a second for the idle limit (30 seconds, or the time left if shorter)
+     *   is stopped, with the deadline on or off. Without curl the `timeout`
+     *   limits each wait, and the sink still stops the body at the deadline.
      *
-     * A failure that the deadline or the cap explains is reported as that,
-     * without the transport failure, whose message can name the URL.
+     * A failure that the deadline or the cap explains is reported as that. Any
+     * other transport failure is reported as a PrismException naming the URL
+     * through safeUrl(), without the transport failure, whose message can
+     * contain the full URL.
      *
      * @throws PrismUrlRefused
      * @throws PrismStreamDeadlineExceededException
+     * @throws PrismException
      */
     protected function guardedRequest(string $url, float $startedAt, int $maxBytes): Response
     {
@@ -601,25 +611,50 @@ class Media implements Arrayable
         $this->enforceDeadline($deadline);
 
         [$sink, $id] = BoundedSink::open($maxBytes, $deadline);
-        $options = ['sink' => $sink];
+        $declared = null;
+        $options = [
+            'sink' => $sink,
+            'on_headers' => static function (ResponseInterface $response) use ($maxBytes, &$declared): void {
+                $length = $response->getHeaderLine('Content-Length');
+
+                if (preg_match('/^\d+$/', $length) === 1 && (int) $length > $maxBytes) {
+                    $declared = $length;
+
+                    throw new RuntimeException('The declared Content-Length is over the cap.');
+                }
+            },
+        ];
+        $idle = $this->idleLimitSeconds();
 
         if ($deadline instanceof StreamDeadline) {
             $remaining = max(StreamDeadline::MINIMUM_SECONDS, $deadline->seconds - $deadline->elapsed());
             $options['timeout'] = $remaining;
             $options['connect_timeout'] = min($remaining, 10.0);
-        } elseif (defined('CURLOPT_LOW_SPEED_LIMIT') && defined('CURLOPT_LOW_SPEED_TIME')) {
+            $idle = min($idle, max(1, (int) ceil($remaining)));
+        } else {
             $options['timeout'] = 0;
-            $options['curl'] = [constant('CURLOPT_LOW_SPEED_LIMIT') => 1, constant('CURLOPT_LOW_SPEED_TIME') => 30];
+        }
+
+        if (defined('CURLOPT_LOW_SPEED_LIMIT') && defined('CURLOPT_LOW_SPEED_TIME')) {
+            $options['curl'] = [constant('CURLOPT_LOW_SPEED_LIMIT') => 1, constant('CURLOPT_LOW_SPEED_TIME') => $idle];
         }
 
         try {
             /** @var Response $response */
             $response = Http::withoutRedirecting()->withOptions($options)->get($url);
         } catch (Throwable $failure) {
+            if ($declared !== null) {
+                throw new PrismUrlRefused('media_too_large', $this->safeUrl(markQuery: false).' declares '.$declared.' bytes, over the '.$maxBytes.'-byte cap.');
+            }
+
             $this->refuseBySink($id, $maxBytes, $deadline);
             $this->enforceDeadline($deadline);
 
-            throw $failure;
+            if ($failure instanceof PrismException) {
+                throw $failure;
+            }
+
+            throw new PrismException($this->safeUrl().' could not be fetched: the transfer failed.');
         } finally {
             $refusal = BoundedSink::refusal($id);
             BoundedSink::release($id);
@@ -632,6 +667,22 @@ class Media implements Arrayable
         $this->refuseBy($refusal, $maxBytes, $deadline);
 
         return $response;
+    }
+
+    /**
+     * The address check a guarded fetch applies to every URL it requests.
+     *
+     * @throws PrismUrlRefused
+     */
+    protected function assertPublicUrl(string $url, HostResolver $resolver): void
+    {
+        PublicUrl::assert($url, $resolver);
+    }
+
+    /** Seconds a guarded fetch may run below 1 byte a second before curl stops it. */
+    protected function idleLimitSeconds(): int
+    {
+        return 30;
     }
 
     /**
@@ -719,7 +770,7 @@ class Media implements Arrayable
      * "there was one, and it is not shown" is a different fact from "there was
      * none", and the difference matters when reading the failure.
      */
-    protected function safeUrl(): string
+    protected function safeUrl(bool $markQuery = true): string
     {
         $parts = parse_url((string) $this->url);
 
@@ -733,7 +784,7 @@ class Media implements Arrayable
             $parts['host'],
             isset($parts['port']) ? ':'.$parts['port'] : '',
             $parts['path'] ?? '',
-            isset($parts['query']) ? '?[redacted]' : '',
+            isset($parts['query']) && $markQuery ? '?[redacted]' : '',
         );
     }
 

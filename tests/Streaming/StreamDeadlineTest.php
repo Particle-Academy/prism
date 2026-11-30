@@ -241,7 +241,7 @@ it('gives a Perplexity deep-research stream at least its deep-research timeout',
     foreach ($config as $key => $value) {
         config()->set($key, $value);
     }
-    $body = new EndlessStream(": keep-alive\n\n", secondsPerLine: 1.0);
+    $body = new EndlessStream(": keep-alive\n\n", secondsPerLine: 50.0);
     fakeEndlessStream($body);
 
     $result = drainStream(Prism::text()

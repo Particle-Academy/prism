@@ -13,6 +13,7 @@ use Prism\Prism\Facades\Prism;
 use Prism\Prism\Providers\Azure\Azure;
 use Prism\Prism\Providers\Azure\Handlers\Stream;
 use Prism\Prism\Streaming\StreamDeadline;
+use Prism\Prism\Support\HostResolver;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
@@ -370,7 +371,7 @@ it('ends a guarded media fetch whose body keeps arriving at the deadline', funct
  */
 class LoopbackFetchImage extends Image
 {
-    protected function assertPublicUrl(string $url, Prism\Prism\Support\HostResolver $resolver): void
+    protected function assertPublicUrl(string $url, HostResolver $resolver): void
     {
         if (parse_url($url, PHP_URL_HOST) !== '127.0.0.1') {
             parent::assertPublicUrl($url, $resolver);
