@@ -361,3 +361,83 @@ it('ends a guarded media fetch whose body keeps arriving at the deadline', funct
         ->and($caught?->getPrevious())->toBeNull()
         ->and($seconds)->toBeLessThan(1.0 + 0.75);
 });
+
+/**
+ * The guarded fetch end to end, against a server on 127.0.0.1. The address
+ * check refuses loopback, as it must in production; this test-only subclass
+ * lets exactly 127.0.0.1 through and shortens the idle limit, and nothing
+ * else changes.
+ */
+class LoopbackFetchImage extends Image
+{
+    protected function assertPublicUrl(string $url, Prism\Prism\Support\HostResolver $resolver): void
+    {
+        if (parse_url($url, PHP_URL_HOST) !== '127.0.0.1') {
+            parent::assertPublicUrl($url, $resolver);
+        }
+    }
+
+    protected function idleLimitSeconds(): int
+    {
+        return 1;
+    }
+}
+
+/** @return array{0: ?Throwable, 1: float} */
+function fetchOverLoopback(string $mode, string $suffix = '', int $maxBytes = 32 * 1024 * 1024): array
+{
+    $server = startFollowupServer($mode);
+    $started = hrtime(true);
+    $caught = null;
+    try {
+        LoopbackFetchImage::fromUrl($server['url'].$suffix)->fetchPublicUrlContent(maxBytes: $maxBytes);
+    } catch (Throwable $exception) {
+        $caught = $exception;
+    } finally {
+        ($server['stop'])();
+    }
+
+    return [$caught, (hrtime(true) - $started) / 1e9];
+}
+
+it('bounds fetchPublicUrlContent in total when the server trickles its headers', function (): void {
+    config()->set('prism.stream_deadline', 1);
+
+    [$caught, $seconds] = fetchOverLoopback('trickleheaders');
+
+    expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
+        ->and($caught->getPrevious())->toBeNull()
+        ->and($seconds)->toBeLessThan(1.0 + 0.75);
+});
+
+it('stops fetchPublicUrlContent at its byte cap promptly', function (): void {
+    [$caught, $seconds] = fetchOverLoopback('trickle', maxBytes: 64);
+
+    expect($caught)->toBeInstanceOf(PrismUrlRefused::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
+        ->and($caught->code())->toBe('media_too_large')
+        ->and($seconds)->toBeLessThan(1.5);
+});
+
+it('stops a silent server at the idle limit when the deadline is off, without the transport failure', function (): void {
+    config()->set('prism.stream_deadline', 0);
+
+    [$caught, $seconds] = fetchOverLoopback('silent', '?sig=secret-signature');
+
+    expect($caught)->toBeInstanceOf(PrismException::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
+        ->and($caught->getPrevious())->toBeNull()
+        ->and($caught)->not->toBeInstanceOf(PrismUrlRefused::class)
+        ->and($caught->getMessage())->not->toContain('secret-signature')
+        // It waited for the 1 s idle limit, and not much longer.
+        ->and($seconds)->toBeGreaterThan(0.9)
+        ->and($seconds)->toBeLessThan(1.0 + 2.0);
+});
+
+it('refuses a declared Content-Length over the cap before the body, without the query', function (): void {
+    [$caught, $seconds] = fetchOverLoopback('biglength', '?sig=secret-signature', maxBytes: 1024 * 1024);
+
+    expect($caught)->toBeInstanceOf(PrismUrlRefused::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
+        ->and($caught->code())->toBe('media_too_large')
+        ->and($caught->getMessage())->not->toContain('?')
+        ->and($caught->getMessage())->not->toContain('secret-signature')
+        ->and($seconds)->toBeLessThan(1.5);
+});

@@ -12,13 +12,15 @@ declare(strict_types=1);
 //              to /hop1 and then /hop2; /hop2 trickles;
 //   trickleheaders - a status line, then one header line every 50 ms,
 //              never ending the headers;
+//   biglength - a 200 declaring a Content-Length of 1 GB, a few bytes of
+//              body, then the connection closes;
 //   status300, status305 - /stream answers that status with a Location of
 //              /final and an endless body, writing hop-closed.txt in the
 //              folder once the client closes it; /final trickles.
 // It gives up after 20 seconds, so it never outlives a test run.
 $folder = $argv[1] ?? '';
 $mode = $argv[2] ?? '';
-if (! is_dir($folder) || dirname((string) realpath($folder)) !== realpath(sys_get_temp_dir()) || ! str_starts_with(basename($folder), 'prism-deadline-') || ! in_array($mode, ['stall', 'trickle', 'silent', 'redirect', 'status300', 'status305', 'trickleheaders'], true)) {
+if (! is_dir($folder) || dirname((string) realpath($folder)) !== realpath(sys_get_temp_dir()) || ! str_starts_with(basename($folder), 'prism-deadline-') || ! in_array($mode, ['stall', 'trickle', 'silent', 'redirect', 'status300', 'status305', 'trickleheaders', 'biglength'], true)) {
     exit(2);
 }
 
@@ -57,11 +59,11 @@ while (microtime(true) < $giveUpAt) {
 
     $stream = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
 
-    if ($mode === 'trickleheaders') {
-        @fwrite($connection, 'HTTP/1.1 200 OK
-');
-        while (microtime(true) < $giveUpAt && @fwrite($connection, 'X-Pad: a
-') !== false) {
+    if ($mode === 'biglength') {
+        @fwrite($connection, "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 1000000000\r\nConnection: close\r\n\r\nshort");
+    } elseif ($mode === 'trickleheaders') {
+        @fwrite($connection, "HTTP/1.1 200 OK\r\n");
+        while (microtime(true) < $giveUpAt && @fwrite($connection, "X-Pad: a\r\n") !== false) {
             usleep(50_000);
         }
     } elseif ($mode === 'silent') {
@@ -74,12 +76,7 @@ while (microtime(true) < $giveUpAt) {
         $trickle($connection);
     } elseif (($mode === 'status300' || $mode === 'status305') && $path === '/stream') {
         $status = $mode === 'status300' ? '300 Multiple Choices' : '305 Use Proxy';
-        @fwrite($connection, "HTTP/1.1 {$status}
-Location: /final
-Content-Type: text/plain
-Connection: close
-
-");
+        @fwrite($connection, "HTTP/1.1 {$status}\r\nLocation: /final\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n");
         // Blocks once the client stops reading; fails once it closes.
         while (microtime(true) < $giveUpAt && @fwrite($connection, str_repeat('x', 8192)) !== false) {
             usleep(1_000);

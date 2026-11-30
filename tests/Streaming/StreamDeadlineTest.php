@@ -259,6 +259,8 @@ it('gives a Perplexity deep-research stream at least its deep-research timeout',
     'deep research, caller deadline' => ['sonar-deep-research', [], [StreamDeadline::OPTION => 50], 50.0],
     'deep research, longer caller timeout' => ['sonar-deep-research', [], ['timeout' => 1500], 1500.0],
     'deep research, shorter caller timeout' => ['sonar-deep-research', [], ['timeout' => 100], 600.0],
+    'deep research, huge caller timeout' => ['sonar-deep-research', [], ['timeout' => 1e9], 86400.0],
+    'deep research, huge deep-research timeout' => ['sonar-deep-research', ['prism.providers.perplexity.deep_research_timeout' => 1_000_000_000], [], 86400.0],
     'not deep research' => ['sonar', [], [], 300.0],
     'not deep research, longer caller timeout' => ['sonar', [], ['timeout' => 1500], 1500.0],
 ]);
