@@ -574,3 +574,31 @@ it('refuses a later redirect hop that points at a private address', function ():
     expect($caught)->toBeInstanceOf(PrismUrlRefused::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
         ->and($caught->code())->toBe('redirect_refused');
 });
+
+it('discards an endless 302 body and reaches the next hop promptly', function (): void {
+    $server = startFollowupServer('redirectendless');
+    $started = hrtime(true);
+    $caught = null;
+    $image = null;
+    try {
+        $image = LoopbackFetchImage::fromUrl($server['url'])->fetchPublicUrlContent(maxBytes: 1024);
+    } catch (Throwable $exception) {
+        $caught = $exception;
+    } finally {
+        ($server['stop'])();
+    }
+    $seconds = (hrtime(true) - $started) / 1e9;
+
+    expect($caught)->toBeNull($caught ? $caught::class.': '.$caught->getMessage() : '')
+        ->and($image?->rawContent())->toBe('final body')
+        ->and($seconds)->toBeLessThan(1.0);
+});
+
+it('refuses a redirect to a private address without either query in the message', function (): void {
+    [$caught] = fetchOverLoopback('redirectprivate', '?token=secret-source');
+
+    expect($caught)->toBeInstanceOf(PrismUrlRefused::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
+        ->and($caught->code())->toBe('redirect_refused')
+        ->and($caught->getMessage())->not->toContain('secret-source')
+        ->and($caught->getMessage())->not->toContain('secret-target');
+});
