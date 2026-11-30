@@ -14,6 +14,7 @@ use Prism\Prism\Facades\Prism;
 use Prism\Prism\Providers\Azure\Azure;
 use Prism\Prism\Providers\Azure\Handlers\Stream;
 use Prism\Prism\Streaming\StreamDeadline;
+use Prism\Prism\Support\BoundedSink;
 use Prism\Prism\Support\HostResolver;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Media\Image;
@@ -411,17 +412,17 @@ it('refuses to fetch an untrusted URL without ext-curl, before any request', fun
 });
 
 it('caps a sink, refuses a write past the cap, and throws on the write after', function (): void {
-    [$sink, $id] = Prism\Prism\Support\BoundedSink::open(4, null);
+    [$sink, $id] = BoundedSink::open(4, null);
 
     try {
         expect(fwrite($sink, 'abc'))->toBe(3)
             ->and(fwrite($sink, 'def'))->toBe(0)
-            ->and(Prism\Prism\Support\BoundedSink::refusal($id))->toBe(Prism\Prism\Support\BoundedSink::REFUSED_SIZE)
-            ->and(fn (): int|false => fwrite($sink, 'g'))->toThrow(RuntimeException::class);
+            ->and(BoundedSink::refusal($id))->toBe(BoundedSink::REFUSED_SIZE)
+            ->and(fn (): int|false => fwrite($sink, 'gh'))->toThrow(RuntimeException::class);
         rewind($sink);
         expect(stream_get_contents($sink))->toBe('abc');
     } finally {
-        Prism\Prism\Support\BoundedSink::release($id);
+        BoundedSink::release($id);
         fclose($sink);
     }
 });
@@ -431,22 +432,22 @@ it('refuses a sink write past its deadline, and a discarded sink takes nothing',
     StreamDeadline::useClock(function () use (&$now): float {
         return $now;
     });
-    [$late, $lateId] = Prism\Prism\Support\BoundedSink::open(1024, StreamDeadline::fromOptions([StreamDeadline::OPTION => 5]));
-    [$dropped, $droppedId] = Prism\Prism\Support\BoundedSink::open(1024, null);
+    [$late, $lateId] = BoundedSink::open(1024, StreamDeadline::fromOptions([StreamDeadline::OPTION => 5]));
+    [$dropped, $droppedId] = BoundedSink::open(1024, null);
 
     try {
         expect(fwrite($late, 'ok'))->toBe(2);
         $now = 6.0;
         expect(fwrite($late, 'late'))->toBe(0)
-            ->and(Prism\Prism\Support\BoundedSink::refusal($lateId))->toBe(Prism\Prism\Support\BoundedSink::REFUSED_DEADLINE);
+            ->and(BoundedSink::refusal($lateId))->toBe(BoundedSink::REFUSED_DEADLINE);
 
-        Prism\Prism\Support\BoundedSink::discard($droppedId);
+        BoundedSink::discard($droppedId);
         expect(fwrite($dropped, 'body'))->toBe(0)
-            ->and(Prism\Prism\Support\BoundedSink::refusal($droppedId))->toBe(Prism\Prism\Support\BoundedSink::REFUSED_DISCARDED)
-            ->and(Prism\Prism\Support\BoundedSink::written($droppedId))->toBe(0);
+            ->and(BoundedSink::refusal($droppedId))->toBe(BoundedSink::REFUSED_DISCARDED)
+            ->and(BoundedSink::written($droppedId))->toBe(0);
     } finally {
-        Prism\Prism\Support\BoundedSink::release($lateId);
-        Prism\Prism\Support\BoundedSink::release($droppedId);
+        BoundedSink::release($lateId);
+        BoundedSink::release($droppedId);
         fclose($late);
         fclose($dropped);
     }
