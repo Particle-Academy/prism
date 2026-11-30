@@ -44,7 +44,7 @@ $response = Prism::text()
     ->asText();
 ```
 
-For a streamed response, `timeout` limits connecting and the wait for the headers, and `read_timeout` limits each read. The total time a stream may take is its [stream deadline](/core-concepts/streaming-output#stream-deadline). `stream_deadline` reads `PRISM_STREAM_DEADLINE` and defaults to 300 seconds. A longer `timeout` passed to `withClientOptions()` raises the deadline for that request.
+For a streamed response, `timeout` limits connecting and the wait for the headers, and `read_timeout` limits each read. The total time a stream may take is its [stream deadline](/core-concepts/streaming-output#stream-deadline). `stream_deadline` reads `PRISM_STREAM_DEADLINE` and defaults to 300 seconds. A longer `timeout` passed to `withClientOptions()` raises the deadline for that request. `PRISM_REQUEST_TIMEOUT` does not, so set `PRISM_STREAM_DEADLINE` too if streams need more than 300 seconds.
 
 These client options configure the HTTP transport, not the provider's JSON body. Check [Azure streaming](/providers/azure#streaming) before relying on Laravel client settings for that provider's native v1 path. Explicit media fetches have their own behavior; the provider timeout is not a global limit for every operation in your application.
 

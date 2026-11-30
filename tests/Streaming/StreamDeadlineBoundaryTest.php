@@ -357,7 +357,7 @@ it('closes the body of a redirect the client will follow, and wraps one it will 
     'followed 302' => [['allow_redirects' => true], 302, true],
     'followed 307' => [['allow_redirects' => ['max' => 5]], 307, true],
     'redirects off' => [['allow_redirects' => false], 302, false],
-    'on_redirect callback reads it' => [['allow_redirects' => ['max' => 5, 'on_redirect' => fn () => null]], 302, false],
+    'on_redirect callback reads it' => [['allow_redirects' => ['max' => 5, 'on_redirect' => fn (): null => null]], 302, false],
     'not a followed status' => [['allow_redirects' => true], 304, false],
 ]);
 
@@ -456,7 +456,7 @@ it('drops the transport failure on the legacy Replicate stream host only', funct
     }
 
     expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
-        ->and($caught->getPrevious() !== null)->toBe($kept);
+        ->and($caught->getPrevious() instanceof Throwable)->toBe($kept);
 })->with([
     'legacy host' => ['https://stream.replicate.com/v1/files/abc', false],
     'current host' => ['https://streaming.api.replicate.com/v1/streams/abc', true],

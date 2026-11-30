@@ -462,6 +462,9 @@ class Media implements Arrayable
         $url = $this->url;
         $response = null;
 
+        // One stream deadline for the whole fetch, carried across the hops.
+        $startedAt = StreamDeadline::now();
+
         for ($hop = 0; $hop <= $maxRedirects; $hop++) {
             try {
                 PublicUrl::assert($url, $resolver);
@@ -479,7 +482,9 @@ class Media implements Arrayable
             }
 
             /** @var Response $response */
-            $response = Http::withoutRedirecting()->withMiddleware(StreamDeadline::middleware())->withOptions(['stream' => true])->get($url);
+            $response = Http::withoutRedirecting()->withMiddleware(StreamDeadline::middleware())
+                ->withOptions(['stream' => true, StreamDeadline::STARTED_AT_OPTION => $startedAt])
+                ->get($url);
 
             if (! $response->redirect()) {
                 break;

@@ -10,7 +10,9 @@ use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
+use RuntimeException;
 use Throwable;
+use WeakMap;
 
 /**
  * The total wall-clock deadline of one streamed request: from the moment the
@@ -56,6 +58,15 @@ class StreamDeadline
      */
     public const DEFAULT_TIMEOUT_OPTION = 'prism_default_timeout';
 
+    /**
+     * The client option carrying when a request's deadline started, for a
+     * caller that follows redirects itself and sends each hop as its own
+     * request; a later value than now is ignored.
+     *
+     * @internal
+     */
+    public const STARTED_AT_OPTION = 'prism_stream_started_at';
+
     /** The deadline when neither the request nor the config sets one. */
     public const DEFAULT_SECONDS = 300;
 
@@ -67,43 +78,86 @@ class StreamDeadline
 
     private static ?Closure $clock = null;
 
+    /**
+     * When each in-flight transfer's deadline started, keyed by the
+     * `on_stats` closure Laravel creates for every send. Guzzle passes the
+     * same options, and so the same closure, to every redirect hop it
+     * follows, so the hops share one deadline. Entries go when the send does.
+     *
+     * @var WeakMap<Closure, float>|null
+     */
+    private static ?WeakMap $transfers = null;
+
     protected function __construct(
         public readonly float $seconds,
         private readonly float $startedAt,
     ) {}
 
     /**
-     * HTTP client middleware: bounds the body of every streamed response
-     * (`stream => true`) by its deadline. Other requests pass through.
+     * HTTP client middleware: bounds every streamed request (`stream =>
+     * true`) by its deadline, from sending it, across any redirects the client
+     * follows, to the end of the body. Other requests pass through.
      */
     public static function middleware(): callable
     {
         return static fn (callable $handler): callable => static function (RequestInterface $request, array $options) use ($handler) {
             // Started before the request is sent, so the time to the response
-            // headers counts towards the deadline.
-            $deadline = empty($options['stream']) ? null : self::fromOptions($options);
+            // headers, and any earlier redirect hops, count towards it.
+            $deadline = empty($options['stream']) ? null : self::fromOptions($options, self::transferStart($options));
 
             if (! $deadline instanceof self) {
                 return $handler($request, $options);
             }
 
+            // A request that would start past the deadline is not sent.
+            $deadline->enforce();
+
             return $handler($request, self::boundReadTimeouts($options, $deadline->seconds))->then(
-                static fn (ResponseInterface $response): ResponseInterface => $response->withBody(new DeadlineStream($response->getBody(), $deadline))
+                static function (ResponseInterface $response) use ($deadline, $options): ResponseInterface {
+                    // A redirect the client is about to follow: its body is
+                    // never read, so its connection is released now.
+                    if (self::willBeFollowed($response, $options)) {
+                        $response->getBody()->close();
+
+                        return $response;
+                    }
+
+                    return $response->withBody(new DeadlineStream($response->getBody(), $deadline));
+                },
+                static function (mixed $reason) use ($deadline): never {
+                    // A request that failed after the deadline (typically the
+                    // timeout waiting for headers) failed because of it.
+                    if ($reason instanceof Throwable) {
+                        $deadline->enforce(null, $reason);
+
+                        throw $reason;
+                    }
+
+                    throw new RuntimeException('The HTTP request was rejected with a '.get_debug_type($reason).'.');
+                }
             );
         };
     }
 
     /**
      * Start a deadline for a request with these client options, or null when
-     * the deadline is turned off.
+     * the deadline is turned off. $startedAt is when an earlier part of the
+     * same request (a redirect hop) started it; a later value than now is
+     * ignored.
      *
      * @param  array<array-key, mixed>  $options
      */
-    public static function fromOptions(array $options): ?self
+    public static function fromOptions(array $options, ?float $startedAt = null): ?self
     {
         $seconds = self::secondsFrom($options);
 
-        return $seconds === null ? null : new self($seconds, self::now());
+        if ($seconds === null) {
+            return null;
+        }
+
+        $now = self::now();
+
+        return new self($seconds, $startedAt === null ? $now : min($startedAt, $now));
     }
 
     /**
@@ -182,6 +236,53 @@ class StreamDeadline
     public static function now(): float
     {
         return self::$clock instanceof Closure ? (float) (self::$clock)() : hrtime(true) / 1_000_000_000;
+    }
+
+    /**
+     * When this transfer's deadline started: the STARTED_AT_OPTION a caller
+     * passed, else the start recorded for this send's `on_stats` closure, else
+     * null (now).
+     *
+     * @param  array<array-key, mixed>  $options
+     */
+    protected static function transferStart(array $options): ?float
+    {
+        $given = $options[self::STARTED_AT_OPTION] ?? null;
+
+        if (! is_bool($given) && is_numeric($given) && is_finite((float) $given)) {
+            return (float) $given;
+        }
+
+        $send = $options['on_stats'] ?? null;
+
+        if (! $send instanceof Closure) {
+            return null;
+        }
+
+        if (! self::$transfers instanceof WeakMap) {
+            /** @var WeakMap<Closure, float> $transfers */
+            $transfers = new WeakMap;
+            self::$transfers = $transfers;
+        }
+
+        return self::$transfers[$send] ??= self::now();
+    }
+
+    /**
+     * Whether the client will follow this redirect: Guzzle follows 301, 302,
+     * 303, 307 and 308 with a Location when redirects are allowed. A response
+     * an `on_redirect` callback receives is left open for it.
+     *
+     * @param  array<array-key, mixed>  $options
+     */
+    protected static function willBeFollowed(ResponseInterface $response, array $options): bool
+    {
+        $redirects = $options['allow_redirects'] ?? false;
+
+        return ! empty($redirects)
+            && ! (is_array($redirects) && isset($redirects['on_redirect']))
+            && in_array($response->getStatusCode(), [301, 302, 303, 307, 308], true)
+            && $response->hasHeader('Location');
     }
 
     /**
