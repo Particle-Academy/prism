@@ -72,7 +72,7 @@ function readLoopbackStream(string $mode, float $deadline, float $timeout): arra
 it('ends a trickling stream at its deadline on the real handler', function (): void {
     $result = readLoopbackStream('trickle', deadline: 0.5, timeout: 5);
 
-    expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+    expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class, describeFailure($result['caught']))
         ->and($result['seconds'])->toBeGreaterThanOrEqual(0.5)
         // One 50 ms keep-alive late at most, plus scheduling slack.
         ->and($result['seconds'])->toBeLessThan(1.5);
@@ -86,8 +86,19 @@ it('ends a stream that stalls after its headers within twice the deadline on the
     // The stalled read times out at the lowered read timeout, after the
     // deadline: that is reported as the deadline, with the handler's own
     // timeout kept as the previous exception.
-    expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+    expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class, describeFailure($result['caught']))
         ->and($result['caught']->getPrevious())->not->toBeNull()
         ->and($result['seconds'])->toBeGreaterThanOrEqual(0.5)
         ->and($result['seconds'])->toBeLessThan(2 * 0.5 + 0.75);
 });
+
+/** What stopped the read, for a failure message: class, message and the chain. */
+function describeFailure(?Throwable $caught): string
+{
+    $parts = [];
+    for ($e = $caught; $e instanceof Throwable; $e = $e->getPrevious()) {
+        $parts[] = $e::class.': '.$e->getMessage();
+    }
+
+    return $parts === [] ? 'nothing was thrown' : implode(' <- ', $parts);
+}
