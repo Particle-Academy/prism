@@ -457,11 +457,11 @@ class Media implements Arrayable
      * `$maxBytes` (`media_too_large`), and a declared Content-Length over it
      * is refused when the headers arrive. The default, 32 MiB, is the largest
      * inline document the providers accept. Every request is bounded by the
-     * stream deadline (`prism.stream_deadline`), in total with curl. With the
-     * deadline off and curl, the HTTP client's own timeout (Laravel's 30
-     * seconds by default) is the only total bound, and curl still stops a
-     * transfer under 1 byte a second for 30 seconds. With the deadline off and
-     * no curl, only the byte cap and the per-wait timeout apply.
+     * stream deadline (`prism.stream_deadline`), in total, through curl. With
+     * the deadline off, the HTTP client's own timeout (Laravel's 30 seconds by
+     * default) is the only total bound, and curl still stops a transfer under
+     * 1 byte a second for 30 seconds. Without ext-curl the fetch is refused
+     * with a PrismException before any request: it cannot be bounded.
      *
      * @throws PrismUrlRefused when the URL, or a redirect from it, is not public, or the answer is over $maxBytes
      * @throws PrismStreamDeadlineExceededException when the fetch passes the stream deadline
@@ -471,6 +471,12 @@ class Media implements Arrayable
     {
         if (! $this->url) {
             return $this;
+        }
+
+        // Fail closed: only curl gives the fetch a total time bound,
+        // including the wait for the response headers.
+        if (! $this->curlAvailable()) {
+            throw new PrismException('fetchPublicUrlContent() needs the curl PHP extension: a fetch of an untrusted URL is refused unless it can be bounded in total, and only curl gives it that bound. Install ext-curl.');
         }
 
         $resolver = resolve(HostResolver::class);
@@ -606,11 +612,9 @@ class Media implements Arrayable
      *   `timeout` is the time left of the deadline for the whole request,
      *   including the wait for the headers, and a transfer slower than 1 byte
      *   a second for the idle limit (30 seconds, or the time left if shorter)
-     *   is stopped, with the deadline on or off. Without curl the `timeout`
-     *   limits each wait, and the sink still stops the body at the deadline.
-     * - With the deadline off, the client's own `timeout` is the total bound
-     *   with curl; without curl, only the byte cap and the per-wait timeout
-     *   apply.
+     *   is stopped, with the deadline on or off.
+     * - With the deadline off, the client's own `timeout` is the total bound.
+     *   fetchPublicUrlContent() refuses to run without curl.
      * - A redirect's body is discarded as it arrives, so it neither counts
      *   against the cap nor delays the next hop; the hops share one byte budget
      *   through `$spent`.
@@ -722,6 +726,20 @@ class Media implements Arrayable
         }
 
         return $response;
+    }
+
+    /**
+     * Whether curl, the only handler that bounds the fetch in total, is
+     * available.
+     *
+     * @internal A seam for Prism's own tests. Overriding it removes the
+     * guarantees of fetchPublicUrlContent() (the address checks on every hop,
+     * the byte cap and the time bounds); do not override it in application
+     * code.
+     */
+    protected function curlAvailable(): bool
+    {
+        return function_exists('curl_init');
     }
 
     /**
