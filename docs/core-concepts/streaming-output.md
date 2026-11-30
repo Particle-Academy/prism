@@ -890,7 +890,11 @@ Record each attempt once. An error event, an exception and an Error terminal can
 
 A streamed request must finish within its stream deadline, measured from sending the request to the end of the stream. The deadline is 300 seconds by default. Keep-alive pings and other lines that produce no event count towards it.
 
-Set the default with `prism.stream_deadline` (env `PRISM_STREAM_DEADLINE`; an empty value uses 300), or per request with the `stream_deadline` client option, in seconds. The client option takes precedence. `0` in either place turns the deadline off. The deadline is separate from the `timeout` and `read_timeout` client options described below.
+Set the default with `prism.stream_deadline` (env `PRISM_STREAM_DEADLINE`; an empty value uses 300), or per request with the `stream_deadline` client option, in seconds. The deadline is resolved in this order:
+
+1. The `stream_deadline` client option, when the request sets it.
+2. Otherwise `prism.stream_deadline`, raised to the request's `timeout` when you set a longer one with `withClientOptions()`. `prism.request_timeout` does not raise it.
+3. `0` as the option or the config value turns the deadline off. Values from `0.001` upward are accepted.
 
 ```php
 use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
@@ -909,14 +913,14 @@ try {
 }
 ```
 
-When the deadline passes, Prism closes the connection and throws `PrismStreamDeadlineExceededException`. Events already yielded remain provisional, and no data read after the deadline is used.
+When the deadline passes, Prism closes the connection and throws `PrismStreamDeadlineExceededException`. Events already yielded remain provisional, and no data read after the deadline is used. If a read fails after the deadline has passed, for example because the client's read timeout expired, Prism throws `PrismStreamDeadlineExceededException` and keeps the read failure as its previous exception.
 
 Limits:
 
-- The deadline is checked whenever a read returns. A connection that sends nothing at all is bounded by the client's own limits instead: `timeout` limits connecting and the wait for the response headers, and `read_timeout` limits each read of the body. With Guzzle 7, `timeout` also limits each read. For a streamed request, Prism lowers either option to the deadline when it is longer, zero or unset, so a silent connection ends within at most twice the deadline.
+- The deadline is checked whenever a read returns. A connection that sends nothing at all is bounded by the client's own limits instead. `timeout` limits connecting and the wait for the response headers; with Guzzle 7 it also limits each read. `read_timeout` limits each read of the body. For a streamed request, Prism lowers `timeout` to the deadline when it is longer, zero or unset. It lowers `read_timeout` to the deadline when it is longer. When `read_timeout` is zero or unset, Prism uses the smaller of the deadline and `timeout`, or 60 seconds if there is no `timeout`. A silent connection therefore ends within at most twice the deadline.
 - Each HTTP request has its own deadline. A tool-calling stream that makes several requests, or a request retried by `withClientRetry()`, can run longer in total.
 - The same deadline applies to other streamed downloads. Anthropic batch results and Replicate output downloads use the `stream_deadline` client option of their request, or `prism.stream_deadline`. `fetchPublicUrlContent()` media fetches take no client options and use `prism.stream_deadline`.
-- Perplexity deep research (`sonar-deep-research` and the `medium`, `high`, `xhigh` and `wide-research` tiers) has a stream deadline of at least its [deep-research timeout](/providers/perplexity#server-tools-and-request-options), unless the request sets `stream_deadline` or `prism.stream_deadline` is `0`.
+- Perplexity deep research (`sonar-deep-research` and the `medium`, `high`, `xhigh` and `wide-research` tiers) has a stream deadline of at least its [deep-research timeout](/providers/perplexity#server-tools-and-request-options), or the request's `timeout` when that is longer. This does not apply when the request sets `stream_deadline` or `prism.stream_deadline` is `0`.
 
 ## Configuration Options
 

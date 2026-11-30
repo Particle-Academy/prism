@@ -80,11 +80,13 @@ class Perplexity extends Provider
         $defaults = $deep ? ['timeout' => $timeout] : [];
 
         // A deep-research stream may take as long as its timeout allows, so
-        // its stream deadline is at least that, unless the caller set one or
-        // the config turns the deadline off.
+        // its stream deadline is at least that (the caller's timeout when they
+        // set one), unless the caller set a deadline or the config turns it off.
         $configured = $deep ? StreamDeadline::secondsFrom([]) : null;
         if ($configured !== null) {
-            $defaults[StreamDeadline::OPTION] = max($configured, (float) $timeout);
+            $callerTimeout = $request->clientOptions()['timeout'] ?? null;
+            $callerTimeout = is_numeric($callerTimeout) && is_finite((float) $callerTimeout) && (float) $callerTimeout > 0 ? (float) $callerTimeout : 0.0;
+            $defaults[StreamDeadline::OPTION] = max($configured, (float) $timeout, $callerTimeout);
         }
 
         return $this->client($request->clientOptions() + $defaults, $request->clientRetry());

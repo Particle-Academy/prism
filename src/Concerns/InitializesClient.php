@@ -21,6 +21,8 @@ trait InitializesClient
             ->withResponseMiddleware(fn (ResponseInterface $response): ResponseInterface => $response)
             ->withMiddleware(SameOriginRedirects::middleware())
             ->withMiddleware(StreamDeadline::middleware())
+            // Recorded so the stream deadline can tell a caller's timeout from this default.
+            ->withOptions([StreamDeadline::DEFAULT_TIMEOUT_OPTION => $timeout])
             ->timeout($timeout)
             ->connectTimeout($timeout)
             ->throw();

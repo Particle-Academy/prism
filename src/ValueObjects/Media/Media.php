@@ -490,6 +490,9 @@ class Media implements Arrayable
                 break;
             }
 
+            // This hop's body is not read; release its connection.
+            $response->toPsrResponse()->getBody()->close();
+
             // A relative Location keeps the host it came from, which was just
             // checked; an absolute one is checked on the next pass.
             $url = str_contains($location, '://')

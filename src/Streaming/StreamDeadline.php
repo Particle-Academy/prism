@@ -10,41 +10,59 @@ use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
+use Throwable;
 
 /**
  * The total wall-clock deadline of one streamed request: from the moment the
  * request is sent to the moment its body has been read to the end.
  *
- * Guzzle's stream handler applies the client `timeout` to each read of a
- * streamed body rather than to the whole request, so a reply that keeps
- * arriving (text deltas, or keep-alive pings a handler drops without yielding)
- * was never bounded at all. The deadline is:
+ * The client `timeout` is not a total limit on a streamed body, so a reply
+ * that keeps arriving (text deltas, or keep-alive pings a handler drops
+ * without yielding) was never bounded at all. The deadline is:
  *
  * - the `stream_deadline` client option, in seconds, when a request sets it;
  * - otherwise the `prism.stream_deadline` config value (env
  *   `PRISM_STREAM_DEADLINE`), 300 seconds by default; an empty value is
  *   unset;
- * - `0` in either place turns the total deadline off.
+ * - raised to a longer `timeout` the caller set for the request (not the
+ *   `prism.request_timeout` default every provider client starts with);
+ * - turned off by `0` as the option or the config value.
  *
  * Every read of the body checks it, before and after the read, so lines a
  * handler drops are checked as well. Past the deadline the body is closed and
  * PrismStreamDeadlineExceededException is thrown; nothing read after the
- * deadline is returned.
+ * deadline is returned, and a read that fails after the deadline is reported
+ * as the deadline.
  *
  * The checks run when a read returns, so a connection that sends nothing at
- * all is bounded by the client's own limits instead: `timeout` for connecting
- * and the wait for the response headers, `read_timeout` for each read of the
- * body (on Guzzle 7 `timeout` also limits each read). The middleware lowers
- * both to the deadline when they are longer, zero or unset, so a silent
- * connection ends within at most twice the deadline.
+ * all is bounded by the client's own limits: `timeout`, which limits
+ * connecting and the wait for the response headers (on Guzzle 7 it also
+ * limits each read), and `read_timeout`, which limits each read of the body.
+ * The middleware lowers both to the deadline (see boundReadTimeouts()), so a
+ * silent connection ends within at most twice the deadline.
  */
 class StreamDeadline
 {
     /** The client option that sets the deadline explicitly, in seconds. */
     public const OPTION = 'stream_deadline';
 
+    /**
+     * The client option on which a provider client records the
+     * `prism.request_timeout` default it started with, so a `timeout` the
+     * caller set can be told apart from it.
+     *
+     * @internal
+     */
+    public const DEFAULT_TIMEOUT_OPTION = 'prism_default_timeout';
+
     /** The deadline when neither the request nor the config sets one. */
     public const DEFAULT_SECONDS = 300;
+
+    /** The shortest deadline accepted, in seconds. */
+    public const MINIMUM_SECONDS = 0.001;
+
+    /** Guzzle 8's idle read timeout when `read_timeout` is not set. */
+    protected const DEFAULT_READ_TIMEOUT = 60.0;
 
     private static ?Closure $clock = null;
 
@@ -106,7 +124,15 @@ class StreamDeadline
             $configured = self::DEFAULT_SECONDS;
         }
 
-        return self::validSeconds($configured, 'The prism.stream_deadline config value');
+        $seconds = self::validSeconds($configured, 'The prism.stream_deadline config value');
+
+        if ($seconds === null) {
+            return null;
+        }
+
+        $callerTimeout = self::callerTimeout($options);
+
+        return $callerTimeout !== null && $callerTimeout > $seconds ? $callerTimeout : $seconds;
     }
 
     public function elapsed(): float
@@ -116,11 +142,11 @@ class StreamDeadline
 
     /**
      * Throw once the deadline has passed, after calling $close to release the
-     * underlying stream.
+     * underlying stream. $previous is a read failure the deadline replaces.
      *
      * @param  (Closure(): mixed)|null  $close
      */
-    public function enforce(?Closure $close = null): void
+    public function enforce(?Closure $close = null, ?Throwable $previous = null): void
     {
         $elapsed = $this->elapsed();
 
@@ -132,7 +158,7 @@ class StreamDeadline
             $close();
         }
 
-        throw new PrismStreamDeadlineExceededException($this->seconds, $elapsed);
+        throw new PrismStreamDeadlineExceededException($this->seconds, $elapsed, $previous);
     }
 
     /**
@@ -158,32 +184,72 @@ class StreamDeadline
     }
 
     /**
-     * `timeout` (connecting and the response headers) and `read_timeout` (each
-     * read of the body) longer than the deadline, zero or unset would let a
-     * silent connection outlive the deadline by that much; each is lowered to
-     * the deadline. A stream that finishes within the deadline never waits
-     * longer than that for its headers or for one read, so it is unaffected.
+     * The `timeout` the caller set for this request, when it differs from the
+     * default the provider client recorded; null otherwise, and for a client
+     * that recorded no default.
+     *
+     * @param  array<array-key, mixed>  $options
+     */
+    protected static function callerTimeout(array $options): ?float
+    {
+        if (! array_key_exists(self::DEFAULT_TIMEOUT_OPTION, $options)) {
+            return null;
+        }
+
+        $timeout = self::positive($options['timeout'] ?? null);
+
+        return $timeout !== null && $timeout !== self::positive($options[self::DEFAULT_TIMEOUT_OPTION]) ? $timeout : null;
+    }
+
+    /**
+     * Lower the client's own limits to the deadline, so a silent connection
+     * cannot outlive it by more than one wait:
+     *
+     * - `timeout` (connecting and the response headers; each read on Guzzle
+     *   7) becomes the deadline when it is longer, zero or unset;
+     * - `read_timeout` (each read of the body) becomes the deadline when it
+     *   is longer, and min(deadline, timeout) when it is zero or unset, with
+     *   Guzzle 8's 60-second idle default standing in for an unset timeout.
+     *
+     * A stream that finishes within the deadline never waits longer than that
+     * for its headers or for one read, so it is unaffected by the first rule
+     * and by the lowering of a longer read_timeout. The second rule keeps an
+     * unset read_timeout no longer than the request's own timeout, which on
+     * Guzzle 7 already limited each read.
      *
      * @param  array<array-key, mixed>  $options
      * @return array<array-key, mixed>
      */
     protected static function boundReadTimeouts(array $options, float $seconds): array
     {
-        foreach (['timeout', 'read_timeout'] as $key) {
-            $current = $options[$key] ?? null;
+        $timeout = self::positive($options['timeout'] ?? null);
+        $readTimeout = self::positive($options['read_timeout'] ?? null);
 
-            if (! is_numeric($current) || (float) $current <= 0 || (float) $current > $seconds) {
-                $options[$key] = $seconds;
-            }
+        if ($timeout === null || $timeout > $seconds) {
+            $options['timeout'] = $seconds;
+        }
+
+        if ($readTimeout === null) {
+            $options['read_timeout'] = min($seconds, $timeout ?? self::DEFAULT_READ_TIMEOUT);
+        } elseif ($readTimeout > $seconds) {
+            $options['read_timeout'] = $seconds;
         }
 
         return $options;
     }
 
+    protected static function positive(mixed $value): ?float
+    {
+        return ! is_bool($value) && is_numeric($value) && is_finite((float) $value) && (float) $value > 0 ? (float) $value : null;
+    }
+
     protected static function validSeconds(mixed $value, string $source): ?float
     {
-        if (is_bool($value) || ! is_numeric($value) || ! is_finite((float) $value) || (float) $value < 0) {
-            throw new PrismException($source.' must be a finite number of seconds, zero or greater; zero turns the total stream deadline off.');
+        $invalid = is_bool($value) || ! is_numeric($value) || ! is_finite((float) $value)
+            || (float) $value < 0 || ((float) $value > 0 && (float) $value < self::MINIMUM_SECONDS);
+
+        if ($invalid) {
+            throw new PrismException($source.' must be a finite number of seconds, at least 0.001, or zero to turn the total stream deadline off.');
         }
 
         return (float) $value > 0 ? (float) $value : null;

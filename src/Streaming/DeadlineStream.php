@@ -7,6 +7,7 @@ namespace Prism\Prism\Streaming;
 use Prism\Prism\Exceptions\PrismException;
 use Psr\Http\Message\StreamInterface;
 use Stringable;
+use Throwable;
 
 /**
  * A response body that stops at its StreamDeadline.
@@ -14,8 +15,11 @@ use Stringable;
  * Every read checks the deadline before it starts and after it returns. A read
  * that crosses the deadline is discarded: the underlying stream is closed and
  * PrismStreamDeadlineExceededException is thrown, so no partial data reaches a
- * stream handler after the deadline. A read that is already blocked waiting
- * for bytes is still bounded by the client's per-read timeout.
+ * stream handler after the deadline. A read that fails after the deadline
+ * (typically the client's read timeout) is reported as the deadline, with the
+ * failure as its previous exception. A read that is already blocked waiting
+ * for bytes is bounded by the client's read timeout, which the middleware
+ * lowers to the deadline.
  */
 class DeadlineStream implements StreamInterface, Stringable
 {
@@ -37,7 +41,15 @@ class DeadlineStream implements StreamInterface, Stringable
     {
         $this->enforce();
 
-        $chunk = $this->stream->read($length);
+        try {
+            $chunk = $this->stream->read($length);
+        } catch (Throwable $failure) {
+            // A read that times out or fails after the deadline is the
+            // deadline; one that fails before it is its own failure.
+            $this->enforce($failure);
+
+            throw $failure;
+        }
 
         $this->enforce();
 
@@ -124,8 +136,8 @@ class DeadlineStream implements StreamInterface, Stringable
         return $this->stream->getMetadata($key);
     }
 
-    protected function enforce(): void
+    protected function enforce(?Throwable $previous = null): void
     {
-        $this->deadline->enforce(fn () => $this->stream->close());
+        $this->deadline->enforce(fn () => $this->stream->close(), $previous);
     }
 }
