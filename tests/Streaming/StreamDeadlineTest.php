@@ -341,7 +341,7 @@ it('does not change a stream that finishes within its deadline', function (): vo
             ->asStream());
     };
 
-    $bounded = $run([StreamDeadline::OPTION => 100000]);
+    $bounded = $run([StreamDeadline::OPTION => 86400]);
     $unbounded = $run([StreamDeadline::OPTION => 0]);
 
     $shape = fn (array $result): array => array_map(

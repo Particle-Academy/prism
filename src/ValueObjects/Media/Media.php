@@ -15,8 +15,10 @@ use Prism\Prism\Concerns\HasProviderOptions;
 use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
 use Prism\Prism\Exceptions\PrismUrlRefused;
 use Prism\Prism\Streaming\StreamDeadline;
+use Prism\Prism\Support\BoundedSink;
 use Prism\Prism\Support\HostResolver;
 use Prism\Prism\Support\PublicUrl;
+use Throwable;
 
 /**
  * @implements Arrayable<string, mixed>
@@ -481,15 +483,7 @@ class Media implements Arrayable
                 );
             }
 
-            try {
-                /** @var Response $response */
-                $response = Http::withoutRedirecting()->withMiddleware(StreamDeadline::middleware())
-                    ->withOptions(['stream' => true, StreamDeadline::STARTED_AT_OPTION => $startedAt])
-                    ->get($url);
-            } catch (PrismStreamDeadlineExceededException $exception) {
-                // Without the transport failure: it can name the URL, which may be signed.
-                throw new PrismStreamDeadlineExceededException($exception->deadlineSeconds, $exception->elapsedSeconds);
-            }
+            $response = $this->guardedRequest($url, $startedAt, $maxBytes);
 
             if (! $response->redirect()) {
                 break;
@@ -520,6 +514,13 @@ class Media implements Arrayable
         } catch (PrismStreamDeadlineExceededException $exception) {
             // Without the transport failure: it can name the URL, which may be signed.
             throw new PrismStreamDeadlineExceededException($exception->deadlineSeconds, $exception->elapsedSeconds);
+        } catch (PrismUrlRefused $refused) {
+            throw $refused;
+        } catch (Throwable $failure) {
+            // A read that failed after the deadline failed because of it.
+            $this->enforceDeadline(StreamDeadline::fromOptions([], $startedAt));
+
+            throw $failure;
         }
 
         if ($content === '' || $content === '0') {
@@ -577,6 +578,95 @@ class Media implements Arrayable
     }
 
     /**
+     * One request of a guarded fetch, bounded in TOTAL by the stream deadline
+     * (G-422) and in size by `$maxBytes`.
+     *
+     * The body is not streamed: it is written to a BoundedSink, which refuses
+     * a write past the cap or past the deadline, and a refused write stops the
+     * transfer at once. With curl (the HTTP client's handler whenever ext-curl
+     * is loaded) the `timeout` is the total time of the whole request,
+     * including the wait for the headers. Without curl it limits each wait,
+     * and the sink still stops the body at the deadline. With the deadline off,
+     * a transfer slower than 1 byte a second for 30 seconds is stopped.
+     *
+     * A failure that the deadline or the cap explains is reported as that,
+     * without the transport failure, whose message can name the URL.
+     *
+     * @throws PrismUrlRefused
+     * @throws PrismStreamDeadlineExceededException
+     */
+    protected function guardedRequest(string $url, float $startedAt, int $maxBytes): Response
+    {
+        $deadline = StreamDeadline::fromOptions([], $startedAt);
+        $this->enforceDeadline($deadline);
+
+        [$sink, $id] = BoundedSink::open($maxBytes, $deadline);
+        $options = ['sink' => $sink];
+
+        if ($deadline instanceof StreamDeadline) {
+            $remaining = max(StreamDeadline::MINIMUM_SECONDS, $deadline->seconds - $deadline->elapsed());
+            $options['timeout'] = $remaining;
+            $options['connect_timeout'] = min($remaining, 10.0);
+        } elseif (defined('CURLOPT_LOW_SPEED_LIMIT') && defined('CURLOPT_LOW_SPEED_TIME')) {
+            $options['timeout'] = 0;
+            $options['curl'] = [constant('CURLOPT_LOW_SPEED_LIMIT') => 1, constant('CURLOPT_LOW_SPEED_TIME') => 30];
+        }
+
+        try {
+            /** @var Response $response */
+            $response = Http::withoutRedirecting()->withOptions($options)->get($url);
+        } catch (Throwable $failure) {
+            $this->refuseBySink($id, $maxBytes, $deadline);
+            $this->enforceDeadline($deadline);
+
+            throw $failure;
+        } finally {
+            $refusal = BoundedSink::refusal($id);
+            BoundedSink::release($id);
+        }
+
+        if ($refusal !== null) {
+            fclose($sink);
+        }
+
+        $this->refuseBy($refusal, $maxBytes, $deadline);
+
+        return $response;
+    }
+
+    /**
+     * Throw, without a transport failure, once the deadline has passed.
+     *
+     * @throws PrismStreamDeadlineExceededException
+     */
+    protected function enforceDeadline(?StreamDeadline $deadline): void
+    {
+        if ($deadline instanceof StreamDeadline && $deadline->elapsed() > $deadline->seconds) {
+            throw new PrismStreamDeadlineExceededException($deadline->seconds, $deadline->elapsed());
+        }
+    }
+
+    protected function refuseBySink(string $id, int $maxBytes, ?StreamDeadline $deadline): void
+    {
+        $this->refuseBy(BoundedSink::refusal($id), $maxBytes, $deadline);
+    }
+
+    /**
+     * @throws PrismUrlRefused
+     * @throws PrismStreamDeadlineExceededException
+     */
+    protected function refuseBy(?string $refusal, int $maxBytes, ?StreamDeadline $deadline): void
+    {
+        if ($refusal === BoundedSink::REFUSED_SIZE) {
+            throw new PrismUrlRefused('media_too_large', $this->safeUrl().' sent more than the '.$maxBytes.'-byte cap.');
+        }
+
+        if ($refusal === BoundedSink::REFUSED_DEADLINE && $deadline instanceof StreamDeadline) {
+            throw new PrismStreamDeadlineExceededException($deadline->seconds, max($deadline->elapsed(), $deadline->seconds));
+        }
+    }
+
+    /**
      * The body, read in chunks and refused the moment it passes `$maxBytes`,
      * so an oversized answer is never held whole. A declared Content-Length
      * over the cap is refused before reading anything. The body stops at its
@@ -595,6 +685,12 @@ class Media implements Arrayable
 
         $stream = $response->toPsrResponse()->getBody();
         $content = '';
+
+        // The body was written to a sink (or, under Laravel's HTTP fake, read
+        // into one), so it is read from the start.
+        if ($stream->isSeekable()) {
+            $stream->rewind();
+        }
 
         while (! $stream->eof()) {
             $content .= $stream->read(65536);

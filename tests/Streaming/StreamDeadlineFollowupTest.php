@@ -321,7 +321,7 @@ it('bounds the guarded media fetch in total, including a server that trickles it
     }
     $seconds = (hrtime(true) - $started) / 1e9;
 
-    expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
+    expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class, $caught instanceof Throwable ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
         ->and($caught?->getPrevious())->toBeNull()
         ->and($seconds)->toBeLessThan(1.0 + 0.75);
 });
@@ -338,6 +338,26 @@ it('stops the guarded media fetch at its byte cap while the body is still arrivi
         ($server['stop'])();
     }
 
-    expect($caught)->toBeInstanceOf(PrismUrlRefused::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
+    expect($caught)->toBeInstanceOf(PrismUrlRefused::class, $caught instanceof Throwable ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
         ->and($caught->code())->toBe('media_too_large');
+});
+
+it('ends a guarded media fetch whose body keeps arriving at the deadline', function (): void {
+    config()->set('prism.stream_deadline', 1);
+    $server = startFollowupServer('trickle');
+
+    $started = hrtime(true);
+    $caught = null;
+    try {
+        (new LoopbackImage(url: $server['url']))->requestOnce($server['url'], StreamDeadline::now(), 32 * 1024 * 1024);
+    } catch (Throwable $exception) {
+        $caught = $exception;
+    } finally {
+        ($server['stop'])();
+    }
+    $seconds = (hrtime(true) - $started) / 1e9;
+
+    expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class, $caught instanceof Throwable ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
+        ->and($caught?->getPrevious())->toBeNull()
+        ->and($seconds)->toBeLessThan(1.0 + 0.75);
 });

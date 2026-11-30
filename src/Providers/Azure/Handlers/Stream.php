@@ -49,6 +49,9 @@ class Stream
     use CallsTools, MapsFinishReason, ValidatesResponses;
     use TracksStreamFailureUsage;
 
+    /** Consecutive empty reads after which a silent v1 stream is stopped. */
+    protected const MAX_EMPTY_READS = 100;
+
     protected StreamState $state;
 
     public function __construct(
@@ -161,6 +164,8 @@ class Stream
             );
         }
 
+        $emptyReads = 0;
+
         while (! feof($stream)) {
             $line = yield from $this->readStreamValue(function () use ($stream, $deadline): string|false {
                 $deadline?->enforce(fn (): bool => fclose($stream));
@@ -170,10 +175,24 @@ class Stream
                 return $line;
             });
             if ($line === false) {
+                // A read that waited out its whole timeout, or a long run of
+                // empty reads, is a silent stream: it ends here even when the
+                // stream deadline is turned off.
+                $timedOut = stream_get_meta_data($stream)['timed_out'];
+
+                if ($timedOut || ++$emptyReads >= self::MAX_EMPTY_READS) {
+                    fclose($stream);
+
+                    throw (new PrismException('The Azure v1 stream sent nothing for '.($timedOut ? 'a whole read timeout' : self::MAX_EMPTY_READS.' reads').'; it was stopped.'))
+                        ->withStreamFailureUsage($this->streamFailureUsage());
+                }
+
                 usleep(15_000);
 
                 continue;
             }
+
+            $emptyReads = 0;
 
             $line = trim($line);
             if ($line === '') {
