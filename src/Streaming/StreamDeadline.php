@@ -22,7 +22,8 @@ use Psr\Http\Message\ResponseInterface;
  *
  * - the `stream_deadline` client option, in seconds, when a request sets it;
  * - otherwise the `prism.stream_deadline` config value (env
- *   `PRISM_STREAM_DEADLINE`), 300 seconds by default;
+ *   `PRISM_STREAM_DEADLINE`), 300 seconds by default; an empty value is
+ *   unset;
  * - `0` in either place turns the total deadline off.
  *
  * Every read of the body checks it, before and after the read, so lines a
@@ -31,10 +32,11 @@ use Psr\Http\Message\ResponseInterface;
  * deadline is returned.
  *
  * The checks run when a read returns, so a connection that sends nothing at
- * all is bounded by the per-read timeout instead, including the wait for the
- * response headers. The middleware lowers that per-read timeout to the
- * deadline when it is longer or unset, so a silent connection ends within at
- * most twice the deadline.
+ * all is bounded by the client's own limits instead: `timeout` for connecting
+ * and the wait for the response headers, `read_timeout` for each read of the
+ * body (on Guzzle 7 `timeout` also limits each read). The middleware lowers
+ * both to the deadline when they are longer, zero or unset, so a silent
+ * connection ends within at most twice the deadline.
  */
 class StreamDeadline
 {
@@ -99,7 +101,12 @@ class StreamDeadline
 
         $configured = function_exists('config') ? config('prism.stream_deadline') : null;
 
-        return self::validSeconds($configured ?? self::DEFAULT_SECONDS, 'The prism.stream_deadline config value');
+        // An empty PRISM_STREAM_DEADLINE is unset, not invalid.
+        if ($configured === null || $configured === '') {
+            $configured = self::DEFAULT_SECONDS;
+        }
+
+        return self::validSeconds($configured, 'The prism.stream_deadline config value');
     }
 
     public function elapsed(): float
@@ -151,10 +158,11 @@ class StreamDeadline
     }
 
     /**
-     * A per-read timeout longer than the deadline, or none at all, would let a
-     * silent connection outlive the deadline by that much; it is lowered to
+     * `timeout` (connecting and the response headers) and `read_timeout` (each
+     * read of the body) longer than the deadline, zero or unset would let a
+     * silent connection outlive the deadline by that much; each is lowered to
      * the deadline. A stream that finishes within the deadline never waits
-     * longer than that for one read, so it is unaffected.
+     * longer than that for its headers or for one read, so it is unaffected.
      *
      * @param  array<array-key, mixed>  $options
      * @return array<array-key, mixed>
@@ -163,9 +171,8 @@ class StreamDeadline
     {
         foreach (['timeout', 'read_timeout'] as $key) {
             $current = $options[$key] ?? null;
-            $unset = ! is_numeric($current) || (float) $current <= 0;
 
-            if (($key === 'timeout' && $unset) || (! $unset && (float) $current > $seconds)) {
+            if (! is_numeric($current) || (float) $current <= 0 || (float) $current > $seconds) {
                 $options[$key] = $seconds;
             }
         }

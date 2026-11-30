@@ -890,7 +890,7 @@ Record each attempt once. An error event, an exception and an Error terminal can
 
 A streamed request must finish within its stream deadline, measured from sending the request to the end of the stream. The deadline is 300 seconds by default. Keep-alive pings and other lines that produce no event count towards it.
 
-Set the default with `prism.stream_deadline` (env `PRISM_STREAM_DEADLINE`), or per request with the `stream_deadline` client option, in seconds. The client option takes precedence. `0` in either place turns the deadline off. The deadline is separate from `timeout`, which limits each read of a streamed response.
+Set the default with `prism.stream_deadline` (env `PRISM_STREAM_DEADLINE`; an empty value uses 300), or per request with the `stream_deadline` client option, in seconds. The client option takes precedence. `0` in either place turns the deadline off. The deadline is separate from the `timeout` and `read_timeout` client options described below.
 
 ```php
 use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
@@ -913,9 +913,10 @@ When the deadline passes, Prism closes the connection and throws `PrismStreamDea
 
 Limits:
 
-- The deadline is checked whenever a read returns. A connection that sends nothing at all, including while waiting for the response headers, is bounded by the per-read `timeout` instead. Prism lowers a per-read timeout that is longer than the deadline, or unset, to the deadline, so a silent connection ends within at most twice the deadline.
+- The deadline is checked whenever a read returns. A connection that sends nothing at all is bounded by the client's own limits instead: `timeout` limits connecting and the wait for the response headers, and `read_timeout` limits each read of the body. With Guzzle 7, `timeout` also limits each read. For a streamed request, Prism lowers either option to the deadline when it is longer, zero or unset, so a silent connection ends within at most twice the deadline.
 - Each HTTP request has its own deadline. A tool-calling stream that makes several requests, or a request retried by `withClientRetry()`, can run longer in total.
-- The same deadline applies to other streamed downloads: Anthropic batch results, Replicate output downloads and `fetchPublicUrlContent()` media fetches. Set `stream_deadline` on those requests, or `prism.stream_deadline`, for downloads that need longer.
+- The same deadline applies to other streamed downloads. Anthropic batch results and Replicate output downloads use the `stream_deadline` client option of their request, or `prism.stream_deadline`. `fetchPublicUrlContent()` media fetches take no client options and use `prism.stream_deadline`.
+- Perplexity deep research (`sonar-deep-research` and the `medium`, `high`, `xhigh` and `wide-research` tiers) has a stream deadline of at least its [deep-research timeout](/providers/perplexity#server-tools-and-request-options), unless the request sets `stream_deadline` or `prism.stream_deadline` is `0`.
 
 ## Configuration Options
 

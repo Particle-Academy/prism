@@ -73,9 +73,15 @@ trait DownloadsOutputs
         }
     }
 
+    /**
+     * Of the request's client options, only a per-request stream deadline
+     * reaches output hosts; credentials and headers stay with the API client.
+     */
     protected function outputClient(): PendingRequest
     {
-        return Http::timeout(30)->connectTimeout(10)->withoutRedirecting()->withMiddleware(StreamDeadline::middleware());
+        return Http::timeout(30)->connectTimeout(10)->withoutRedirecting()
+            ->withMiddleware(StreamDeadline::middleware())
+            ->withOptions(array_intersect_key($this->client->getOptions(), [StreamDeadline::OPTION => true]));
     }
 
     protected function isDownloadableUrl(string $url): bool

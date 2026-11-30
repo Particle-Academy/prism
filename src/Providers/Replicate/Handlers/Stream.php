@@ -22,7 +22,6 @@ use Prism\Prism\Streaming\Events\StreamStartEvent;
 use Prism\Prism\Streaming\Events\TextCompleteEvent;
 use Prism\Prism\Streaming\Events\TextDeltaEvent;
 use Prism\Prism\Streaming\Events\TextStartEvent;
-use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Text\Request;
@@ -126,12 +125,9 @@ class Stream
             throw (new PrismException('Replicate stream URL refused: expected a documented HTTPS streaming host.'))->withStreamFailureUsage($this->streamFailureUsage());
         }
 
-        // The legacy host is read without the provider's client; a
-        // per-request stream deadline still applies to it.
         $client = strtolower((string) parse_url($streamUrl, PHP_URL_HOST)) === 'streaming.api.replicate.com'
             ? $this->client
-            : $this->outputClient()
-                ->withOptions(array_intersect_key($this->client->getOptions(), [StreamDeadline::OPTION => true]));
+            : $this->outputClient();
 
         $response = yield from $this->readStreamValue(fn () => $client
             ->withHeaders(['Accept' => 'text/event-stream'])
