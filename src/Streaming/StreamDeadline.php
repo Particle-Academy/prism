@@ -60,9 +60,11 @@ class StreamDeadline
     public const DEFAULT_TIMEOUT_OPTION = 'prism_default_timeout';
 
     /**
-     * The client option carrying when a request's deadline started, for a
-     * caller that follows redirects itself and sends each hop as its own
-     * request; a later value than now is ignored.
+     * The client option carrying when a request's deadline started, for code
+     * that sends the parts of one request (for example redirect hops it
+     * follows itself) as separate requests and wants one deadline across
+     * them; a later value than now is ignored. Prism's own media fetch bounds
+     * its hops through its sink and timeout instead.
      *
      * @internal
      */
@@ -319,6 +321,26 @@ class StreamDeadline
     }
 
     /**
+     * The `timeout` the caller set for this request, when it differs from the
+     * default the provider client recorded; null otherwise, and for a client
+     * that recorded no default.
+     *
+     * @internal
+     *
+     * @param  array<array-key, mixed>  $options
+     */
+    public static function callerTimeout(array $options): ?float
+    {
+        if (! array_key_exists(self::DEFAULT_TIMEOUT_OPTION, $options)) {
+            return null;
+        }
+
+        $timeout = self::positive($options['timeout'] ?? null);
+
+        return $timeout !== null && $timeout !== self::positive($options[self::DEFAULT_TIMEOUT_OPTION]) ? $timeout : null;
+    }
+
+    /**
      * When this transfer's deadline started: the STARTED_AT_OPTION a caller
      * passed, else the start recorded for this send's `on_stats` closure, else
      * null (now).
@@ -357,24 +379,6 @@ class StreamDeadline
         $constant = 'GuzzleHttp\\ClientInterface::MAJOR_VERSION';
 
         return defined($constant) ? constant($constant) : 7;
-    }
-
-    /**
-     * The `timeout` the caller set for this request, when it differs from the
-     * default the provider client recorded; null otherwise, and for a client
-     * that recorded no default.
-     *
-     * @param  array<array-key, mixed>  $options
-     */
-    protected static function callerTimeout(array $options): ?float
-    {
-        if (! array_key_exists(self::DEFAULT_TIMEOUT_OPTION, $options)) {
-            return null;
-        }
-
-        $timeout = self::positive($options['timeout'] ?? null);
-
-        return $timeout !== null && $timeout !== self::positive($options[self::DEFAULT_TIMEOUT_OPTION]) ? $timeout : null;
     }
 
     /**

@@ -84,30 +84,28 @@ class Stream
     }
 
     /**
-     * @return Generator<StreamEvent>
-     */
-    /**
-     * The native stream's per-read timeout: the client's `read_timeout`, else
-     * its `timeout`, else 300 seconds, and never longer than the deadline.
+     * The native stream's per-read timeout: an explicit `read_timeout`, else a
+     * `timeout` the caller set (not the `prism.request_timeout` default the
+     * client records), else 300 seconds as before; never longer than the
+     * deadline.
      */
     protected function nativeReadTimeout(?StreamDeadline $deadline): float
     {
         $options = $this->client->getOptions();
-        $seconds = 300.0;
+        $readTimeout = $options['read_timeout'] ?? null;
 
-        foreach (['read_timeout', 'timeout'] as $key) {
-            $value = $options[$key] ?? null;
-
-            if (! is_bool($value) && is_numeric($value) && is_finite((float) $value) && (float) $value > 0) {
-                $seconds = (float) $value;
-
-                break;
-            }
+        if (! is_bool($readTimeout) && is_numeric($readTimeout) && is_finite((float) $readTimeout) && (float) $readTimeout > 0) {
+            $seconds = (float) $readTimeout;
+        } else {
+            $seconds = StreamDeadline::callerTimeout($options) ?? 300.0;
         }
 
         return $deadline instanceof StreamDeadline ? min($seconds, $deadline->seconds) : $seconds;
     }
 
+    /**
+     * @return Generator<StreamEvent>
+     */
     protected function processV1NativeStream(Request $request, int $depth = 0): Generator
     {
         $this->streamFailureTracker = new StreamFailureUsageTracker('azure', $depth);

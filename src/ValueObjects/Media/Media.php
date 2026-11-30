@@ -457,7 +457,8 @@ class Media implements Arrayable
      * is refused when the headers arrive. The default, 32 MiB, is the largest
      * inline document the providers accept. Every request is bounded by the
      * stream deadline (`prism.stream_deadline`), in total with curl. With the
-     * deadline off there is no total bound; curl still stops a transfer under
+     * deadline off, the HTTP client's own timeout (Laravel's 30 seconds by
+     * default) is the only total bound, and curl still stops a transfer under
      * 1 byte a second for 30 seconds.
      *
      * @throws PrismUrlRefused when the URL, or a redirect from it, is not public, or the answer is over $maxBytes
@@ -641,9 +642,10 @@ class Media implements Arrayable
             $options['timeout'] = $remaining + 0.01;
             $options['connect_timeout'] = min($remaining + 0.01, 10.0);
             $idle = min($idle, max(1, (int) ceil($remaining)));
-        } else {
-            $options['timeout'] = 0;
         }
+
+        // With the deadline off, the client's own timeout (Laravel's 30 s by
+        // default) stays the total bound.
 
         $curl = $this->curlOptions($idle);
 

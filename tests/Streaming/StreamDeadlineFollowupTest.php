@@ -564,7 +564,7 @@ it('keeps the client timeout as the only total bound when the deadline is off', 
     }
     $seconds = (hrtime(true) - $started) / 1e9;
 
-    expect($caught)->toBeInstanceOf(PrismException::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
+    expect($caught)->toBeInstanceOf(PrismException::class, $caught instanceof Throwable ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
         ->and($seconds)->toBeLessThan(1.0 + 1.5);
 });
 
