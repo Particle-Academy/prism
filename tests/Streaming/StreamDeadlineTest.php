@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use GuzzleHttp\Promise\Create;
+use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Psr7\Response as Psr7Response;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Exceptions\PrismException;
@@ -42,7 +43,7 @@ function fakeEndlessStream(EndlessStream $body): void
 {
     StreamDeadline::useClock(fn (): float => $body->now);
 
-    Http::fake(fn () => Create::promiseFor(new Psr7Response(200, ['Content-Type' => 'text/event-stream'], $body)));
+    Http::fake(fn (): PromiseInterface => Create::promiseFor(new Psr7Response(200, ['Content-Type' => 'text/event-stream'], $body)));
 }
 
 /**
@@ -139,6 +140,9 @@ it('bounds every provider stream, including lines it drops without yielding', fu
     'openai responses comments' => ['openai', 'gpt-5', ": keep-alive\n\n"],
     'openai chat completions comments' => ['openai', 'gpt-5', ": keep-alive\n\n", ['prism.providers.openai.api_format' => 'chat_completions']],
     'gemini empty lines' => ['gemini', 'gemini-2.5-flash', "\n"],
+    'vertex empty lines' => ['vertex', 'gemini-2.5-flash', "\n", ['prism.providers.vertex.project_id' => 'test-project', 'prism.providers.vertex.region' => 'us-central1', 'prism.providers.vertex.access_token' => 'fake-token']],
+    // Not a gpt-5 model: those take the native v1 path, tested on its own below.
+    'azure deployment comments' => ['azure', 'gpt-4o', ": keep-alive\n\n", ['prism.providers.azure.url' => 'https://offline.invalid', 'prism.providers.azure.api_key' => 'fake-key', 'prism.providers.azure.api_version' => '2024-10-21', 'prism.providers.azure.deployment_name' => 'gpt-4o']],
     'mistral comments' => ['mistral', 'mistral-large-latest', ": keep-alive\n\n"],
     'groq comments' => ['groq', 'llama-3.3-70b-versatile', ": keep-alive\n\n"],
     'xai comments' => ['xai', 'grok-4', ": keep-alive\n\n"],
@@ -245,7 +249,7 @@ it('leaves a request that is not streamed alone', function (): void {
 
 it('ends an endless stream on the real clock, within its deadline', function (): void {
     $body = new EndlessStream(ANTHROPIC_PING, ANTHROPIC_MESSAGE_START, safetyLines: 2_000_000);
-    Http::fake(fn () => Create::promiseFor(new Psr7Response(200, ['Content-Type' => 'text/event-stream'], $body)));
+    Http::fake(fn (): PromiseInterface => Create::promiseFor(new Psr7Response(200, ['Content-Type' => 'text/event-stream'], $body)));
 
     $started = hrtime(true);
     $result = drainStream(Prism::text()
@@ -268,7 +272,7 @@ it('bounds a Replicate stream on both of its streaming hosts', function (string 
 
     Http::fake([
         'api.replicate.com/v1/predictions' => Http::response(['id' => 'p1', 'status' => 'starting', 'urls' => ['stream' => $streamUrl]], 201),
-        parse_url($streamUrl, PHP_URL_HOST).'/*' => fn () => Create::promiseFor(new Psr7Response(200, ['Content-Type' => 'text/event-stream'], $body)),
+        parse_url($streamUrl, PHP_URL_HOST).'/*' => fn (): PromiseInterface => Create::promiseFor(new Psr7Response(200, ['Content-Type' => 'text/event-stream'], $body)),
     ]);
 
     $result = drainStream(Prism::text()

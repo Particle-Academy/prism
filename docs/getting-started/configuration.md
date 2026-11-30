@@ -44,6 +44,8 @@ $response = Prism::text()
     ->asText();
 ```
 
+For a streamed request, `timeout` is also the total time the stream may take, from sending the request to the end of the stream. See [stream deadline](/core-concepts/streaming-output#stream-deadline).
+
 These client options configure the HTTP transport, not the provider's JSON body. Check [Azure streaming](/providers/azure#streaming) before relying on Laravel client settings for that provider's native v1 path. Explicit media fetches have their own behavior; the provider timeout is not a global limit for every operation in your application.
 
 ## Retries

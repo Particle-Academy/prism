@@ -886,6 +886,31 @@ SDK exceptions expose the optional payload through `streamFailureUsage()`. When 
 
 Record each attempt once. An error event, an exception and an Error terminal can describe the same attempt; do not add their copies of usage together. Use `reportedFields` to distinguish a reported zero from an unavailable field. Successful `Usage` and completed-step accounting retain their existing shape.
 
+## Stream deadline
+
+A streamed request must finish within its deadline, measured from sending the request to the end of the stream. By default the deadline is the request's `timeout` client option: `prism.request_timeout` (30 seconds unless configured), a provider's own timeout, or the value you pass to `withClientOptions()`. Keep-alive pings and other lines that produce no event count towards it.
+
+Set `stream_deadline` to give a stream a different deadline from the transport timeout. Use `0` to turn the total deadline off; reads then have only the per-read timeout.
+
+```php
+use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
+use Prism\Prism\Facades\Prism;
+
+try {
+    foreach (Prism::text()
+        ->using('anthropic', 'claude-sonnet-5-5')
+        ->withClientOptions(['timeout' => 30, 'stream_deadline' => 600])
+        ->withPrompt('Write the report.')
+        ->asStream() as $event) {
+        // Process the event.
+    }
+} catch (PrismStreamDeadlineExceededException $exception) {
+    // $exception->deadlineSeconds and $exception->elapsedSeconds
+}
+```
+
+When the deadline passes, Prism closes the connection and throws `PrismStreamDeadlineExceededException`. Events already yielded remain provisional, and no data read after the deadline is used. The deadline is checked on every read, so a stream that has stopped sending entirely is still bounded by the per-read `timeout` until its next read returns. The deadline applies to each HTTP request: a tool-calling stream that makes several requests gives each one its own deadline. It also applies to other streamed downloads made through a provider's client, such as Anthropic batch results.
+
 ## Configuration Options
 
 Streaming supports all the same configuration options as regular [text generation](/core-concepts/text-generation#generation-parameters), including temperature, max tokens, and provider-specific settings.

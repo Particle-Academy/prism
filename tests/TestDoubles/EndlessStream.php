@@ -27,18 +27,20 @@ final class EndlessStream implements StreamInterface
 
     public bool $hitSafetyCap = false;
 
-    private string $buffer;
-
     private readonly int $startedAt;
 
     public function __construct(
         private readonly string $unit,
-        string $prefix = '',
+        private string $buffer = '',
         private readonly float $secondsPerLine = 1.0,
         private readonly int $safetyLines = 5000,
     ) {
-        $this->buffer = $prefix;
         $this->startedAt = hrtime(true);
+    }
+
+    public function __toString(): string
+    {
+        throw new RuntimeException('An endless stream has no string form.');
     }
 
     public function read(int $length): string
@@ -80,11 +82,6 @@ final class EndlessStream implements StreamInterface
     public function close(): void
     {
         $this->closed = true;
-    }
-
-    public function __toString(): string
-    {
-        throw new RuntimeException('An endless stream has no string form.');
     }
 
     public function detach()

@@ -19,8 +19,8 @@ class PrismStreamDeadlineExceededException extends PrismException
     ) {
         parent::__construct(sprintf(
             'The provider stream did not finish within its %s-second deadline; it was stopped after %s seconds.',
-            self::format($deadlineSeconds),
-            self::format($elapsedSeconds),
+            $this->format($deadlineSeconds),
+            $this->format($elapsedSeconds),
         ));
     }
 
@@ -29,7 +29,7 @@ class PrismStreamDeadlineExceededException extends PrismException
         return 'stream_deadline_exceeded';
     }
 
-    private static function format(float $seconds): string
+    protected function format(float $seconds): string
     {
         return rtrim(rtrim(number_format($seconds, 3, '.', ''), '0'), '.');
     }
