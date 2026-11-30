@@ -1,0 +1,361 @@
+<?php
+
+declare(strict_types=1);
+
+use GuzzleHttp\Promise\Create;
+use GuzzleHttp\Psr7\Response as Psr7Response;
+use Illuminate\Support\Facades\Http;
+use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
+use Prism\Prism\Facades\Prism;
+use Prism\Prism\Providers\Azure\Azure;
+use Prism\Prism\Providers\Azure\Handlers\Stream;
+use Prism\Prism\Streaming\Events\StreamEndEvent;
+use Prism\Prism\Streaming\Events\TextDeltaEvent;
+use Prism\Prism\Streaming\StreamDeadline;
+use Prism\Prism\Text\Request;
+use Prism\Prism\ValueObjects\Messages\UserMessage;
+use Tests\Fixtures\FixtureResponse;
+use Tests\TestDoubles\EndlessStream;
+
+/*
+ * G-421 / prism#199: a streamed request is bounded by a TOTAL wall-clock
+ * deadline, not only by the transport's per-read timeout. Every request in
+ * this file is answered by Http::fake (and Tests\TestCase refuses any stray
+ * request), so nothing here reaches the network.
+ */
+
+beforeEach(function (): void {
+    Http::preventStrayRequests();
+
+    foreach (['anthropic', 'openai', 'gemini', 'mistral', 'groq', 'xai', 'deepseek', 'openrouter', 'qwen', 'requesty', 'perplexity', 'z'] as $provider) {
+        config()->set("prism.providers.{$provider}.api_key", 'fake-key');
+    }
+});
+
+afterEach(function (): void {
+    StreamDeadline::useClock(null);
+});
+
+/** Answer every request with $body as a 200 event stream, and drive the deadline clock from it. */
+function fakeEndlessStream(EndlessStream $body): void
+{
+    StreamDeadline::useClock(fn (): float => $body->now);
+
+    Http::fake(fn () => Create::promiseFor(new Psr7Response(200, ['Content-Type' => 'text/event-stream'], $body)));
+}
+
+/**
+ * @param  iterable<mixed>  $stream
+ * @return array{events: list<mixed>, caught: ?Throwable}
+ */
+function drainStream(iterable $stream): array
+{
+    $events = [];
+    $caught = null;
+
+    try {
+        foreach ($stream as $event) {
+            $events[] = $event;
+        }
+    } catch (Throwable $exception) {
+        $caught = $exception;
+    }
+
+    return ['events' => $events, 'caught' => $caught];
+}
+
+const ANTHROPIC_MESSAGE_START = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"model\":\"claude-sonnet-5-5\",\"usage\":{\"input_tokens\":5,\"output_tokens\":1}}}\n\n";
+
+const ANTHROPIC_PING = "event: ping\ndata: {\"type\": \"ping\"}\n\n";
+
+it('ends an Anthropic stream that sends nothing but pings at the client timeout', function (): void {
+    $body = new EndlessStream(ANTHROPIC_PING, ANTHROPIC_MESSAGE_START);
+    fakeEndlessStream($body);
+
+    $result = drainStream(Prism::text()
+        ->using('anthropic', 'claude-sonnet-5-5')
+        ->withClientOptions(['timeout' => 30])
+        ->withPrompt('hi')
+        ->asStream());
+
+    expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($result['caught'])->toBeInstanceOf(PrismException::class)
+        ->and($result['caught']->code())->toBe('stream_deadline_exceeded')
+        ->and($result['caught']->deadlineSeconds)->toBe(30.0)
+        ->and($result['caught']->elapsedSeconds)->toBeGreaterThan(30.0)
+        // Stopped at the first read past the deadline: one line late at most.
+        ->and($result['caught']->elapsedSeconds)->toBeLessThanOrEqual(31.0)
+        ->and($body->hitSafetyCap)->toBeFalse()
+        ->and($body->closed)->toBeTrue()
+        ->and(array_filter($result['events'], fn ($event): bool => $event instanceof TextDeltaEvent))->toBe([]);
+});
+
+it('ends an OpenAI Responses stream of endless deltas at the configured request timeout', function (): void {
+    config()->set('prism.request_timeout', 20);
+    $delta = 'data: '.json_encode(['type' => 'response.output_text.delta', 'item_id' => 'msg_1', 'output_index' => 0, 'content_index' => 0, 'delta' => 'x'])."\n\n";
+    $created = 'data: '.json_encode(['type' => 'response.created', 'response' => ['id' => 'resp_1', 'model' => 'gpt-5', 'status' => 'in_progress']])."\n\n";
+    $body = new EndlessStream($delta, $created, secondsPerLine: 0.5);
+    fakeEndlessStream($body);
+
+    $result = drainStream(Prism::text()
+        ->using('openai', 'gpt-5')
+        ->withPrompt('hi')
+        ->asStream());
+
+    $deltas = array_filter($result['events'], fn ($event): bool => $event instanceof TextDeltaEvent);
+
+    expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($result['caught']->deadlineSeconds)->toBe(20.0)
+        ->and($result['caught']->elapsedSeconds)->toBeLessThanOrEqual(20.5)
+        ->and($body->hitSafetyCap)->toBeFalse()
+        ->and($body->closed)->toBeTrue()
+        // Deltas flowed until the deadline, and none after it: 20 s of
+        // two lines per delta at 0.5 s a line is at most 20 deltas.
+        ->and(count($deltas))->toBeGreaterThan(0)
+        ->and(count($deltas))->toBeLessThanOrEqual(20);
+});
+
+it('bounds every provider stream, including lines it drops without yielding', function (string $provider, string $model, string $unit, array $config = []): void {
+    foreach ($config as $key => $value) {
+        config()->set($key, $value);
+    }
+
+    $body = new EndlessStream($unit);
+    fakeEndlessStream($body);
+
+    $result = drainStream(Prism::text()
+        ->using($provider, $model)
+        ->withClientOptions(['timeout' => 10])
+        ->withPrompt('hi')
+        ->asStream());
+
+    expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($result['caught']->deadlineSeconds)->toBe(10.0)
+        ->and($body->hitSafetyCap)->toBeFalse()
+        ->and($body->closed)->toBeTrue();
+})->with([
+    'anthropic pings' => ['anthropic', 'claude-sonnet-5-5', ANTHROPIC_PING],
+    'openai responses comments' => ['openai', 'gpt-5', ": keep-alive\n\n"],
+    'openai chat completions comments' => ['openai', 'gpt-5', ": keep-alive\n\n", ['prism.providers.openai.api_format' => 'chat_completions']],
+    'gemini empty lines' => ['gemini', 'gemini-2.5-flash', "\n"],
+    'mistral comments' => ['mistral', 'mistral-large-latest', ": keep-alive\n\n"],
+    'groq comments' => ['groq', 'llama-3.3-70b-versatile', ": keep-alive\n\n"],
+    'xai comments' => ['xai', 'grok-4', ": keep-alive\n\n"],
+    'deepseek comments' => ['deepseek', 'deepseek-chat', ": keep-alive\n\n"],
+    'openrouter comments' => ['openrouter', 'openai/gpt-5', ": OPENROUTER PROCESSING\n\n"],
+    'ollama empty lines' => ['ollama', 'llama3', "\n"],
+    'qwen comments' => ['qwen', 'qwen-plus', ": keep-alive\n\n"],
+    'requesty comments' => ['requesty', 'openai/gpt-5', ": keep-alive\n\n"],
+    'perplexity comments' => ['perplexity', 'sonar', ": keep-alive\n\n"],
+    'z comments' => ['z', 'glm-4.6', ": keep-alive\n\n"],
+]);
+
+it('uses an explicit stream_deadline client option over the timeout', function (): void {
+    $body = new EndlessStream(ANTHROPIC_PING, ANTHROPIC_MESSAGE_START);
+    fakeEndlessStream($body);
+
+    $result = drainStream(Prism::text()
+        ->using('anthropic', 'claude-sonnet-5-5')
+        ->withClientOptions(['timeout' => 300, StreamDeadline::OPTION => 5])
+        ->withPrompt('hi')
+        ->asStream());
+
+    expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($result['caught']->deadlineSeconds)->toBe(5.0)
+        ->and($result['caught']->elapsedSeconds)->toBeLessThanOrEqual(6.0);
+});
+
+it('lets stream_deadline 0 opt out of the total deadline', function (): void {
+    $body = new EndlessStream(ANTHROPIC_PING, ANTHROPIC_MESSAGE_START, safetyLines: 300);
+    fakeEndlessStream($body);
+
+    $result = drainStream(Prism::text()
+        ->using('anthropic', 'claude-sonnet-5-5')
+        ->withClientOptions(['timeout' => 10, StreamDeadline::OPTION => 0])
+        ->withPrompt('hi')
+        ->asStream());
+
+    expect($result['caught'])->not->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($body->hitSafetyCap)->toBeTrue();
+});
+
+it('refuses a stream_deadline that is not a non-negative number of seconds', function (mixed $value): void {
+    fakeEndlessStream(new EndlessStream(ANTHROPIC_PING, ANTHROPIC_MESSAGE_START));
+
+    $result = drainStream(Prism::text()
+        ->using('anthropic', 'claude-sonnet-5-5')
+        ->withClientOptions([StreamDeadline::OPTION => $value])
+        ->withPrompt('hi')
+        ->asStream());
+
+    expect($result['caught'])->toBeInstanceOf(PrismException::class)
+        ->and($result['caught'])->not->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($result['caught']->getMessage())->toContain('stream_deadline');
+})->with([-1, 'soon', INF, true]);
+
+it('does not change a stream that finishes within its deadline', function (): void {
+    $fixture = (string) file_get_contents(__DIR__.'/../Fixtures/anthropic/stream-basic-text-1.sse');
+    Http::fake(fn () => Http::response($fixture, 200, ['Content-Type' => 'text/event-stream']));
+
+    $run = function (array $clientOptions): array {
+        // A slow clock: one second per call, so the stream takes real
+        // (fake) time but finishes well inside the deadline.
+        $now = 0.0;
+        StreamDeadline::useClock(function () use (&$now): float {
+            return $now += 1.0;
+        });
+
+        return drainStream(Prism::text()
+            ->using('anthropic', 'claude-3-7-sonnet-20250219')
+            ->withClientOptions($clientOptions)
+            ->withPrompt('Who are you?')
+            ->asStream());
+    };
+
+    $bounded = $run(['timeout' => 100000]);
+    $unbounded = $run(['timeout' => 100000, StreamDeadline::OPTION => 0]);
+
+    $shape = fn (array $result): array => array_map(
+        fn ($event): array => [$event::class, $event instanceof TextDeltaEvent ? $event->delta : null],
+        $result['events'],
+    );
+
+    expect($bounded['caught'])->toBeNull()
+        ->and($unbounded['caught'])->toBeNull()
+        ->and($shape($bounded))->toBe($shape($unbounded))
+        ->and(end($bounded['events']))->toBeInstanceOf(StreamEndEvent::class);
+});
+
+it('leaves a request that is not streamed alone', function (): void {
+    FixtureResponse::fakeResponseSequence('v1/messages', 'anthropic/generate-text-with-a-prompt');
+    $now = 0.0;
+    StreamDeadline::useClock(function () use (&$now): float {
+        return $now += 1000.0;
+    });
+
+    $response = Prism::text()
+        ->using('anthropic', 'claude-3-5-sonnet-20240620')
+        ->withClientOptions(['timeout' => 1])
+        ->withPrompt('Who are you?')
+        ->asText();
+
+    expect($response->text)->not->toBe('');
+});
+
+it('ends an endless stream on the real clock, within its deadline', function (): void {
+    $body = new EndlessStream(ANTHROPIC_PING, ANTHROPIC_MESSAGE_START, safetyLines: 2_000_000);
+    Http::fake(fn () => Create::promiseFor(new Psr7Response(200, ['Content-Type' => 'text/event-stream'], $body)));
+
+    $started = hrtime(true);
+    $result = drainStream(Prism::text()
+        ->using('anthropic', 'claude-sonnet-5-5')
+        ->withClientOptions(['timeout' => 0.3])
+        ->withPrompt('hi')
+        ->asStream());
+    $seconds = (hrtime(true) - $started) / 1e9;
+
+    expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($result['caught']->elapsedSeconds)->toBeGreaterThan(0.3)
+        ->and($seconds)->toBeLessThan(3.0)
+        ->and($body->hitSafetyCap)->toBeFalse();
+});
+
+it('bounds a Replicate stream on both of its streaming hosts', function (string $streamUrl): void {
+    config()->set('prism.providers.replicate.api_key', 'fake-key');
+    $body = new EndlessStream(": keep-alive\n\n");
+    StreamDeadline::useClock(fn (): float => $body->now);
+
+    Http::fake([
+        'api.replicate.com/v1/predictions' => Http::response(['id' => 'p1', 'status' => 'starting', 'urls' => ['stream' => $streamUrl]], 201),
+        parse_url($streamUrl, PHP_URL_HOST).'/*' => fn () => Create::promiseFor(new Psr7Response(200, ['Content-Type' => 'text/event-stream'], $body)),
+    ]);
+
+    $result = drainStream(Prism::text()
+        ->using('replicate', 'meta/meta-llama-3-8b-instruct')
+        ->withClientOptions(['timeout' => 10])
+        ->withPrompt('hi')
+        ->asStream());
+
+    expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($result['caught']->deadlineSeconds)->toBe(10.0)
+        ->and($body->hitSafetyCap)->toBeFalse()
+        ->and($body->closed)->toBeTrue();
+})->with([
+    'legacy host' => 'https://stream.replicate.com/v1/files/abc',
+    'current host' => 'https://streaming.api.replicate.com/v1/streams/abc',
+]);
+
+/** A process-local native fopen transport for the Azure v1 path; never opens a connection. */
+class EndlessAzureStreamWrapper
+{
+    public $context;
+
+    public static float $now = 0.0;
+
+    public static int $lines = 0;
+
+    public static bool $closed = false;
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
+    {
+        if ($path !== 'https://offline.invalid/openai/v1/chat/completions') {
+            throw new LogicException('Unexpected URL refused by native fixture.');
+        }
+
+        return true;
+    }
+
+    public function stream_read(int $count): string
+    {
+        self::$lines++;
+        self::$now += 1.0;
+
+        return ": keep-alive\n";
+    }
+
+    public function stream_eof(): bool
+    {
+        return self::$lines >= 5000;
+    }
+
+    public function stream_close(): void
+    {
+        self::$closed = true;
+    }
+
+    public function stream_stat(): array
+    {
+        return [];
+    }
+
+    public function stream_set_option(int $option, int $arg1, ?int $arg2): bool
+    {
+        return true;
+    }
+}
+
+it('bounds the Azure v1 native stream, which does not use the HTTP client', function (): void {
+    EndlessAzureStreamWrapper::$now = 0.0;
+    EndlessAzureStreamWrapper::$lines = 0;
+    EndlessAzureStreamWrapper::$closed = false;
+    StreamDeadline::useClock(fn (): float => EndlessAzureStreamWrapper::$now);
+
+    expect(stream_wrapper_unregister('https'))->toBeTrue();
+    expect(stream_wrapper_register('https', EndlessAzureStreamWrapper::class))->toBeTrue();
+
+    try {
+        $handler = new Stream(
+            Http::baseUrl('https://offline.invalid')->timeout(10),
+            new Azure('https://offline.invalid/openai/v1', 'fake-key', 'v1'),
+        );
+        $result = drainStream($handler->handle(new Request(model: 'owned', messages: [new UserMessage('hi')])));
+    } finally {
+        stream_wrapper_restore('https');
+    }
+
+    expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($result['caught']->deadlineSeconds)->toBe(10.0)
+        ->and(EndlessAzureStreamWrapper::$lines)->toBeLessThan(5000)
+        ->and(EndlessAzureStreamWrapper::$closed)->toBeTrue();
+});
