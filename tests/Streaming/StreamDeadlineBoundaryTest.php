@@ -461,3 +461,53 @@ it('drops the transport failure on the legacy Replicate stream host only', funct
     'legacy host' => ['https://stream.replicate.com/v1/files/abc', false],
     'current host' => ['https://streaming.api.replicate.com/v1/streams/abc', true],
 ]);
+
+it('closes a followed redirect by the rule of the installed Guzzle major', function (int $major, int $status, bool $followed): void {
+    expect(StreamDeadline::followsRedirect($status, true, ['allow_redirects' => true], $major))->toBe($followed)
+        ->and(StreamDeadline::followsRedirect($status, false, ['allow_redirects' => true], $major))->toBeFalse()
+        ->and(StreamDeadline::followsRedirect($status, true, ['allow_redirects' => false], $major))->toBeFalse();
+})->with([
+    'Guzzle 8, 302' => [8, 302, true],
+    'Guzzle 8, 308' => [8, 308, true],
+    'Guzzle 8, 300' => [8, 300, false],
+    'Guzzle 8, 304' => [8, 304, false],
+    // Guzzle 7 follows any 3xx with a Location.
+    'Guzzle 7, 302' => [7, 302, true],
+    'Guzzle 7, 300' => [7, 300, true],
+    'Guzzle 7, 304' => [7, 304, true],
+    'Guzzle 7, 399' => [7, 399, true],
+    'Guzzle 7, 200' => [7, 200, false],
+]);
+
+it('drops the transport failure when a guarded media fetch fails waiting for headers after the deadline', function (bool $synchronous): void {
+    app()->instance(HostResolver::class, new class implements HostResolver
+    {
+        public function resolve(string $host): array
+        {
+            return $host === 'media.example' ? ['93.184.216.34'] : [];
+        }
+    });
+    $now = 0.0;
+    StreamDeadline::useClock(function () use (&$now): float {
+        return $now;
+    });
+    Http::fake(['media.example/*' => function () use (&$now, $synchronous): PromiseInterface {
+        $now = 1000.0;
+        $failure = new RuntimeException('Connection to https://media.example/picture.png?X-Amz-Signature=secret-signature timed out');
+        if ($synchronous) {
+            throw $failure;
+        }
+
+        return Create::rejectionFor($failure);
+    }]);
+
+    $caught = null;
+    try {
+        Image::fromUrl('https://media.example/picture.png')->fetchPublicUrlContent();
+    } catch (Throwable $exception) {
+        $caught = $exception;
+    }
+
+    expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
+        ->and($caught->getPrevious())->toBeNull();
+})->with(['rejected promise' => false, 'thrown synchronously' => true]);
