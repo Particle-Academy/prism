@@ -628,8 +628,11 @@ class Media implements Arrayable
 
         if ($deadline instanceof StreamDeadline) {
             $remaining = max(StreamDeadline::MINIMUM_SECONDS, $deadline->seconds - $deadline->elapsed());
-            $options['timeout'] = $remaining;
-            $options['connect_timeout'] = min($remaining, 10.0);
+            // A hair past the time left, so a transfer curl stops for time
+            // has passed the deadline by the clock that judges it (curl
+            // rounds to milliseconds and starts its timer later).
+            $options['timeout'] = $remaining + 0.01;
+            $options['connect_timeout'] = min($remaining + 0.01, 10.0);
             $idle = min($idle, max(1, (int) ceil($remaining)));
         } else {
             $options['timeout'] = 0;
