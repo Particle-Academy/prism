@@ -5,15 +5,17 @@ declare(strict_types=1);
 namespace Prism\Prism\Support;
 
 use Prism\Prism\Streaming\StreamDeadline;
+use RuntimeException;
 
 /**
  * A response body sink that refuses to grow past a byte cap or past a stream
  * deadline.
  *
  * It is a PHP stream wrapper, so the HTTP client (and Laravel's HTTP fake)
- * can write to it as an ordinary resource. A refused write returns 0 bytes,
- * which makes curl and Guzzle's stream handler stop the transfer at once; the
- * reason is kept for the caller to read with refusal().
+ * can write to it as an ordinary resource. A refused write throws, which stops
+ * the transfer at once under curl and Guzzle's stream handler, whatever the
+ * guzzlehttp/psr7 version; the reason is kept for the caller to read with
+ * refusal().
  *
  * @internal
  */
@@ -61,7 +63,7 @@ class BoundedSink
         if ($sink === false) {
             unset(self::$sinks[$id]);
 
-            throw new \RuntimeException('Could not open a bounded response sink.');
+            throw new RuntimeException('Could not open a bounded response sink.');
         }
 
         return [$sink, $id];
@@ -166,12 +168,12 @@ class BoundedSink
         $this->buffer = null;
     }
 
-    protected function refuse(string $reason): int
+    protected function refuse(string $reason): never
     {
         if (isset(self::$sinks[$this->id]) && self::$sinks[$this->id]['refused'] === null) {
             self::$sinks[$this->id]['refused'] = $reason;
         }
 
-        return 0;
+        throw new RuntimeException('The response sink refused the body ('.$reason.').');
     }
 }

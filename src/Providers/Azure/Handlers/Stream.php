@@ -86,6 +86,28 @@ class Stream
     /**
      * @return Generator<StreamEvent>
      */
+    /**
+     * The native stream's per-read timeout: the client's `read_timeout`, else
+     * its `timeout`, else 300 seconds, and never longer than the deadline.
+     */
+    protected function nativeReadTimeout(?StreamDeadline $deadline): float
+    {
+        $options = $this->client->getOptions();
+        $seconds = 300.0;
+
+        foreach (['read_timeout', 'timeout'] as $key) {
+            $value = $options[$key] ?? null;
+
+            if (! is_bool($value) && is_numeric($value) && is_finite((float) $value) && (float) $value > 0) {
+                $seconds = (float) $value;
+
+                break;
+            }
+        }
+
+        return $deadline instanceof StreamDeadline ? min($seconds, $deadline->seconds) : $seconds;
+    }
+
     protected function processV1NativeStream(Request $request, int $depth = 0): Generator
     {
         $this->streamFailureTracker = new StreamFailureUsageTracker('azure', $depth);
@@ -113,7 +135,7 @@ class Stream
                 ]),
                 'content' => json_encode($this->buildRequestPayload($request, true), JSON_UNESCAPED_SLASHES),
                 'ignore_errors' => true,
-                'timeout' => $deadline instanceof StreamDeadline ? min(300.0, $deadline->seconds) : 300,
+                'timeout' => $this->nativeReadTimeout($deadline),
             ],
         ]);
 

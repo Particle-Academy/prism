@@ -393,6 +393,13 @@ class LoopbackStreamHandlerImage extends LoopbackFetchImage
     {
         return parent::guardedClient()->setHandler(new StreamHandler);
     }
+
+    // Guzzle 8's stream handler refuses curl options, as it would where
+    // ext-curl is not loaded.
+    protected function curlOptions(int $idleSeconds): array
+    {
+        return [];
+    }
 }
 
 it('stops fetchPublicUrlContent at the byte cap and the deadline on the Guzzle stream handler too', function (string $limit): void {
@@ -410,8 +417,8 @@ it('stops fetchPublicUrlContent at the byte cap and the deadline on the Guzzle s
     $seconds = (hrtime(true) - $started) / 1e9;
 
     $limit === 'cap'
-        ? expect($caught)->toBeInstanceOf(PrismUrlRefused::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')->and($caught->code())->toBe('media_too_large')
-        : expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown');
+        ? expect($caught)->toBeInstanceOf(PrismUrlRefused::class, $caught instanceof Throwable ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')->and($caught->code())->toBe('media_too_large')
+        : expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class, $caught instanceof Throwable ? $caught::class.': '.$caught->getMessage() : 'nothing thrown');
     expect($seconds)->toBeLessThan(1.0 + 1.0);
 })->with(['cap', 'deadline']);
 

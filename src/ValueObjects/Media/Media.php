@@ -5,6 +5,7 @@ namespace Prism\Prism\ValueObjects\Media;
 use finfo;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Filesystem\FilesystemAdapter;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
@@ -448,14 +449,20 @@ class Media implements Arrayable
      * request, which only connection-level pinning closes. See
      * {@see PublicUrl}.
      *
-     * BOUNDED. The URL is one the caller does not trust, so the size of its
-     * answer is not theirs to choose either: a public host can answer with
-     * gigabytes and take the worker's memory with it (G-90). The body is read
-     * as a stream and refused with `media_too_large` past `$maxBytes`; a
-     * declared Content-Length over it is refused before any body is read. The
-     * default, 32 MiB, is the largest inline document the providers accept.
+     * BOUNDED. The URL is one the caller does not trust, so neither the size
+     * nor the duration of its answer is the caller's to choose (G-90, G-422).
+     * A public host can answer with gigabytes and take the worker's memory
+     * with it. The body is written to a sink that stops the transfer past
+     * `$maxBytes` (`media_too_large`), and a declared Content-Length over it
+     * is refused when the headers arrive. The default, 32 MiB, is the largest
+     * inline document the providers accept. Every request is bounded by the
+     * stream deadline (`prism.stream_deadline`), in total with curl. With the
+     * deadline off there is no total bound; curl still stops a transfer under
+     * 1 byte a second for 30 seconds.
      *
      * @throws PrismUrlRefused when the URL, or a redirect from it, is not public, or the answer is over $maxBytes
+     * @throws PrismStreamDeadlineExceededException when the fetch passes the stream deadline
+     * @throws PrismException when the transfer fails for any other reason; the message names the URL without its query
      */
     public function fetchPublicUrlContent(int $maxRedirects = 5, int $maxBytes = 32 * 1024 * 1024): static
     {
@@ -638,16 +645,18 @@ class Media implements Arrayable
             $options['timeout'] = 0;
         }
 
-        if (defined('CURLOPT_LOW_SPEED_LIMIT') && defined('CURLOPT_LOW_SPEED_TIME')) {
-            $options['curl'] = [constant('CURLOPT_LOW_SPEED_LIMIT') => 1, constant('CURLOPT_LOW_SPEED_TIME') => $idle];
+        $curl = $this->curlOptions($idle);
+
+        if ($curl !== []) {
+            $options['curl'] = $curl;
         }
 
         try {
             /** @var Response $response */
-            $response = Http::withoutRedirecting()->withOptions($options)->get($url);
+            $response = $this->guardedClient()->withOptions($options)->get($url);
         } catch (Throwable $failure) {
             if ($declared !== null) {
-                throw new PrismUrlRefused('media_too_large', $this->safeUrl(markQuery: false).' declares '.$declared.' bytes, over the '.$maxBytes.'-byte cap.');
+                throw new PrismUrlRefused('media_too_large', $this->safeUrl().' declares '.$declared.' bytes, over the '.$maxBytes.'-byte cap.');
             }
 
             $this->refuseBySink($id, $maxBytes, $deadline);
@@ -680,6 +689,28 @@ class Media implements Arrayable
     protected function assertPublicUrl(string $url, HostResolver $resolver): void
     {
         PublicUrl::assert($url, $resolver);
+    }
+
+    /** The HTTP client a guarded fetch sends each request with; it never follows a redirect itself. */
+    protected function guardedClient(): PendingRequest
+    {
+        return Http::withoutRedirecting();
+    }
+
+    /**
+     * curl options for a guarded fetch: stop a transfer under 1 byte a second
+     * for $idleSeconds. Empty without ext-curl, where the HTTP client's
+     * handler is not curl (and Guzzle 8's stream handler refuses them).
+     *
+     * @return array<int, int>
+     */
+    protected function curlOptions(int $idleSeconds): array
+    {
+        if (! defined('CURLOPT_LOW_SPEED_LIMIT') || ! defined('CURLOPT_LOW_SPEED_TIME')) {
+            return [];
+        }
+
+        return [constant('CURLOPT_LOW_SPEED_LIMIT') => 1, constant('CURLOPT_LOW_SPEED_TIME') => $idleSeconds];
     }
 
     /** Seconds a guarded fetch may run below 1 byte a second before curl stops it. */
@@ -773,7 +804,7 @@ class Media implements Arrayable
      * "there was one, and it is not shown" is a different fact from "there was
      * none", and the difference matters when reading the failure.
      */
-    protected function safeUrl(bool $markQuery = true): string
+    protected function safeUrl(): string
     {
         $parts = parse_url((string) $this->url);
 
@@ -787,7 +818,7 @@ class Media implements Arrayable
             $parts['host'],
             isset($parts['port']) ? ':'.$parts['port'] : '',
             $parts['path'] ?? '',
-            isset($parts['query']) && $markQuery ? '?[redacted]' : '',
+            isset($parts['query']) ? '?[redacted]' : '',
         );
     }
 
