@@ -17,6 +17,7 @@ use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Support\HostResolver;
 use Prism\Prism\ValueObjects\Media\Image;
 use Psr\Http\Message\RequestInterface;
+use Psr\Http\Message\ResponseInterface;
 use Tests\TestDoubles\EndlessStream;
 use Tests\TestDoubles\NeverStream;
 
@@ -337,3 +338,126 @@ it('bounds a guarded media fetch with an endless body', function (): void {
         ->and($body->hitSafetyCap)->toBeFalse()
         ->and($body->closed)->toBeTrue();
 });
+
+/** Call the middleware once with $options and a handler answering $response. */
+function throughMiddleware(array $options, Psr7Response $response): ResponseInterface
+{
+    $handler = fn (RequestInterface $request, array $options): PromiseInterface => Create::promiseFor($response);
+
+    return StreamDeadline::middleware()($handler)(new Request('GET', 'https://offline.invalid/a'), $options)->wait();
+}
+
+it('closes the body of a redirect the client will follow, and wraps one it will not', function (array $options, int $status, bool $closed): void {
+    $body = new EndlessStream("x\n");
+
+    throughMiddleware(['stream' => true, StreamDeadline::OPTION => 60, ...$options], new Psr7Response($status, ['Location' => '/b'], $body));
+
+    expect($body->closed)->toBe($closed);
+})->with([
+    'followed 302' => [['allow_redirects' => true], 302, true],
+    'followed 307' => [['allow_redirects' => ['max' => 5]], 307, true],
+    'redirects off' => [['allow_redirects' => false], 302, false],
+    'on_redirect callback reads it' => [['allow_redirects' => ['max' => 5, 'on_redirect' => fn () => null]], 302, false],
+    'not a followed status' => [['allow_redirects' => true], 304, false],
+]);
+
+it('gives every redirect hop of one send the deadline that started with the first', function (): void {
+    $now = 0.0;
+    StreamDeadline::useClock(function () use (&$now): float {
+        return $now;
+    });
+    // Laravel creates one on_stats closure per send; Guzzle passes it to each hop.
+    $options = ['stream' => true, StreamDeadline::OPTION => 10, 'allow_redirects' => true, 'on_stats' => function (): void {}];
+
+    throughMiddleware($options, new Psr7Response(302, ['Location' => '/b']));
+    $now = 8.0;
+    $final = throughMiddleware($options, new Psr7Response(200, [], new EndlessStream("x\n", secondsPerLine: 0.0)));
+
+    $now = 10.5;
+    expect(fn (): string => $final->getBody()->read(1))->toThrow(PrismStreamDeadlineExceededException::class);
+
+    // A new send (a new closure) starts its own deadline.
+    $fresh = throughMiddleware([...$options, 'on_stats' => function (): void {}], new Psr7Response(200, [], new EndlessStream("x\n", secondsPerLine: 0.0)));
+    expect($fresh->getBody()->read(1))->toBe('x');
+});
+
+it('refuses to send a hop that would start past the deadline', function (): void {
+    $now = 20.0;
+    StreamDeadline::useClock(function () use (&$now): float {
+        return $now;
+    });
+    $sent = false;
+    $handler = function () use (&$sent): PromiseInterface {
+        $sent = true;
+
+        return Create::promiseFor(new Psr7Response(200));
+    };
+
+    expect(fn () => StreamDeadline::middleware()($handler)(new Request('GET', 'https://offline.invalid'), ['stream' => true, StreamDeadline::OPTION => 10, StreamDeadline::STARTED_AT_OPTION => 5.0]))
+        ->toThrow(PrismStreamDeadlineExceededException::class)
+        ->and($sent)->toBeFalse();
+});
+
+it('ignores a deadline start later than now', function (): void {
+    StreamDeadline::useClock(fn (): float => 100.0);
+
+    $deadline = StreamDeadline::fromOptions([StreamDeadline::OPTION => 10], 1_000_000.0);
+
+    expect($deadline->elapsed())->toBe(0.0);
+    StreamDeadline::useClock(fn (): float => 111.0);
+    expect(fn () => $deadline->enforce())->toThrow(PrismStreamDeadlineExceededException::class);
+});
+
+it('carries one deadline across the redirect hops of a guarded media fetch', function (): void {
+    config()->set('prism.stream_deadline', 30);
+    app()->instance(HostResolver::class, new class implements HostResolver
+    {
+        public function resolve(string $host): array
+        {
+            return $host === 'media.example' ? ['93.184.216.34'] : [];
+        }
+    });
+    $now = 0.0;
+    StreamDeadline::useClock(function () use (&$now): float {
+        return $now;
+    });
+    // Each redirect hop takes 20 s to answer.
+    $hop = function (string $next) use (&$now): PromiseInterface {
+        $now += 20.0;
+
+        return Create::promiseFor(new Psr7Response(302, ['Location' => $next]));
+    };
+    Http::fake([
+        'media.example/a.png' => fn (): PromiseInterface => $hop('/b.png'),
+        'media.example/b.png' => fn (): PromiseInterface => $hop('/c.png'),
+        'media.example/c.png' => Http::response((string) file_get_contents(__DIR__.'/../Fixtures/diamond.png')),
+    ]);
+
+    expect(fn (): Image => Image::fromUrl('https://media.example/a.png')->fetchPublicUrlContent())
+        ->toThrow(PrismStreamDeadlineExceededException::class);
+    Http::assertNotSent(fn (Illuminate\Http\Client\Request $request): bool => str_ends_with($request->url(), '/c.png'));
+});
+
+it('drops the transport failure on the legacy Replicate stream host only', function (string $streamUrl, bool $kept): void {
+    config()->set('prism.providers.replicate.api_key', 'fake-key');
+    $body = signedUrlFailureBody();
+    Http::fake([
+        'api.replicate.com/v1/predictions' => Http::response(['id' => 'p1', 'status' => 'starting', 'urls' => ['stream' => $streamUrl]], 201),
+        parse_url($streamUrl, PHP_URL_HOST).'/*' => fn (): PromiseInterface => Create::promiseFor(new Psr7Response(200, ['Content-Type' => 'text/event-stream'], $body)),
+    ]);
+
+    $caught = null;
+    try {
+        foreach (Prism::text()->using('replicate', 'meta/meta-llama-3-8b-instruct')->withPrompt('hi')->asStream() as $event) {
+            // Drain.
+        }
+    } catch (Throwable $exception) {
+        $caught = $exception;
+    }
+
+    expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($caught->getPrevious() !== null)->toBe($kept);
+})->with([
+    'legacy host' => ['https://stream.replicate.com/v1/files/abc', false],
+    'current host' => ['https://streaming.api.replicate.com/v1/streams/abc', true],
+]);

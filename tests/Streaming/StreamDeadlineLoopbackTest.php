@@ -103,3 +103,25 @@ function describeFailure(?Throwable $caught): string
 
     return $parts === [] ? 'nothing was thrown' : implode(' <- ', $parts);
 }
+
+it('ends a request whose server never sends headers at the deadline on the real handler', function (): void {
+    // timeout is 5 s; the deadline lowers it to 0.5 s, and a request that
+    // fails after the deadline is reported as the deadline.
+    $result = readLoopbackStream('silent', deadline: 0.5, timeout: 5);
+
+    expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class, describeFailure($result['caught']))
+        ->and($result['seconds'])->toBeGreaterThanOrEqual(0.5)
+        ->and($result['seconds'])->toBeLessThan(0.5 + 0.75);
+});
+
+it('carries one deadline across same-origin redirects the client follows on the real handler', function (): void {
+    // Two redirect hops take 0.4 s each before the final stream starts. With
+    // one deadline for the whole request, the stream ends about 1 s after it
+    // was sent, not 1 s after the last hop.
+    $result = readLoopbackStream('redirect', deadline: 1.0, timeout: 5);
+
+    expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class, describeFailure($result['caught']))
+        ->and($result['caught']->elapsedSeconds)->toBeGreaterThan(1.0)
+        ->and($result['seconds'])->toBeGreaterThanOrEqual(1.0)
+        ->and($result['seconds'])->toBeLessThan(1.5);
+});
