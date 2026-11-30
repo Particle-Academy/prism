@@ -9,11 +9,14 @@ declare(strict_types=1);
 //   trickle  - a keep-alive comment line every 50 ms;
 //   silent   - reads the request and never answers;
 //   redirect - /stream and /hop1 each answer a same-origin 302 after 0.4 s,
-//              to /hop1 and then /hop2; /hop2 trickles.
+//              to /hop1 and then /hop2; /hop2 trickles;
+//   status300, status305 - /stream answers that status with a Location of
+//              /final and an endless body, writing hop-closed.txt in the
+//              folder once the client closes it; /final trickles.
 // It gives up after 20 seconds, so it never outlives a test run.
 $folder = $argv[1] ?? '';
 $mode = $argv[2] ?? '';
-if (! is_dir($folder) || dirname((string) realpath($folder)) !== realpath(sys_get_temp_dir()) || ! str_starts_with(basename($folder), 'prism-deadline-') || ! in_array($mode, ['stall', 'trickle', 'silent', 'redirect'], true)) {
+if (! is_dir($folder) || dirname((string) realpath($folder)) !== realpath(sys_get_temp_dir()) || ! str_starts_with(basename($folder), 'prism-deadline-') || ! in_array($mode, ['stall', 'trickle', 'silent', 'redirect', 'status300', 'status305'], true)) {
     exit(2);
 }
 
@@ -60,7 +63,23 @@ while (microtime(true) < $giveUpAt) {
     } elseif ($mode === 'trickle') {
         @fwrite($connection, $stream);
         $trickle($connection);
-    } elseif ($path === '/stream' || $path === '/hop1') {
+    } elseif (($mode === 'status300' || $mode === 'status305') && $path === '/stream') {
+        $status = $mode === 'status300' ? '300 Multiple Choices' : '305 Use Proxy';
+        @fwrite($connection, "HTTP/1.1 {$status}
+Location: /final
+Content-Type: text/plain
+Connection: close
+
+");
+        // Blocks once the client stops reading; fails once it closes.
+        while (microtime(true) < $giveUpAt && @fwrite($connection, str_repeat('x', 8192)) !== false) {
+            usleep(1_000);
+        }
+        file_put_contents($folder.'/hop-closed.txt', 'closed');
+        fclose($connection);
+
+        continue;
+    } elseif ($mode === 'redirect' && ($path === '/stream' || $path === '/hop1')) {
         usleep(400_000);
         $next = $path === '/stream' ? '/hop1' : '/hop2';
         @fwrite($connection, "HTTP/1.1 302 Found\r\nLocation: {$next}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");

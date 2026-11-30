@@ -2,8 +2,10 @@
 
 declare(strict_types=1);
 
+use GuzzleHttp\ClientInterface;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
+use Prism\Prism\Streaming\DeadlineStream;
 use Prism\Prism\Streaming\StreamDeadline;
 
 /*
@@ -125,3 +127,59 @@ it('carries one deadline across same-origin redirects the client follows on the 
         ->and($result['seconds'])->toBeGreaterThanOrEqual(1.0)
         ->and($result['seconds'])->toBeLessThan(1.5);
 });
+
+it('closes a 300 or 305 redirect body only where the installed Guzzle follows it, on the real handler', function (string $mode): void {
+    $folder = sys_get_temp_dir().DIRECTORY_SEPARATOR.'prism-deadline-'.bin2hex(random_bytes(6));
+    mkdir($folder);
+    $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+    $process = proc_open(
+        [PHP_BINARY, __DIR__.'/../Fixtures/stream-deadline-server.php', $folder, $mode],
+        [0 => ['file', $null, 'r'], 1 => ['file', $null, 'w'], 2 => ['file', $null, 'w']],
+        $pipes,
+    );
+    $hopClosed = function () use ($folder): bool {
+        $until = microtime(true) + 3;
+        while (! is_file($folder.'/hop-closed.txt') && microtime(true) < $until) {
+            usleep(20_000);
+        }
+
+        return is_file($folder.'/hop-closed.txt');
+    };
+
+    try {
+        $readyAt = microtime(true) + 10;
+        while (! is_file($folder.'/ready.json') && microtime(true) < $readyAt) {
+            usleep(20_000);
+        }
+        $url = json_decode((string) file_get_contents($folder.'/ready.json'), true, flags: JSON_THROW_ON_ERROR)['url'];
+        expect($url)->toStartWith('http://127.0.0.1:');
+
+        $response = Http::withMiddleware(StreamDeadline::middleware())
+            ->withOptions(['stream' => true, 'timeout' => 5, StreamDeadline::OPTION => 1.0])
+            ->get($url);
+        $body = $response->toPsrResponse()->getBody();
+
+        if (ClientInterface::MAJOR_VERSION < 8) {
+            // Guzzle 7 follows any 3xx with a Location: the hop's body was
+            // closed (the server could only serve /final after that).
+            expect($response->status())->toBe(200)
+                ->and($hopClosed())->toBeTrue()
+                ->and($body)->toBeInstanceOf(DeadlineStream::class);
+        } else {
+            // Guzzle 8 does not follow a 300 or 305: the response is the
+            // caller's, wrapped by the deadline and left open to read.
+            expect($response->status())->toBe($mode === 'status300' ? 300 : 305)
+                ->and($body)->toBeInstanceOf(DeadlineStream::class)
+                ->and($body->read(8))->toBe('xxxxxxxx')
+                ->and(is_file($folder.'/hop-closed.txt'))->toBeFalse();
+            $body->close();
+            expect($hopClosed())->toBeTrue();
+        }
+    } finally {
+        proc_terminate($process);
+        proc_close($process);
+        @unlink($folder.'/ready.json');
+        @unlink($folder.'/hop-closed.txt');
+        @rmdir($folder);
+    }
+})->with(['status300', 'status305']);

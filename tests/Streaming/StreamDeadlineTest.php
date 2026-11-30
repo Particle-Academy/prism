@@ -487,3 +487,65 @@ it('bounds the Azure v1 native stream, which does not use the HTTP client', func
         ->and(EndlessAzureStreamWrapper::$lines)->toBeLessThan(5000)
         ->and(EndlessAzureStreamWrapper::$closed)->toBeTrue();
 });
+
+/** A native fopen transport whose open fails after taking $openSeconds; never opens a connection. */
+class FailingAzureOpenWrapper
+{
+    public $context;
+
+    public static float $now = 0.0;
+
+    public static float $openSeconds = 0.0;
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
+    {
+        if ($path !== 'https://offline.invalid/openai/v1/chat/completions') {
+            throw new LogicException('Unexpected URL refused by native fixture.');
+        }
+        self::$now += self::$openSeconds;
+
+        return false;
+    }
+}
+
+it('does not fall back to a second Azure v1 request when the stream fails to open after the deadline', function (float $openSeconds, bool $warningsReported): void {
+    FailingAzureOpenWrapper::$now = 0.0;
+    FailingAzureOpenWrapper::$openSeconds = $openSeconds;
+    StreamDeadline::useClock(fn (): float => FailingAzureOpenWrapper::$now);
+    Http::fake(['offline.invalid/*' => Http::response(['choices' => [['message' => ['content' => 'fallback'], 'finish_reason' => 'stop']], 'usage' => ['prompt_tokens' => 1, 'completion_tokens' => 1]])]);
+
+    expect(stream_wrapper_unregister('https'))->toBeTrue();
+    expect(stream_wrapper_register('https', FailingAzureOpenWrapper::class))->toBeTrue();
+    // With warnings reported, the failed open throws ErrorException (as under
+    // Laravel's error handler); without, fopen() returns false and the
+    // handler's fallback branch runs.
+    $reporting = error_reporting($warningsReported ? E_ALL : E_ALL & ~E_WARNING);
+
+    try {
+        $handler = new Stream(
+            Http::baseUrl('https://offline.invalid')->withOptions([StreamDeadline::OPTION => 10]),
+            new Azure('https://offline.invalid/openai/v1', 'fake-key', 'v1'),
+        );
+        $result = drainStream($handler->handle(new Request(model: 'owned', messages: [new UserMessage('hi')])));
+    } finally {
+        error_reporting($reporting);
+        stream_wrapper_restore('https');
+    }
+
+    if ($openSeconds > 10) {
+        expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+            ->and($result['caught']->getPrevious())->toBeNull();
+        Http::assertNothingSent();
+
+        return;
+    }
+
+    // Before the deadline the open failure is handled as it was.
+    expect($result['caught'])->not->toBeInstanceOf(PrismStreamDeadlineExceededException::class);
+    $warningsReported ? Http::assertNothingSent() : Http::assertSentCount(1);
+})->with([
+    'open fails after the deadline, warning thrown' => [11.0, true],
+    'open fails after the deadline, fopen returns false' => [11.0, false],
+    'open fails before the deadline, warning thrown' => [1.0, true],
+    'open fails before the deadline, fopen returns false' => [1.0, false],
+]);
