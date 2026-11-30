@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
 use Prism\Prism\Concerns\CopiesWithProviderOptions;
 use Prism\Prism\Concerns\HasProviderOptions;
+use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
 use Prism\Prism\Exceptions\PrismUrlRefused;
 use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Support\HostResolver;
@@ -504,7 +505,12 @@ class Media implements Arrayable
             }
         }
 
-        $content = $response instanceof Response ? $this->boundedBody($response, $maxBytes) : '';
+        try {
+            $content = $response instanceof Response ? $this->boundedBody($response, $maxBytes) : '';
+        } catch (PrismStreamDeadlineExceededException $exception) {
+            // Without the transport failure: it can name the URL, which may be signed.
+            throw new PrismStreamDeadlineExceededException($exception->deadlineSeconds, $exception->elapsedSeconds);
+        }
 
         if ($content === '' || $content === '0') {
             throw new InvalidArgumentException($this->safeUrl().' returns no content.');
@@ -563,9 +569,11 @@ class Media implements Arrayable
     /**
      * The body, read in chunks and refused the moment it passes `$maxBytes`,
      * so an oversized answer is never held whole. A declared Content-Length
-     * over the cap is refused before reading anything.
+     * over the cap is refused before reading anything. The body stops at its
+     * stream deadline.
      *
      * @throws PrismUrlRefused
+     * @throws PrismStreamDeadlineExceededException
      */
     protected function boundedBody(Response $response, int $maxBytes): string
     {

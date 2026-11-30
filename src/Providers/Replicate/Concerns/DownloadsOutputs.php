@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\Replicate\Concerns;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
 use Prism\Prism\Streaming\StreamDeadline;
 
 trait DownloadsOutputs
@@ -65,6 +66,9 @@ trait DownloadsOutputs
             } finally {
                 $stream->close();
             }
+        } catch (PrismStreamDeadlineExceededException $exception) {
+            // Without the transport failure: it can name the signed URL.
+            throw new PrismStreamDeadlineExceededException($exception->deadlineSeconds, $exception->elapsedSeconds);
         } catch (PrismException $exception) {
             throw $exception;
         } catch (\Exception) {

@@ -78,7 +78,7 @@ it('ends a trickling stream at its deadline on the real handler', function (): v
         ->and($result['seconds'])->toBeLessThan(1.5);
 });
 
-it('ends a stream that stalls after its headers within twice the deadline on the real handler', function (): void {
+it('ends a stream that stalls after its headers within the deadline plus one rounded read timeout on the real handler', function (): void {
     // timeout is 5 s: without the lowered read timeout, the stalled read would
     // wait for that long (or, with no read timeout at all, for the server's 20 s).
     $result = readLoopbackStream('stall', deadline: 0.5, timeout: 5);
@@ -89,7 +89,8 @@ it('ends a stream that stalls after its headers within twice the deadline on the
     expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class, describeFailure($result['caught']))
         ->and($result['caught']->getPrevious())->not->toBeNull()
         ->and($result['seconds'])->toBeGreaterThanOrEqual(0.5)
-        ->and($result['seconds'])->toBeLessThan(2 * 0.5 + 0.75);
+        // The deadline (0.5 s), then one read timeout rounded up to 1 s, plus slack.
+        ->and($result['seconds'])->toBeLessThan(0.5 + 1.0 + 0.75);
 });
 
 /** What stopped the read, for a failure message: class, message and the chain. */

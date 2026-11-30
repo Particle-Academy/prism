@@ -39,7 +39,8 @@ use Throwable;
  * connecting and the wait for the response headers (on Guzzle 7 it also
  * limits each read), and `read_timeout`, which limits each read of the body.
  * The middleware lowers both to the deadline (see boundReadTimeouts()), so a
- * silent connection ends within at most twice the deadline.
+ * silent connection ends within at most twice the deadline, plus up to a
+ * second of rounding.
  */
 class StreamDeadline
 {
@@ -209,7 +210,8 @@ class StreamDeadline
      *   7) becomes the deadline when it is longer, zero or unset;
      * - `read_timeout` (each read of the body) becomes the deadline when it
      *   is longer, and min(deadline, timeout) when it is zero or unset, with
-     *   Guzzle 8's 60-second idle default standing in for an unset timeout.
+     *   Guzzle 8's 60-second idle default standing in for an unset timeout;
+     *   either way rounded up to whole seconds.
      *
      * A stream that finishes within the deadline never waits longer than that
      * for its headers or for one read, so it is unaffected by the first rule
@@ -229,10 +231,12 @@ class StreamDeadline
             $options['timeout'] = $seconds;
         }
 
+        // Rounded up to whole seconds: Guzzle 7 scales the fraction of a
+        // read_timeout ten times too short (0.5 s would become 50 ms).
         if ($readTimeout === null) {
-            $options['read_timeout'] = min($seconds, $timeout ?? self::DEFAULT_READ_TIMEOUT);
+            $options['read_timeout'] = ceil(min($seconds, $timeout ?? self::DEFAULT_READ_TIMEOUT));
         } elseif ($readTimeout > $seconds) {
-            $options['read_timeout'] = $seconds;
+            $options['read_timeout'] = ceil($seconds);
         }
 
         return $options;
