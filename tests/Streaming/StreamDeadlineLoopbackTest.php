@@ -84,10 +84,10 @@ it('ends a stream that stalls after its headers within the deadline plus one rou
     $result = readLoopbackStream('stall', deadline: 0.5, timeout: 5);
 
     // The stalled read times out at the lowered read timeout, after the
-    // deadline: that is reported as the deadline, with the handler's own
-    // timeout kept as the previous exception.
+    // deadline, and that is reported as the deadline. Depending on PHP and
+    // Guzzle, the timed-out read either throws (kept as the previous
+    // exception) or returns nothing (no previous); both end here.
     expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class, describeFailure($result['caught']))
-        ->and($result['caught']->getPrevious())->not->toBeNull()
         ->and($result['seconds'])->toBeGreaterThanOrEqual(0.5)
         // The deadline (0.5 s), then one read timeout rounded up to 1 s, plus slack.
         ->and($result['seconds'])->toBeLessThan(0.5 + 1.0 + 0.75);
