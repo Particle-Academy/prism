@@ -112,11 +112,6 @@ class Stream
     }
 
     /**
-     * Process real-time SSE stream from Replicate.
-     *
-     * @return Generator<StreamEvent>
-     */
-    /**
      * The deadline without the transport failure that ended it: on the legacy
      * host that failure's message can name the signed stream URL.
      */
@@ -126,6 +121,11 @@ class Stream
             ->withStreamFailureUsage($exception->streamFailureUsage());
     }
 
+    /**
+     * Process real-time SSE stream from Replicate.
+     *
+     * @return Generator<StreamEvent>
+     */
     protected function processSSEStream(string $streamUrl, string $predictionId): Generator
     {
         $this->streamFailureTracker ??= new StreamFailureUsageTracker('replicate', 0);

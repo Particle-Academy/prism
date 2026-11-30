@@ -508,6 +508,22 @@ it('drops the transport failure when a guarded media fetch fails waiting for hea
         $caught = $exception;
     }
 
-    expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
+    expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class, $caught instanceof Throwable ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
         ->and($caught->getPrevious())->toBeNull();
 })->with(['rejected promise' => false, 'thrown synchronously' => true]);
+
+it('lets a batch-results download set its own stream deadline', function (): void {
+    config()->set('prism.providers.anthropic.api_key', 'fake-key');
+    $body = new EndlessStream("\n", secondsPerLine: 0.01, safetyLines: 5_000_000);
+    StreamDeadline::useClock(fn (): float => $body->now);
+    Http::fake(fn (): PromiseInterface => Create::promiseFor(new Psr7Response(200, ['Content-Type' => 'application/x-jsonl'], $body)));
+
+    $caught = null;
+    try {
+        Prism::batch()->using('anthropic')->withClientOptions([StreamDeadline::OPTION => 1800])->getResults('msgbatch_1');
+    } catch (PrismStreamDeadlineExceededException $exception) {
+        $caught = $exception;
+    }
+
+    expect($caught?->deadlineSeconds)->toBe(1800.0);
+});

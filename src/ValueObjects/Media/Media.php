@@ -481,10 +481,15 @@ class Media implements Arrayable
                 );
             }
 
-            /** @var Response $response */
-            $response = Http::withoutRedirecting()->withMiddleware(StreamDeadline::middleware())
-                ->withOptions(['stream' => true, StreamDeadline::STARTED_AT_OPTION => $startedAt])
-                ->get($url);
+            try {
+                /** @var Response $response */
+                $response = Http::withoutRedirecting()->withMiddleware(StreamDeadline::middleware())
+                    ->withOptions(['stream' => true, StreamDeadline::STARTED_AT_OPTION => $startedAt])
+                    ->get($url);
+            } catch (PrismStreamDeadlineExceededException $exception) {
+                // Without the transport failure: it can name the URL, which may be signed.
+                throw new PrismStreamDeadlineExceededException($exception->deadlineSeconds, $exception->elapsedSeconds);
+            }
 
             if (! $response->redirect()) {
                 break;

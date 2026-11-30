@@ -112,11 +112,21 @@ class StreamDeadline
             // A request that would start past the deadline is not sent.
             $deadline->enforce();
 
-            return $handler($request, self::boundReadTimeouts($options, $deadline->seconds))->then(
+            try {
+                $promise = $handler($request, self::boundReadTimeouts($options, $deadline->seconds));
+            } catch (Throwable $failure) {
+                // A handler that fails synchronously after the deadline
+                // failed because of it, as a rejected one does below.
+                $deadline->enforce(null, $failure);
+
+                throw $failure;
+            }
+
+            return $promise->then(
                 static function (ResponseInterface $response) use ($deadline, $options): ResponseInterface {
                     // A redirect the client is about to follow: its body is
                     // never read, so its connection is released now.
-                    if (self::willBeFollowed($response, $options)) {
+                    if (self::followsRedirect($response->getStatusCode(), $response->hasHeader('Location'), $options, self::guzzleMajorVersion())) {
                         $response->getBody()->close();
 
                         return $response;
@@ -239,6 +249,30 @@ class StreamDeadline
     }
 
     /**
+     * Whether the client will follow a redirect response, by the rule of the
+     * installed Guzzle major: Guzzle 8 follows 301, 302, 303, 307 and 308,
+     * Guzzle 7 any 3xx, in both cases only with a Location and when redirects
+     * are allowed. A response an `on_redirect` callback receives is treated as
+     * not followed, so it is left open for the callback.
+     *
+     * @internal
+     *
+     * @param  array<array-key, mixed>  $options
+     */
+    public static function followsRedirect(int $status, bool $hasLocation, array $options, int $guzzleMajor): bool
+    {
+        $redirects = $options['allow_redirects'] ?? false;
+
+        if (empty($redirects) || (is_array($redirects) && isset($redirects['on_redirect'])) || ! $hasLocation) {
+            return false;
+        }
+
+        return $guzzleMajor >= 8
+            ? in_array($status, [301, 302, 303, 307, 308], true)
+            : $status >= 300 && $status <= 399;
+    }
+
+    /**
      * When this transfer's deadline started: the STARTED_AT_OPTION a caller
      * passed, else the start recorded for this send's `on_stats` closure, else
      * null (now).
@@ -269,20 +303,14 @@ class StreamDeadline
     }
 
     /**
-     * Whether the client will follow this redirect: Guzzle follows 301, 302,
-     * 303, 307 and 308 with a Location when redirects are allowed. A response
-     * an `on_redirect` callback receives is left open for it.
-     *
-     * @param  array<array-key, mixed>  $options
+     * The installed Guzzle major version; 7 when it cannot be read.
      */
-    protected static function willBeFollowed(ResponseInterface $response, array $options): bool
+    protected static function guzzleMajorVersion(): int
     {
-        $redirects = $options['allow_redirects'] ?? false;
+        // Read by name: the package does not depend on Guzzle directly.
+        $constant = 'GuzzleHttp\\ClientInterface::MAJOR_VERSION';
 
-        return ! empty($redirects)
-            && ! (is_array($redirects) && isset($redirects['on_redirect']))
-            && in_array($response->getStatusCode(), [301, 302, 303, 307, 308], true)
-            && $response->hasHeader('Location');
+        return defined($constant) ? constant($constant) : 7;
     }
 
     /**
