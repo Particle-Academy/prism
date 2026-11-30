@@ -10,13 +10,15 @@ declare(strict_types=1);
 //   silent   - reads the request and never answers;
 //   redirect - /stream and /hop1 each answer a same-origin 302 after 0.4 s,
 //              to /hop1 and then /hop2; /hop2 trickles;
+//   trickleheaders - a status line, then one header line every 50 ms,
+//              never ending the headers;
 //   status300, status305 - /stream answers that status with a Location of
 //              /final and an endless body, writing hop-closed.txt in the
 //              folder once the client closes it; /final trickles.
 // It gives up after 20 seconds, so it never outlives a test run.
 $folder = $argv[1] ?? '';
 $mode = $argv[2] ?? '';
-if (! is_dir($folder) || dirname((string) realpath($folder)) !== realpath(sys_get_temp_dir()) || ! str_starts_with(basename($folder), 'prism-deadline-') || ! in_array($mode, ['stall', 'trickle', 'silent', 'redirect', 'status300', 'status305'], true)) {
+if (! is_dir($folder) || dirname((string) realpath($folder)) !== realpath(sys_get_temp_dir()) || ! str_starts_with(basename($folder), 'prism-deadline-') || ! in_array($mode, ['stall', 'trickle', 'silent', 'redirect', 'status300', 'status305', 'trickleheaders'], true)) {
     exit(2);
 }
 
@@ -55,7 +57,14 @@ while (microtime(true) < $giveUpAt) {
 
     $stream = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
 
-    if ($mode === 'silent') {
+    if ($mode === 'trickleheaders') {
+        @fwrite($connection, 'HTTP/1.1 200 OK
+');
+        while (microtime(true) < $giveUpAt && @fwrite($connection, 'X-Pad: a
+') !== false) {
+            usleep(50_000);
+        }
+    } elseif ($mode === 'silent') {
         $idle();
     } elseif ($mode === 'stall') {
         @fwrite($connection, $stream.": hello\n");

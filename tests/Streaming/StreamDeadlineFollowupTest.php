@@ -1,0 +1,343 @@
+<?php
+
+declare(strict_types=1);
+
+use GuzzleHttp\Promise\Create;
+use GuzzleHttp\Promise\PromiseInterface;
+use GuzzleHttp\Psr7\Response as Psr7Response;
+use Illuminate\Support\Facades\Http;
+use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
+use Prism\Prism\Exceptions\PrismUrlRefused;
+use Prism\Prism\Facades\Prism;
+use Prism\Prism\Providers\Azure\Azure;
+use Prism\Prism\Providers\Azure\Handlers\Stream;
+use Prism\Prism\Streaming\StreamDeadline;
+use Prism\Prism\Text\Request;
+use Prism\Prism\ValueObjects\Media\Image;
+use Prism\Prism\ValueObjects\Messages\UserMessage;
+use Tests\TestDoubles\EndlessStream;
+
+/*
+ * G-421 follow-ups: the deadline is final under client retries, values are
+ * capped, "-0" is zero, an invalid config value leaves non-streamed Perplexity
+ * alone, a silent Azure v1 stream ends even with the deadline off, and the
+ * guarded media fetch has a total bound including the wait for headers
+ * (G-422). Every request here is faked, or goes to a server on 127.0.0.1, or
+ * to a process-local stream wrapper; Tests\TestCase refuses anything else.
+ */
+
+beforeEach(function (): void {
+    Http::preventStrayRequests();
+    Http::allowStrayRequests(['http://127.0.0.1*']);
+    config()->set('prism.providers.anthropic.api_key', 'fake-key');
+});
+
+afterEach(function (): void {
+    StreamDeadline::useClock(null);
+});
+
+const FOLLOWUP_PING = "event: ping\ndata: {\"type\": \"ping\"}\n\n";
+
+/**
+ * @param  iterable<mixed>  $stream
+ */
+function drainFollowup(iterable $stream): ?Throwable
+{
+    try {
+        foreach ($stream as $event) {
+            // Drain.
+        }
+    } catch (Throwable $exception) {
+        return $exception;
+    }
+
+    return null;
+}
+
+it('never retries a deadline that passed, whatever the retry predicate says', function (bool $withPredicate): void {
+    $now = 0.0;
+    StreamDeadline::useClock(function () use (&$now): float {
+        return $now;
+    });
+    $sends = 0;
+    $asked = 0;
+    // Each send waits past the deadline for headers and then fails.
+    Http::fake(function () use (&$now, &$sends): PromiseInterface {
+        $sends++;
+        $now += 20.0;
+
+        return Create::rejectionFor(new RuntimeException('timed out waiting for headers'));
+    });
+
+    $caught = drainFollowup(Prism::text()
+        ->using('anthropic', 'claude-sonnet-5-5')
+        ->withClientOptions([StreamDeadline::OPTION => 10])
+        ->withClientRetry(3, 0, $withPredicate ? function () use (&$asked): bool {
+            $asked++;
+
+            return true;
+        } : null)
+        ->withPrompt('hi')
+        ->asStream());
+
+    expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($sends)->toBe(1)
+        ->and($asked)->toBe(0);
+})->with(['default predicate' => false, 'a predicate that retries everything' => true]);
+
+it('never retries an invalid stream deadline', function (): void {
+    $asked = 0;
+    Http::fake();
+
+    $caught = drainFollowup(Prism::text()
+        ->using('anthropic', 'claude-sonnet-5-5')
+        ->withClientOptions([StreamDeadline::OPTION => 'soon'])
+        ->withClientRetry(3, 0, function () use (&$asked): bool {
+            $asked++;
+
+            return true;
+        })
+        ->withPrompt('hi')
+        ->asStream());
+
+    expect($caught)->toBeInstanceOf(PrismException::class)
+        ->and($caught->getMessage())->toContain('stream_deadline')
+        ->and($asked)->toBe(0);
+    Http::assertNothingSent();
+});
+
+it('still retries other failures as the predicate says', function (): void {
+    $sends = 0;
+    Http::fake(function () use (&$sends): PromiseInterface {
+        $sends++;
+
+        return Create::rejectionFor(new RuntimeException('connection reset'));
+    });
+
+    drainFollowup(Prism::text()
+        ->using('anthropic', 'claude-sonnet-5-5')
+        ->withClientRetry(3, 0)
+        ->withPrompt('hi')
+        ->asStream());
+
+    expect($sends)->toBe(3);
+});
+
+it('refuses a stream deadline above 86400 seconds', function (string $where, mixed $value, bool $refused): void {
+    $body = new EndlessStream(FOLLOWUP_PING, secondsPerLine: 100.0);
+    StreamDeadline::useClock(fn (): float => $body->now);
+    Http::fake(fn (): PromiseInterface => Create::promiseFor(new Psr7Response(200, ['Content-Type' => 'text/event-stream'], $body)));
+    if ($where === 'config') {
+        config()->set('prism.stream_deadline', $value);
+    }
+
+    $caught = drainFollowup(Prism::text()
+        ->using('anthropic', 'claude-sonnet-5-5')
+        ->withClientOptions($where === 'option' ? [StreamDeadline::OPTION => $value] : [])
+        ->withPrompt('hi')
+        ->asStream());
+
+    if ($refused) {
+        expect($caught)->toBeInstanceOf(PrismException::class)
+            ->and($caught)->not->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+            ->and($caught->getMessage())->toContain('86400');
+
+        return;
+    }
+
+    expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($caught->deadlineSeconds)->toBe(86400.0);
+})->with([
+    'option at the cap' => ['option', 86400, false],
+    'option over the cap' => ['option', 86401, true],
+    'option huge' => ['option', 1e9, true],
+    'config over the cap' => ['config', '100000', true],
+]);
+
+it('caps a deadline raised by a caller timeout at 86400 seconds', function (): void {
+    $body = new EndlessStream(FOLLOWUP_PING, secondsPerLine: 100.0);
+    StreamDeadline::useClock(fn (): float => $body->now);
+    Http::fake(fn (): PromiseInterface => Create::promiseFor(new Psr7Response(200, ['Content-Type' => 'text/event-stream'], $body)));
+
+    $caught = drainFollowup(Prism::text()
+        ->using('anthropic', 'claude-sonnet-5-5')
+        ->withClientOptions(['timeout' => 1e9])
+        ->withPrompt('hi')
+        ->asStream());
+
+    expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($caught->deadlineSeconds)->toBe(86400.0);
+});
+
+it('reads "-0" as zero, which turns the deadline off', function (string $where): void {
+    $body = new EndlessStream(FOLLOWUP_PING, safetyLines: 300);
+    StreamDeadline::useClock(fn (): float => $body->now);
+    Http::fake(fn (): PromiseInterface => Create::promiseFor(new Psr7Response(200, ['Content-Type' => 'text/event-stream'], $body)));
+    if ($where === 'config') {
+        config()->set('prism.stream_deadline', '-0');
+    }
+
+    $caught = drainFollowup(Prism::text()
+        ->using('anthropic', 'claude-sonnet-5-5')
+        ->withClientOptions($where === 'option' ? [StreamDeadline::OPTION => '-0'] : [])
+        ->withPrompt('hi')
+        ->asStream());
+
+    expect($caught)->not->toBeInstanceOf(PrismException::class)
+        ->and($body->hitSafetyCap)->toBeTrue();
+})->with(['option', 'config']);
+
+it('leaves non-streamed Perplexity deep research alone when the stream deadline config is invalid', function (): void {
+    config()->set('prism.providers.perplexity.api_key', 'fake-key');
+    config()->set('prism.stream_deadline', 'later');
+    Http::fake(['*' => Http::response(json_decode((string) file_get_contents(__DIR__.'/../Fixtures/perplexity/agent-generate-text-with-a-prompt-1.json'), true))]);
+
+    $response = Prism::text()->using('perplexity', 'sonar-deep-research')->withPrompt('Research')->asText();
+
+    expect($response->text)->not->toBe('');
+});
+
+/** A native fopen transport that never sends anything and never ends; never opens a connection. */
+class SilentAzureStreamWrapper
+{
+    public $context;
+
+    public static int $reads = 0;
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
+    {
+        if ($path !== 'https://offline.invalid/openai/v1/chat/completions') {
+            throw new LogicException('Unexpected URL refused by native fixture.');
+        }
+
+        return true;
+    }
+
+    public function stream_read(int $count): string
+    {
+        self::$reads++;
+
+        return '';
+    }
+
+    public function stream_eof(): bool
+    {
+        // The test's own guard: report the end only after far more reads
+        // than the handler may make, so a missing cap fails instead of hanging.
+        return self::$reads >= 500;
+    }
+
+    public function stream_stat(): array
+    {
+        return [];
+    }
+
+    public function stream_set_option(int $option, int $arg1, ?int $arg2): bool
+    {
+        return true;
+    }
+
+    public function stream_close(): void {}
+}
+
+it('ends a silent Azure v1 stream with an error even with the deadline off', function (): void {
+    config()->set('prism.stream_deadline', 0);
+    SilentAzureStreamWrapper::$reads = 0;
+    Http::fake();
+
+    expect(stream_wrapper_unregister('https'))->toBeTrue();
+    expect(stream_wrapper_register('https', SilentAzureStreamWrapper::class))->toBeTrue();
+    $reporting = error_reporting(E_ALL & ~E_WARNING);
+
+    try {
+        $handler = new Stream(
+            Http::baseUrl('https://offline.invalid'),
+            new Azure('https://offline.invalid/openai/v1', 'fake-key', 'v1'),
+        );
+        $caught = drainFollowup($handler->handle(new Request(model: 'owned', messages: [new UserMessage('hi')])));
+    } finally {
+        error_reporting($reporting);
+        stream_wrapper_restore('https');
+    }
+
+    expect($caught)->toBeInstanceOf(PrismException::class)
+        ->and($caught->getMessage())->toContain('Azure')
+        ->and(SilentAzureStreamWrapper::$reads)->toBeLessThan(500);
+    Http::assertNothingSent();
+});
+
+/**
+ * Start the deadline test server in $mode on 127.0.0.1.
+ *
+ * @return array{url: string, stop: Closure(): void}
+ */
+function startFollowupServer(string $mode): array
+{
+    $folder = sys_get_temp_dir().DIRECTORY_SEPARATOR.'prism-deadline-'.bin2hex(random_bytes(6));
+    mkdir($folder);
+    $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+    $process = proc_open(
+        [PHP_BINARY, __DIR__.'/../Fixtures/stream-deadline-server.php', $folder, $mode],
+        [0 => ['file', $null, 'r'], 1 => ['file', $null, 'w'], 2 => ['file', $null, 'w']],
+        $pipes,
+    );
+    $readyAt = microtime(true) + 10;
+    while (! is_file($folder.'/ready.json') && microtime(true) < $readyAt) {
+        usleep(20_000);
+    }
+    $url = json_decode((string) file_get_contents($folder.'/ready.json'), true, flags: JSON_THROW_ON_ERROR)['url'];
+    expect($url)->toStartWith('http://127.0.0.1:');
+
+    return ['url' => $url, 'stop' => function () use ($process, $folder): void {
+        proc_terminate($process);
+        proc_close($process);
+        @unlink($folder.'/ready.json');
+        @rmdir($folder);
+    }];
+}
+
+/** The guarded fetch's own request, for a URL the address check would refuse (a local test server). */
+class LoopbackImage extends Image
+{
+    public function requestOnce(string $url, float $startedAt, int $maxBytes): mixed
+    {
+        return $this->guardedRequest($url, $startedAt, $maxBytes);
+    }
+}
+
+it('bounds the guarded media fetch in total, including a server that trickles its headers', function (): void {
+    config()->set('prism.stream_deadline', 1);
+    $server = startFollowupServer('trickleheaders');
+
+    $started = hrtime(true);
+    $caught = null;
+    try {
+        (new LoopbackImage(url: $server['url']))->requestOnce($server['url'], StreamDeadline::now(), 1024 * 1024);
+    } catch (Throwable $exception) {
+        $caught = $exception;
+    } finally {
+        ($server['stop'])();
+    }
+    $seconds = (hrtime(true) - $started) / 1e9;
+
+    expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
+        ->and($caught?->getPrevious())->toBeNull()
+        ->and($seconds)->toBeLessThan(1.0 + 0.75);
+});
+
+it('stops the guarded media fetch at its byte cap while the body is still arriving', function (): void {
+    $server = startFollowupServer('trickle');
+
+    $caught = null;
+    try {
+        (new LoopbackImage(url: $server['url']))->requestOnce($server['url'], StreamDeadline::now(), 64);
+    } catch (Throwable $exception) {
+        $caught = $exception;
+    } finally {
+        ($server['stop'])();
+    }
+
+    expect($caught)->toBeInstanceOf(PrismUrlRefused::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
+        ->and($caught->code())->toBe('media_too_large');
+});
