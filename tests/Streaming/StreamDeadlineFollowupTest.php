@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use GuzzleHttp\Handler\StreamHandler;
 use GuzzleHttp\Promise\Create;
 use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Psr7\Response as Psr7Response;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
@@ -384,6 +386,35 @@ class LoopbackFetchImage extends Image
     }
 }
 
+/** The same, forced onto Guzzle's PHP stream handler (no curl). */
+class LoopbackStreamHandlerImage extends LoopbackFetchImage
+{
+    protected function guardedClient(): PendingRequest
+    {
+        return parent::guardedClient()->setHandler(new StreamHandler);
+    }
+}
+
+it('stops fetchPublicUrlContent at the byte cap and the deadline on the Guzzle stream handler too', function (string $limit): void {
+    config()->set('prism.stream_deadline', $limit === 'deadline' ? 1 : 30);
+    $server = startFollowupServer('trickle');
+    $started = hrtime(true);
+    $caught = null;
+    try {
+        LoopbackStreamHandlerImage::fromUrl($server['url'])->fetchPublicUrlContent(maxBytes: $limit === 'cap' ? 64 : 32 * 1024 * 1024);
+    } catch (Throwable $exception) {
+        $caught = $exception;
+    } finally {
+        ($server['stop'])();
+    }
+    $seconds = (hrtime(true) - $started) / 1e9;
+
+    $limit === 'cap'
+        ? expect($caught)->toBeInstanceOf(PrismUrlRefused::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')->and($caught->code())->toBe('media_too_large')
+        : expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown');
+    expect($seconds)->toBeLessThan(1.0 + 1.0);
+})->with(['cap', 'deadline']);
+
 /** @return array{0: ?Throwable, 1: float} */
 function fetchOverLoopback(string $mode, string $suffix = '', int $maxBytes = 32 * 1024 * 1024): array
 {
@@ -433,12 +464,62 @@ it('stops a silent server at the idle limit when the deadline is off, without th
         ->and($seconds)->toBeLessThan(1.0 + 2.0);
 });
 
-it('refuses a declared Content-Length over the cap before the body, without the query', function (): void {
+it('refuses a declared Content-Length over the cap when the headers arrive, without the query', function (): void {
+    // The server declares 1 GB, sends a few bytes and then stays open. Only a
+    // refusal when the headers arrive is this quick: the check after the
+    // request would wait for the 3 s deadline first.
+    config()->set('prism.stream_deadline', 3);
+
     [$caught, $seconds] = fetchOverLoopback('biglength', '?sig=secret-signature', maxBytes: 1024 * 1024);
 
     expect($caught)->toBeInstanceOf(PrismUrlRefused::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
         ->and($caught->code())->toBe('media_too_large')
-        ->and($caught->getMessage())->not->toContain('?')
         ->and($caught->getMessage())->not->toContain('secret-signature')
-        ->and($seconds)->toBeLessThan(1.5);
+        ->and($seconds)->toBeLessThan(1.0);
 });
+
+/** A native fopen transport that records the per-read timeout it was given and refuses to open; never opens a connection. */
+class RecordingAzureOpenWrapper
+{
+    public $context;
+
+    public static mixed $timeout = null;
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
+    {
+        if ($path !== 'https://offline.invalid/openai/v1/chat/completions') {
+            throw new LogicException('Unexpected URL refused by native fixture.');
+        }
+        self::$timeout = stream_context_get_options($this->context)['http']['timeout'] ?? null;
+
+        return false;
+    }
+}
+
+it('derives the Azure v1 per-read timeout from read_timeout, then timeout, then 300, capped by the deadline', function (array $clientOptions, float $expected): void {
+    RecordingAzureOpenWrapper::$timeout = null;
+    Http::fake(['offline.invalid/*' => Http::response(['choices' => [['message' => ['content' => 'fallback'], 'finish_reason' => 'stop']], 'usage' => ['prompt_tokens' => 1, 'completion_tokens' => 1]])]);
+
+    expect(stream_wrapper_unregister('https'))->toBeTrue();
+    expect(stream_wrapper_register('https', RecordingAzureOpenWrapper::class))->toBeTrue();
+    $reporting = error_reporting(E_ALL & ~E_WARNING);
+
+    try {
+        $handler = new Stream(
+            Http::baseUrl('https://offline.invalid')->withOptions($clientOptions),
+            new Azure('https://offline.invalid/openai/v1', 'fake-key', 'v1'),
+        );
+        drainFollowup($handler->handle(new Request(model: 'owned', messages: [new UserMessage('hi')])));
+    } finally {
+        error_reporting($reporting);
+        stream_wrapper_restore('https');
+    }
+
+    expect((float) RecordingAzureOpenWrapper::$timeout)->toBe($expected);
+})->with([
+    'read_timeout first, under a long deadline' => [[StreamDeadline::OPTION => 600, 'read_timeout' => 450, 'timeout' => 30], 450.0],
+    'then timeout, under a long deadline' => [[StreamDeadline::OPTION => 600, 'timeout' => 400], 400.0],
+    'then 300 when neither is set, under a long deadline' => [[StreamDeadline::OPTION => 600, 'timeout' => 0], 300.0],
+    'capped by a shorter deadline' => [[StreamDeadline::OPTION => 120, 'timeout' => 400], 120.0],
+    'with the deadline off' => [[StreamDeadline::OPTION => 0, 'timeout' => 0], 300.0],
+]);

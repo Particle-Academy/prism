@@ -13,7 +13,7 @@ declare(strict_types=1);
 //   trickleheaders - a status line, then one header line every 50 ms,
 //              never ending the headers;
 //   biglength - a 200 declaring a Content-Length of 1 GB, a few bytes of
-//              body, then the connection closes;
+//              body, then silence;
 //   status300, status305 - /stream answers that status with a Location of
 //              /final and an endless body, writing hop-closed.txt in the
 //              folder once the client closes it; /final trickles.
@@ -61,6 +61,7 @@ while (microtime(true) < $giveUpAt) {
 
     if ($mode === 'biglength') {
         @fwrite($connection, "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 1000000000\r\nConnection: close\r\n\r\nshort");
+        $idle();
     } elseif ($mode === 'trickleheaders') {
         @fwrite($connection, "HTTP/1.1 200 OK\r\n");
         while (microtime(true) < $giveUpAt && @fwrite($connection, "X-Pad: a\r\n") !== false) {
