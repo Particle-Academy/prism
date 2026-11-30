@@ -1,0 +1,173 @@
+<?php
+
+declare(strict_types=1);
+
+use GuzzleHttp\Promise\Create;
+use GuzzleHttp\Promise\PromiseInterface;
+use GuzzleHttp\Psr7\Request;
+use GuzzleHttp\Psr7\Response as Psr7Response;
+use GuzzleHttp\Psr7\Utils;
+use Illuminate\Support\Facades\Http;
+use Prism\Prism\Batch\GetBatchResultsRequest;
+use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
+use Prism\Prism\Facades\Prism;
+use Prism\Prism\Streaming\DeadlineStream;
+use Prism\Prism\Streaming\StreamDeadline;
+use Prism\Prism\Support\HostResolver;
+use Prism\Prism\ValueObjects\Media\Image;
+use Psr\Http\Message\RequestInterface;
+use Tests\TestDoubles\EndlessStream;
+
+/*
+ * G-421: the stream deadline at its boundaries — the decorator itself, the
+ * middleware's options, the test seam, and the streamed downloads that are
+ * not generation streams. Tests\TestCase refuses every unfaked request, and
+ * every request here is answered by Http::fake, so nothing reaches the network.
+ */
+
+beforeEach(function (): void {
+    Http::preventStrayRequests();
+});
+
+afterEach(function (): void {
+    StreamDeadline::useClock(null);
+});
+
+/** A deadline of $seconds started at fake time 0, on a clock the test moves. */
+function deadlineAt(float $seconds, float &$now): StreamDeadline
+{
+    StreamDeadline::useClock(function () use (&$now): float {
+        return $now;
+    });
+
+    return StreamDeadline::fromOptions([StreamDeadline::OPTION => $seconds]);
+}
+
+it('discards a read that crosses the deadline and closes the stream', function (): void {
+    // Each line takes six fake seconds to arrive; the deadline is ten.
+    $inner = new EndlessStream("late\n", secondsPerLine: 6.0);
+    StreamDeadline::useClock(fn (): float => $inner->now);
+    $stream = new DeadlineStream($inner, StreamDeadline::fromOptions([StreamDeadline::OPTION => 10]));
+
+    expect($stream->read(5))->toBe("late\n");
+
+    // The second line returns at twelve seconds: past the deadline.
+    $returned = null;
+    $caught = null;
+    try {
+        $returned = $stream->read(5);
+    } catch (PrismStreamDeadlineExceededException $exception) {
+        $caught = $exception;
+    }
+
+    expect($returned)->toBeNull()
+        ->and($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($caught->elapsedSeconds)->toBe(12.0)
+        ->and($inner->closed)->toBeTrue()
+        // Every later read refuses too, without touching the closed stream.
+        ->and(fn (): string => $stream->read(1))->toThrow(PrismStreamDeadlineExceededException::class);
+});
+
+it('bounds getContents and string conversion, which read through the deadline', function (): void {
+    $now = 0.0;
+    $deadline = deadlineAt(5, $now);
+    $inner = new EndlessStream("line\n");
+    StreamDeadline::useClock(fn (): float => $inner->now);
+
+    expect(fn (): string => (new DeadlineStream($inner, $deadline))->getContents())
+        ->toThrow(PrismStreamDeadlineExceededException::class)
+        ->and($inner->hitSafetyCap)->toBeFalse();
+});
+
+it('refuses to detach, which would hand out a resource the deadline cannot see', function (): void {
+    $now = 0.0;
+    $inner = Utils::streamFor('body');
+    $stream = new DeadlineStream($inner, deadlineAt(5, $now));
+
+    expect(fn () => $stream->detach())->toThrow(PrismException::class, 'cannot be detached')
+        ->and($inner->read(4))->toBe('body');
+});
+
+it('lowers a longer or missing per-read timeout to the deadline, and leaves the rest alone', function (array $options, array $expected): void {
+    $seen = null;
+    $handler = function (RequestInterface $request, array $options) use (&$seen): PromiseInterface {
+        $seen = $options;
+
+        return Create::promiseFor(new Psr7Response(200, [], 'ok'));
+    };
+
+    StreamDeadline::middleware()($handler)(new Request('POST', 'https://offline.invalid'), $options)->wait();
+
+    foreach ($expected as $key => $value) {
+        expect($seen[$key] ?? null)->toBe($value);
+    }
+})->with([
+    'timeout above the deadline' => [['stream' => true, 'timeout' => 600, StreamDeadline::OPTION => 60], ['timeout' => 60.0]],
+    'timeout below the deadline' => [['stream' => true, 'timeout' => 30, StreamDeadline::OPTION => 60], ['timeout' => 30]],
+    'no timeout' => [['stream' => true, 'timeout' => 0, StreamDeadline::OPTION => 60], ['timeout' => 60.0]],
+    'read_timeout above the deadline' => [['stream' => true, 'timeout' => 30, 'read_timeout' => 900, StreamDeadline::OPTION => 60], ['read_timeout' => 60.0]],
+    'deadline off' => [['stream' => true, 'timeout' => 600, StreamDeadline::OPTION => 0], ['timeout' => 600]],
+    'not streamed' => [['timeout' => 600, StreamDeadline::OPTION => 60], ['timeout' => 600]],
+]);
+
+it('refuses the clock seam outside unit tests', function (): void {
+    $env = app()['env'];
+    app()['env'] = 'production';
+
+    try {
+        expect(fn () => StreamDeadline::useClock(fn (): float => 0.0))->toThrow(LogicException::class);
+        // Restoring the real clock is always allowed.
+        StreamDeadline::useClock(null);
+    } finally {
+        app()['env'] = $env;
+    }
+});
+
+it('bounds an Anthropic batch-results download with an endless body', function (): void {
+    config()->set('prism.providers.anthropic.api_key', 'fake-key');
+    config()->set('prism.stream_deadline', 30);
+    $body = new EndlessStream("\n", secondsPerLine: 0.001, safetyLines: 5_000_000);
+    StreamDeadline::useClock(fn (): float => $body->now);
+    Http::fake(fn (): PromiseInterface => Create::promiseFor(new Psr7Response(200, ['Content-Type' => 'application/x-jsonl'], $body)));
+
+    expect(fn (): array => Prism::provider('anthropic')->getBatchResults(new GetBatchResultsRequest('msgbatch_1')))
+        ->toThrow(PrismStreamDeadlineExceededException::class)
+        ->and($body->hitSafetyCap)->toBeFalse()
+        ->and($body->closed)->toBeTrue();
+});
+
+it('bounds a Replicate output download with an endless body', function (): void {
+    config()->set('prism.providers.replicate.api_key', 'fake-key');
+    config()->set('prism.stream_deadline', 30);
+    $body = new EndlessStream("x\n", secondsPerLine: 0.001, safetyLines: 5_000_000);
+    StreamDeadline::useClock(fn (): float => $body->now);
+    Http::fake([
+        'https://api.replicate.com/v1/predictions' => Http::response(['id' => 'p1', 'status' => 'succeeded', 'output' => 'https://replicate.delivery/clip'], 201),
+        'replicate.delivery/*' => fn (): PromiseInterface => Create::promiseFor(new Psr7Response(200, [], $body)),
+    ]);
+
+    expect(fn () => Prism::audio()->using('replicate', 'owned/tts')->withInput('Hello')->withVoice('v')->asAudio())
+        ->toThrow(PrismStreamDeadlineExceededException::class)
+        ->and($body->hitSafetyCap)->toBeFalse()
+        ->and($body->closed)->toBeTrue();
+});
+
+it('bounds a guarded media fetch with an endless body', function (): void {
+    config()->set('prism.stream_deadline', 30);
+    app()->instance(HostResolver::class, new class implements HostResolver
+    {
+        public function resolve(string $host): array
+        {
+            return $host === 'media.example' ? ['93.184.216.34'] : [];
+        }
+    });
+    $body = new EndlessStream(str_repeat('x', 63)."\n", secondsPerLine: 0.001, safetyLines: 5_000_000);
+    StreamDeadline::useClock(fn (): float => $body->now);
+    Http::fake(['media.example/*' => fn (): PromiseInterface => Create::promiseFor(new Psr7Response(200, [], $body))]);
+
+    expect(fn (): Image => Image::fromUrl('https://media.example/picture.png')->fetchPublicUrlContent(maxBytes: 64 * 1024 * 1024))
+        ->toThrow(PrismStreamDeadlineExceededException::class)
+        ->and($body->hitSafetyCap)->toBeFalse()
+        ->and($body->closed)->toBeTrue();
+});

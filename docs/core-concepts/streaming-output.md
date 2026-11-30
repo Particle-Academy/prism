@@ -888,9 +888,9 @@ Record each attempt once. An error event, an exception and an Error terminal can
 
 ## Stream deadline
 
-A streamed request must finish within its deadline, measured from sending the request to the end of the stream. By default the deadline is the request's `timeout` client option: `prism.request_timeout` (30 seconds unless configured), a provider's own timeout, or the value you pass to `withClientOptions()`. Keep-alive pings and other lines that produce no event count towards it.
+A streamed request must finish within its stream deadline, measured from sending the request to the end of the stream. The deadline is 300 seconds by default. Keep-alive pings and other lines that produce no event count towards it.
 
-Set `stream_deadline` to give a stream a different deadline from the transport timeout. Use `0` to turn the total deadline off; reads then have only the per-read timeout.
+Set the default with `prism.stream_deadline` (env `PRISM_STREAM_DEADLINE`), or per request with the `stream_deadline` client option, in seconds. The client option takes precedence. `0` in either place turns the deadline off. The deadline is separate from `timeout`, which limits each read of a streamed response.
 
 ```php
 use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
@@ -899,7 +899,7 @@ use Prism\Prism\Facades\Prism;
 try {
     foreach (Prism::text()
         ->using('anthropic', 'claude-sonnet-5-5')
-        ->withClientOptions(['timeout' => 30, 'stream_deadline' => 600])
+        ->withClientOptions(['stream_deadline' => 900])
         ->withPrompt('Write the report.')
         ->asStream() as $event) {
         // Process the event.
@@ -909,7 +909,13 @@ try {
 }
 ```
 
-When the deadline passes, Prism closes the connection and throws `PrismStreamDeadlineExceededException`. Events already yielded remain provisional, and no data read after the deadline is used. The deadline is checked on every read, so a stream that has stopped sending entirely is still bounded by the per-read `timeout` until its next read returns. The deadline applies to each HTTP request: a tool-calling stream that makes several requests gives each one its own deadline. It also applies to other streamed downloads made through a provider's client, such as Anthropic batch results.
+When the deadline passes, Prism closes the connection and throws `PrismStreamDeadlineExceededException`. Events already yielded remain provisional, and no data read after the deadline is used.
+
+Limits:
+
+- The deadline is checked whenever a read returns. A connection that sends nothing at all, including while waiting for the response headers, is bounded by the per-read `timeout` instead. Prism lowers a per-read timeout that is longer than the deadline, or unset, to the deadline, so a silent connection ends within at most twice the deadline.
+- Each HTTP request has its own deadline. A tool-calling stream that makes several requests, or a request retried by `withClientRetry()`, can run longer in total.
+- The same deadline applies to other streamed downloads: Anthropic batch results, Replicate output downloads and `fetchPublicUrlContent()` media fetches. Set `stream_deadline` on those requests, or `prism.stream_deadline`, for downloads that need longer.
 
 ## Configuration Options
 

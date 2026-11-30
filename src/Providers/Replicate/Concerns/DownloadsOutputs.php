@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\Replicate\Concerns;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Streaming\StreamDeadline;
 
 trait DownloadsOutputs
 {
@@ -74,7 +75,7 @@ trait DownloadsOutputs
 
     protected function outputClient(): PendingRequest
     {
-        return Http::timeout(30)->connectTimeout(10)->withoutRedirecting();
+        return Http::timeout(30)->connectTimeout(10)->withoutRedirecting()->withMiddleware(StreamDeadline::middleware());
     }
 
     protected function isDownloadableUrl(string $url): bool

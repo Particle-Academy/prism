@@ -13,6 +13,7 @@ use InvalidArgumentException;
 use Prism\Prism\Concerns\CopiesWithProviderOptions;
 use Prism\Prism\Concerns\HasProviderOptions;
 use Prism\Prism\Exceptions\PrismUrlRefused;
+use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Support\HostResolver;
 use Prism\Prism\Support\PublicUrl;
 
@@ -477,7 +478,7 @@ class Media implements Arrayable
             }
 
             /** @var Response $response */
-            $response = Http::withoutRedirecting()->withOptions(['stream' => true])->get($url);
+            $response = Http::withoutRedirecting()->withMiddleware(StreamDeadline::middleware())->withOptions(['stream' => true])->get($url);
 
             if (! $response->redirect()) {
                 break;

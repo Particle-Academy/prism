@@ -96,7 +96,8 @@ class Stream
         }
 
         // This path bypasses the HTTP client, so the total deadline is
-        // enforced here rather than by StreamDeadline::middleware().
+        // enforced here rather than by StreamDeadline::middleware(), and the
+        // per-read timeout is lowered to it as the middleware does.
         $deadline = StreamDeadline::fromOptions($this->client->getOptions());
 
         $context = stream_context_create([

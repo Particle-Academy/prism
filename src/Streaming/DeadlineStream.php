@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Streaming;
 
+use Prism\Prism\Exceptions\PrismException;
 use Psr\Http\Message\StreamInterface;
 use Stringable;
 
@@ -65,9 +66,12 @@ class DeadlineStream implements StreamInterface, Stringable
         $this->stream->close();
     }
 
+    /**
+     * Refused: the detached resource could be read past the deadline.
+     */
     public function detach()
     {
-        return $this->stream->detach();
+        throw new PrismException('A stream bounded by a deadline cannot be detached; read it through the stream instead.');
     }
 
     public function getSize(): ?int

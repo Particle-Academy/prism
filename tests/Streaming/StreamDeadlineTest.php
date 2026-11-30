@@ -70,12 +70,14 @@ const ANTHROPIC_MESSAGE_START = "event: message_start\ndata: {\"type\":\"message
 
 const ANTHROPIC_PING = "event: ping\ndata: {\"type\": \"ping\"}\n\n";
 
-it('ends an Anthropic stream that sends nothing but pings at the client timeout', function (): void {
-    $body = new EndlessStream(ANTHROPIC_PING, ANTHROPIC_MESSAGE_START);
+it('ends an Anthropic stream that sends nothing but pings at the default 300-second deadline', function (): void {
+    $body = new EndlessStream(ANTHROPIC_PING, ANTHROPIC_MESSAGE_START, secondsPerLine: 10.0);
     fakeEndlessStream($body);
 
     $result = drainStream(Prism::text()
         ->using('anthropic', 'claude-sonnet-5-5')
+        // The request timeout is not the total deadline: a stream may
+        // outlast it, up to the stream deadline.
         ->withClientOptions(['timeout' => 30])
         ->withPrompt('hi')
         ->asStream());
@@ -83,17 +85,17 @@ it('ends an Anthropic stream that sends nothing but pings at the client timeout'
     expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
         ->and($result['caught'])->toBeInstanceOf(PrismException::class)
         ->and($result['caught']->code())->toBe('stream_deadline_exceeded')
-        ->and($result['caught']->deadlineSeconds)->toBe(30.0)
-        ->and($result['caught']->elapsedSeconds)->toBeGreaterThan(30.0)
+        ->and($result['caught']->deadlineSeconds)->toBe((float) StreamDeadline::DEFAULT_SECONDS)
+        ->and($result['caught']->elapsedSeconds)->toBeGreaterThan(300.0)
         // Stopped at the first read past the deadline: one line late at most.
-        ->and($result['caught']->elapsedSeconds)->toBeLessThanOrEqual(31.0)
+        ->and($result['caught']->elapsedSeconds)->toBeLessThanOrEqual(310.0)
         ->and($body->hitSafetyCap)->toBeFalse()
         ->and($body->closed)->toBeTrue()
         ->and(array_filter($result['events'], fn ($event): bool => $event instanceof TextDeltaEvent))->toBe([]);
 });
 
-it('ends an OpenAI Responses stream of endless deltas at the configured request timeout', function (): void {
-    config()->set('prism.request_timeout', 20);
+it('ends an OpenAI Responses stream of endless deltas at the configured stream deadline', function (): void {
+    config()->set('prism.stream_deadline', 20);
     $delta = 'data: '.json_encode(['type' => 'response.output_text.delta', 'item_id' => 'msg_1', 'output_index' => 0, 'content_index' => 0, 'delta' => 'x'])."\n\n";
     $created = 'data: '.json_encode(['type' => 'response.created', 'response' => ['id' => 'resp_1', 'model' => 'gpt-5', 'status' => 'in_progress']])."\n\n";
     $body = new EndlessStream($delta, $created, secondsPerLine: 0.5);
@@ -127,7 +129,7 @@ it('bounds every provider stream, including lines it drops without yielding', fu
 
     $result = drainStream(Prism::text()
         ->using($provider, $model)
-        ->withClientOptions(['timeout' => 10])
+        ->withClientOptions([StreamDeadline::OPTION => 10])
         ->withPrompt('hi')
         ->asStream());
 
@@ -155,7 +157,8 @@ it('bounds every provider stream, including lines it drops without yielding', fu
     'z comments' => ['z', 'glm-4.6', ": keep-alive\n\n"],
 ]);
 
-it('uses an explicit stream_deadline client option over the timeout', function (): void {
+it('uses an explicit stream_deadline client option over the config', function (): void {
+    config()->set('prism.stream_deadline', 600);
     $body = new EndlessStream(ANTHROPIC_PING, ANTHROPIC_MESSAGE_START);
     fakeEndlessStream($body);
 
@@ -170,19 +173,23 @@ it('uses an explicit stream_deadline client option over the timeout', function (
         ->and($result['caught']->elapsedSeconds)->toBeLessThanOrEqual(6.0);
 });
 
-it('lets stream_deadline 0 opt out of the total deadline', function (): void {
+it('lets stream_deadline 0 opt out of the total deadline', function (string $where): void {
+    if ($where === 'config') {
+        config()->set('prism.stream_deadline', 0);
+    }
+
     $body = new EndlessStream(ANTHROPIC_PING, ANTHROPIC_MESSAGE_START, safetyLines: 300);
     fakeEndlessStream($body);
 
     $result = drainStream(Prism::text()
         ->using('anthropic', 'claude-sonnet-5-5')
-        ->withClientOptions(['timeout' => 10, StreamDeadline::OPTION => 0])
+        ->withClientOptions($where === 'option' ? [StreamDeadline::OPTION => 0] : [])
         ->withPrompt('hi')
         ->asStream());
 
     expect($result['caught'])->not->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
         ->and($body->hitSafetyCap)->toBeTrue();
-});
+})->with(['option', 'config']);
 
 it('refuses a stream_deadline that is not a non-negative number of seconds', function (mixed $value): void {
     fakeEndlessStream(new EndlessStream(ANTHROPIC_PING, ANTHROPIC_MESSAGE_START));
@@ -196,7 +203,38 @@ it('refuses a stream_deadline that is not a non-negative number of seconds', fun
     expect($result['caught'])->toBeInstanceOf(PrismException::class)
         ->and($result['caught'])->not->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
         ->and($result['caught']->getMessage())->toContain('stream_deadline');
-})->with([-1, 'soon', INF, true]);
+})->with([-1, 'soon', INF, NAN, 'NAN', '1e999', '', true]);
+
+it('accepts a numeric string, as an env value arrives', function (string $where): void {
+    $body = new EndlessStream(ANTHROPIC_PING, ANTHROPIC_MESSAGE_START);
+    fakeEndlessStream($body);
+    if ($where === 'config') {
+        config()->set('prism.stream_deadline', '7');
+    }
+
+    $result = drainStream(Prism::text()
+        ->using('anthropic', 'claude-sonnet-5-5')
+        ->withClientOptions($where === 'option' ? [StreamDeadline::OPTION => '7'] : [])
+        ->withPrompt('hi')
+        ->asStream());
+
+    expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($result['caught']->deadlineSeconds)->toBe(7.0);
+})->with(['option', 'config']);
+
+it('refuses an invalid prism.stream_deadline config value', function (mixed $value): void {
+    fakeEndlessStream(new EndlessStream(ANTHROPIC_PING, ANTHROPIC_MESSAGE_START));
+    config()->set('prism.stream_deadline', $value);
+
+    $result = drainStream(Prism::text()
+        ->using('anthropic', 'claude-sonnet-5-5')
+        ->withPrompt('hi')
+        ->asStream());
+
+    expect($result['caught'])->toBeInstanceOf(PrismException::class)
+        ->and($result['caught'])->not->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($result['caught']->getMessage())->toContain('prism.stream_deadline');
+})->with([-5, 'later', NAN]);
 
 it('does not change a stream that finishes within its deadline', function (): void {
     $fixture = (string) file_get_contents(__DIR__.'/../Fixtures/anthropic/stream-basic-text-1.sse');
@@ -217,8 +255,8 @@ it('does not change a stream that finishes within its deadline', function (): vo
             ->asStream());
     };
 
-    $bounded = $run(['timeout' => 100000]);
-    $unbounded = $run(['timeout' => 100000, StreamDeadline::OPTION => 0]);
+    $bounded = $run([StreamDeadline::OPTION => 100000]);
+    $unbounded = $run([StreamDeadline::OPTION => 0]);
 
     $shape = fn (array $result): array => array_map(
         fn ($event): array => [$event::class, $event instanceof TextDeltaEvent ? $event->delta : null],
@@ -254,7 +292,7 @@ it('ends an endless stream on the real clock, within its deadline', function ():
     $started = hrtime(true);
     $result = drainStream(Prism::text()
         ->using('anthropic', 'claude-sonnet-5-5')
-        ->withClientOptions(['timeout' => 0.3])
+        ->withClientOptions([StreamDeadline::OPTION => 0.3])
         ->withPrompt('hi')
         ->asStream());
     $seconds = (hrtime(true) - $started) / 1e9;
@@ -277,7 +315,7 @@ it('bounds a Replicate stream on both of its streaming hosts', function (string 
 
     $result = drainStream(Prism::text()
         ->using('replicate', 'meta/meta-llama-3-8b-instruct')
-        ->withClientOptions(['timeout' => 10])
+        ->withClientOptions([StreamDeadline::OPTION => 10])
         ->withPrompt('hi')
         ->asStream());
 
@@ -350,7 +388,7 @@ it('bounds the Azure v1 native stream, which does not use the HTTP client', func
 
     try {
         $handler = new Stream(
-            Http::baseUrl('https://offline.invalid')->timeout(10),
+            Http::baseUrl('https://offline.invalid')->withOptions([StreamDeadline::OPTION => 10]),
             new Azure('https://offline.invalid/openai/v1', 'fake-key', 'v1'),
         );
         $result = drainStream($handler->handle(new Request(model: 'owned', messages: [new UserMessage('hi')])));
