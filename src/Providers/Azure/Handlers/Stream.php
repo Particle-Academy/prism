@@ -115,9 +115,21 @@ class Stream
         ]);
 
         $url = $this->v1ChatCompletionsUrl();
-        $stream = yield from $this->readStreamValue(fn () => fopen($url, 'r', false, $context));
+        $stream = yield from $this->readStreamValue(function () use ($url, $context, $deadline) {
+            try {
+                return fopen($url, 'r', false, $context);
+            } catch (Throwable $failure) {
+                // An open that fails after the deadline failed because of it.
+                $deadline?->enforce();
+
+                throw $failure;
+            }
+        });
 
         if (! is_resource($stream)) {
+            // Past the deadline there is no fallback request either.
+            yield from $this->readStreamValue(fn () => $deadline?->enforce());
+
             yield new ErrorEvent(
                 id: EventID::generate(),
                 timestamp: time(),

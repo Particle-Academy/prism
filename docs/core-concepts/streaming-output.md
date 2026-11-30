@@ -921,7 +921,7 @@ Limits:
 - With the default `prism.request_timeout` of 30 seconds, a streamed response may go silent for at most 30 seconds between reads. With Guzzle 8, the idle limit was previously Guzzle's 60-second default. Set `read_timeout` in `withClientOptions()` for a model that can be silent for longer.
 - One deadline covers a request and the redirects it follows, including the redirect hops of `fetchPublicUrlContent()`. A redirect hop that would start after the deadline is not sent.
 - Each separate request has its own deadline. A tool-calling stream that makes several requests, or a request retried by `withClientRetry()`, can run longer in total.
-- The same deadline applies to other streamed downloads. Anthropic batch results and Replicate output downloads use the `stream_deadline` client option of their request, or `prism.stream_deadline`. `fetchPublicUrlContent()` media fetches take no client options and use `prism.stream_deadline`.
+- The same deadline applies to other streamed downloads. Anthropic batch results and Replicate output downloads use the `stream_deadline` client option of their request, or `prism.stream_deadline` raised to a longer `timeout` set on the request. `fetchPublicUrlContent()` media fetches take no client options and use `prism.stream_deadline`.
 - Perplexity deep research (`sonar-deep-research` and the `medium`, `high`, `xhigh` and `wide-research` tiers) has a stream deadline of at least its [deep-research timeout](/providers/perplexity#server-tools-and-request-options), or the request's `timeout` when that is longer. This does not apply when the request sets `stream_deadline` or `prism.stream_deadline` is `0`.
 
 ## Configuration Options
