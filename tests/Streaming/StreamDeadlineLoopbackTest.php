@@ -1,0 +1,93 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Support\Facades\Http;
+use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
+use Prism\Prism\Streaming\StreamDeadline;
+
+/*
+ * G-421: the stream deadline against the REAL installed HTTP handler (Guzzle's
+ * StreamHandler), not a fake. Each test starts one synthetic server on a
+ * loopback port (tests/Fixtures/stream-deadline-server.php). Tests\TestCase
+ * refuses every request that is not to loopback, and this file asserts that
+ * every request it makes is to 127.0.0.1.
+ */
+
+beforeEach(function (): void {
+    Http::preventStrayRequests();
+    Http::allowStrayRequests(['http://127.0.0.1*']);
+});
+
+/**
+ * Start the server in $mode, request it through the deadline middleware and
+ * read until something stops the read.
+ *
+ * @return array{caught: ?Throwable, seconds: float}
+ */
+function readLoopbackStream(string $mode, float $deadline, float $timeout): array
+{
+    $folder = sys_get_temp_dir().DIRECTORY_SEPARATOR.'prism-deadline-'.bin2hex(random_bytes(6));
+    mkdir($folder);
+    $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+    $process = proc_open(
+        [PHP_BINARY, __DIR__.'/../Fixtures/stream-deadline-server.php', $folder, $mode],
+        [0 => ['file', $null, 'r'], 1 => ['file', $null, 'w'], 2 => ['file', $null, 'w']],
+        $pipes,
+    );
+
+    try {
+        $readyAt = microtime(true) + 10;
+        while (! is_file($folder.'/ready.json') && microtime(true) < $readyAt) {
+            usleep(20_000);
+        }
+        $url = json_decode((string) file_get_contents($folder.'/ready.json'), true, flags: JSON_THROW_ON_ERROR)['url'];
+        expect($url)->toStartWith('http://127.0.0.1:');
+
+        $started = hrtime(true);
+        $caught = null;
+
+        try {
+            $response = Http::withMiddleware(StreamDeadline::middleware())
+                ->withOptions(['stream' => true, 'timeout' => $timeout, StreamDeadline::OPTION => $deadline])
+                ->get($url);
+            $body = $response->toPsrResponse()->getBody();
+
+            while (! $body->eof()) {
+                $body->read(64);
+            }
+        } catch (Throwable $exception) {
+            $caught = $exception;
+        }
+
+        return ['caught' => $caught, 'seconds' => (hrtime(true) - $started) / 1e9];
+    } finally {
+        proc_terminate($process);
+        proc_close($process);
+        @unlink($folder.'/ready.json');
+        @rmdir($folder);
+    }
+}
+
+it('ends a trickling stream at its deadline on the real handler', function (): void {
+    $result = readLoopbackStream('trickle', deadline: 0.5, timeout: 5);
+
+    expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($result['seconds'])->toBeGreaterThanOrEqual(0.5)
+        // One 50 ms keep-alive late at most, plus scheduling slack.
+        ->and($result['seconds'])->toBeLessThan(1.5);
+});
+
+it('ends a stream that stalls after its headers within twice the deadline on the real handler', function (): void {
+    // timeout is 5 s: without the lowered read timeout, the stalled read would
+    // wait for that long (or, with no read timeout at all, for the server's 20 s).
+    $result = readLoopbackStream('stall', deadline: 0.5, timeout: 5);
+
+    // The stalled read times out at the lowered read timeout, after the
+    // deadline: that is reported as the deadline, with the handler's own
+    // timeout kept as the previous exception.
+    expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($result['caught']->getPrevious())->not->toBeNull()
+        ->and($result['seconds'])->toBeGreaterThanOrEqual(0.5)
+        ->and($result['seconds'])->toBeLessThan(2 * 0.5 + 0.75);
+});

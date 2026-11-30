@@ -18,6 +18,7 @@ use Prism\Prism\Support\HostResolver;
 use Prism\Prism\ValueObjects\Media\Image;
 use Psr\Http\Message\RequestInterface;
 use Tests\TestDoubles\EndlessStream;
+use Tests\TestDoubles\NeverStream;
 
 /*
  * G-421: the stream deadline at its boundaries — the decorator itself, the
@@ -103,17 +104,87 @@ it('lowers a longer or missing per-read timeout to the deadline, and leaves the 
         expect($seen[$key] ?? null)->toBe($value);
     }
 })->with([
+    // An unset or non-positive read_timeout becomes min(deadline, timeout, or
+    // Guzzle 8's 60 s idle default when there is no timeout).
     'timeout above the deadline' => [['stream' => true, 'timeout' => 600, StreamDeadline::OPTION => 60], ['timeout' => 60.0, 'read_timeout' => 60.0]],
-    'timeout below the deadline' => [['stream' => true, 'timeout' => 30, StreamDeadline::OPTION => 60], ['timeout' => 30, 'read_timeout' => 60.0]],
+    'timeout below the deadline' => [['stream' => true, 'timeout' => 30, StreamDeadline::OPTION => 60], ['timeout' => 30, 'read_timeout' => 30.0]],
     'no timeout' => [['stream' => true, 'timeout' => 0, StreamDeadline::OPTION => 60], ['timeout' => 60.0, 'read_timeout' => 60.0]],
     'timeout unset' => [['stream' => true, StreamDeadline::OPTION => 60], ['timeout' => 60.0, 'read_timeout' => 60.0]],
+    'long deadline, timeout unset' => [['stream' => true, StreamDeadline::OPTION => 300], ['timeout' => 300.0, 'read_timeout' => 60.0]],
+    'short deadline' => [['stream' => true, 'timeout' => 5, StreamDeadline::OPTION => 0.5], ['timeout' => 0.5, 'read_timeout' => 0.5]],
     'read_timeout above the deadline' => [['stream' => true, 'timeout' => 30, 'read_timeout' => 900, StreamDeadline::OPTION => 60], ['read_timeout' => 60.0]],
     'read_timeout below the deadline' => [['stream' => true, 'timeout' => 30, 'read_timeout' => 20, StreamDeadline::OPTION => 60], ['read_timeout' => 20]],
-    'read_timeout zero' => [['stream' => true, 'timeout' => 30, 'read_timeout' => 0, StreamDeadline::OPTION => 60], ['read_timeout' => 60.0]],
-    'read_timeout negative' => [['stream' => true, 'timeout' => 30, 'read_timeout' => -1, StreamDeadline::OPTION => 60], ['read_timeout' => 60.0]],
+    'read_timeout zero' => [['stream' => true, 'timeout' => 30, 'read_timeout' => 0, StreamDeadline::OPTION => 60], ['read_timeout' => 30.0]],
+    'read_timeout negative' => [['stream' => true, 'timeout' => 30, 'read_timeout' => -1, StreamDeadline::OPTION => 60], ['read_timeout' => 30.0]],
     'deadline off' => [['stream' => true, 'timeout' => 600, StreamDeadline::OPTION => 0], ['timeout' => 600, 'read_timeout' => null]],
     'not streamed' => [['timeout' => 600, StreamDeadline::OPTION => 60], ['timeout' => 600, 'read_timeout' => null]],
 ]);
+
+it('reports a read that fails after the deadline as the deadline, keeping the failure as previous', function (): void {
+    $inner = new class extends NeverStream
+    {
+        public float $now = 0.0;
+
+        public bool $closed = false;
+
+        public function read(int $length): string
+        {
+            $this->now = 2.0;
+
+            throw new RuntimeException('Unable to read from stream: timed out');
+        }
+
+        public function close(): void
+        {
+            $this->closed = true;
+        }
+    };
+    StreamDeadline::useClock(fn (): float => $inner->now);
+    $stream = new DeadlineStream($inner, StreamDeadline::fromOptions([StreamDeadline::OPTION => 1]));
+
+    $caught = null;
+    try {
+        $stream->read(1);
+    } catch (Throwable $exception) {
+        $caught = $exception;
+    }
+
+    expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($caught->getPrevious())->toBeInstanceOf(RuntimeException::class)
+        ->and($inner->closed)->toBeTrue();
+});
+
+it('keeps a read failure before the deadline as it is', function (): void {
+    $inner = new class extends NeverStream
+    {
+        public function read(int $length): string
+        {
+            throw new RuntimeException('connection reset');
+        }
+    };
+    StreamDeadline::useClock(fn (): float => 0.5);
+    $stream = new DeadlineStream($inner, StreamDeadline::fromOptions([StreamDeadline::OPTION => 1]));
+
+    expect(fn (): string => $stream->read(1))->toThrow(RuntimeException::class, 'connection reset');
+});
+
+it('closes the body of every redirect hop in a guarded media fetch', function (): void {
+    app()->instance(HostResolver::class, new class implements HostResolver
+    {
+        public function resolve(string $host): array
+        {
+            return $host === 'media.example' ? ['93.184.216.34'] : [];
+        }
+    });
+    $hop = new EndlessStream("redirect body\n");
+    Http::fake(['media.example/*' => Http::sequence()
+        ->pushResponse(Create::promiseFor(new Psr7Response(302, ['Location' => '/final.png'], $hop)))
+        ->push((string) file_get_contents(__DIR__.'/../Fixtures/diamond.png'), 200)]);
+
+    Image::fromUrl('https://media.example/start.png')->fetchPublicUrlContent();
+
+    expect($hop->closed)->toBeTrue();
+});
 
 it('refuses the clock seam outside unit tests', function (): void {
     $env = app()['env'];

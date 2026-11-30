@@ -203,7 +203,7 @@ it('refuses a stream_deadline that is not a non-negative number of seconds', fun
     expect($result['caught'])->toBeInstanceOf(PrismException::class)
         ->and($result['caught'])->not->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
         ->and($result['caught']->getMessage())->toContain('stream_deadline');
-})->with([-1, 'soon', INF, NAN, 'NAN', '1e999', '', true]);
+})->with([-1, 'soon', INF, NAN, 'NAN', '1e999', '', true, 0.0009, '0.0001']);
 
 it('accepts a numeric string, as an env value arrives', function (string $where): void {
     $body = new EndlessStream(ANTHROPIC_PING, ANTHROPIC_MESSAGE_START);
@@ -257,7 +257,10 @@ it('gives a Perplexity deep-research stream at least its deep-research timeout',
     'deep research, longer config' => ['sonar-deep-research', ['prism.stream_deadline' => 900], [], 900.0],
     'deep research, longer timeout' => ['sonar-deep-research', ['prism.providers.perplexity.deep_research_timeout' => 1200], [], 1200.0],
     'deep research, caller deadline' => ['sonar-deep-research', [], [StreamDeadline::OPTION => 50], 50.0],
+    'deep research, longer caller timeout' => ['sonar-deep-research', [], ['timeout' => 1500], 1500.0],
+    'deep research, shorter caller timeout' => ['sonar-deep-research', [], ['timeout' => 100], 600.0],
     'not deep research' => ['sonar', [], [], 300.0],
+    'not deep research, longer caller timeout' => ['sonar', [], ['timeout' => 1500], 1500.0],
 ]);
 
 it('keeps a Perplexity deep-research stream unbounded when the config turns the deadline off', function (): void {
@@ -287,7 +290,37 @@ it('refuses an invalid prism.stream_deadline config value', function (mixed $val
     expect($result['caught'])->toBeInstanceOf(PrismException::class)
         ->and($result['caught'])->not->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
         ->and($result['caught']->getMessage())->toContain('prism.stream_deadline');
-})->with([-5, 'later', NAN]);
+})->with([-5, 'later', NAN, 0.0005]);
+
+it('raises the deadline to a longer timeout the caller set for the request', function (array $config, array $clientOptions, ?float $expected): void {
+    foreach ($config as $key => $value) {
+        config()->set($key, $value);
+    }
+    $body = new EndlessStream(ANTHROPIC_PING, ANTHROPIC_MESSAGE_START, secondsPerLine: 10.0);
+    fakeEndlessStream($body);
+
+    $result = drainStream(Prism::text()
+        ->using('anthropic', 'claude-sonnet-5-5')
+        ->withClientOptions($clientOptions)
+        ->withPrompt('hi')
+        ->asStream());
+
+    if ($expected === null) {
+        expect($result['caught'])->not->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+            ->and($body->hitSafetyCap)->toBeTrue();
+
+        return;
+    }
+
+    expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($result['caught']->deadlineSeconds)->toBe($expected);
+})->with([
+    'caller timeout longer than the deadline' => [[], ['timeout' => 900], 900.0],
+    'caller timeout shorter than the deadline' => [[], ['timeout' => 120], 300.0],
+    'explicit deadline wins over a caller timeout' => [[], ['timeout' => 900, StreamDeadline::OPTION => 50], 50.0],
+    'a long request_timeout in config is not a caller timeout' => [['prism.request_timeout' => 900], [], 300.0],
+    'caller timeout does not turn an off deadline back on' => [['prism.stream_deadline' => 0], ['timeout' => 900], null],
+]);
 
 it('does not change a stream that finishes within its deadline', function (): void {
     $fixture = (string) file_get_contents(__DIR__.'/../Fixtures/anthropic/stream-basic-text-1.sse');
