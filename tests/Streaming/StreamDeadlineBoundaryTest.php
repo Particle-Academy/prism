@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use GuzzleHttp\ClientInterface;
 use GuzzleHttp\Promise\Create;
 use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Psr7\Request;
@@ -358,7 +359,9 @@ it('closes the body of a redirect the client will follow, and wraps one it will 
     'followed 307' => [['allow_redirects' => ['max' => 5]], 307, true],
     'redirects off' => [['allow_redirects' => false], 302, false],
     'on_redirect callback reads it' => [['allow_redirects' => ['max' => 5, 'on_redirect' => fn (): null => null]], 302, false],
-    'not a followed status' => [['allow_redirects' => true], 304, false],
+    'not a redirect' => [['allow_redirects' => true], 200, false],
+    // Guzzle 7 follows any 3xx with a Location; Guzzle 8 does not follow a 304.
+    '304 by the installed major' => [['allow_redirects' => true], 304, ClientInterface::MAJOR_VERSION < 8],
 ]);
 
 it('gives every redirect hop of one send the deadline that started with the first', function (): void {
