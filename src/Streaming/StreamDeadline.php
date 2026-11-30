@@ -184,11 +184,17 @@ class StreamDeadline
         return $retry;
     }
 
-    /** Whether a failure is one a retry must not repeat. */
+    /** Whether a failure, or any failure it wraps, is one a retry must not repeat. */
     public static function isFinal(mixed $exception): bool
     {
-        return $exception instanceof PrismStreamDeadlineExceededException
-            || $exception instanceof PrismInvalidStreamDeadlineException;
+        for ($failure = $exception; $failure instanceof Throwable; $failure = $failure->getPrevious()) {
+            if ($failure instanceof PrismStreamDeadlineExceededException
+                || $failure instanceof PrismInvalidStreamDeadlineException) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

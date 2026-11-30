@@ -621,7 +621,7 @@ it('refuses the guarded fetch test seams outside unit tests', function (): void 
 it('still refuses loopback when the seams are not set', function (): void {
     Http::fake();
 
-    expect(fn () => Image::fromUrl('http://127.0.0.1:9/picture.png')->fetchPublicUrlContent())
+    expect(fn (): Image => Image::fromUrl('http://127.0.0.1:9/picture.png')->fetchPublicUrlContent())
         ->toThrow(PrismUrlRefused::class);
     Http::assertNothingSent();
 });

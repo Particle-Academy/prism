@@ -14,8 +14,9 @@ use RuntimeException;
  * It is a PHP stream wrapper, so the HTTP client (and Laravel's HTTP fake)
  * can write to it as an ordinary resource. The first refused write writes
  * nothing and returns 0, which stops the transfer at once under curl (a short
- * write aborts it, on Guzzle 7 and 8) and under Guzzle's stream handler. Any
- * later write throws, so a writer that ignores a short write still stops. An
+ * write aborts it, on Guzzle 7 and 8) and under Guzzle's stream handler.
+ * Every later write throws, whatever its size, so a writer that ignores a
+ * short write still stops. An
  * exception on the first refusal would not do: inside Guzzle 7's curl write
  * callback it does not abort the transfer. The reason is kept for the caller
  * to read with refusal().
@@ -132,6 +133,12 @@ class BoundedSink
     {
         if (! is_resource($this->buffer)) {
             return 0;
+        }
+
+        // Every write after the first refusal is refused, even one that would
+        // fit: the body is already incomplete.
+        if ($this->refused) {
+            throw new RuntimeException('The response sink already refused the body.');
         }
 
         if (self::$sinks[$this->id]['discard'] ?? false) {

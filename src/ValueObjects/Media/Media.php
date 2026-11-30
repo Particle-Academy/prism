@@ -3,6 +3,7 @@
 namespace Prism\Prism\ValueObjects\Media;
 
 use finfo;
+use GuzzleHttp\Handler\CurlHandler;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\Client\Factory;
@@ -12,6 +13,7 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
+use LogicException;
 use Prism\Prism\Concerns\CopiesWithProviderOptions;
 use Prism\Prism\Concerns\HasProviderOptions;
 use Prism\Prism\Exceptions\PrismException;
@@ -30,6 +32,12 @@ use Throwable;
  */
 class Media implements Arrayable
 {
+    /** Guzzle's curl handler, named by string: the package does not depend on Guzzle directly. */
+    protected const CURL_HANDLER = CurlHandler::class;
+
+    /** @var array{allowLoopback?: bool, idleLimitSeconds?: int, clientTimeout?: int, curlAvailable?: bool} */
+    private static array $testSeams = [];
+
     use CopiesWithProviderOptions;
     use HasProviderOptions;
 
@@ -476,7 +484,7 @@ class Media implements Arrayable
         // Fail closed: only curl gives the fetch a total time bound,
         // including the wait for the response headers.
         if (! $this->curlAvailable()) {
-            throw new PrismException('fetchPublicUrlContent() needs the curl PHP extension: a fetch of an untrusted URL is refused unless it can be bounded in total, and only curl gives it that bound. Install ext-curl.');
+            throw new PrismException('fetchPublicUrlContent() needs the curl PHP extension (libcurl 7.21.2 or later): a fetch of an untrusted URL is refused unless it can be bounded in total, and only curl gives it that bound. Install ext-curl.');
         }
 
         $resolver = resolve(HostResolver::class);
@@ -600,6 +608,25 @@ class Media implements Arrayable
     }
 
     /**
+     * Seams for Prism's own loopback tests of the guarded fetch: let
+     * 127.0.0.1 past the address check, set the idle limit, a client
+     * timeout, or report curl missing. Refused outside unit tests; null
+     * clears them.
+     *
+     * @internal
+     *
+     * @param  array{allowLoopback?: bool, idleLimitSeconds?: int, clientTimeout?: int, curlAvailable?: bool}|null  $seams
+     */
+    public static function useTestSeams(?array $seams): void
+    {
+        if ($seams !== null && ! (function_exists('app') && app()->runningUnitTests())) {
+            throw new LogicException('Media::useTestSeams() is a test seam and is refused outside unit tests.');
+        }
+
+        self::$testSeams = $seams ?? [];
+    }
+
+    /**
      * One request of a guarded fetch, bounded in TOTAL by the stream deadline
      * (G-422) and in size by `$maxBytes`.
      *
@@ -628,7 +655,7 @@ class Media implements Arrayable
      * @throws PrismStreamDeadlineExceededException
      * @throws PrismException
      */
-    protected function guardedRequest(string $url, float $startedAt, int $maxBytes, int &$spent = 0): Response
+    final protected function guardedRequest(string $url, float $startedAt, int $maxBytes, int &$spent = 0): Response
     {
         $deadline = StreamDeadline::fromOptions([], $startedAt);
         $this->enforceDeadline($deadline);
@@ -732,14 +759,19 @@ class Media implements Arrayable
      * Whether curl, the only handler that bounds the fetch in total, is
      * available.
      *
-     * @internal A seam for Prism's own tests. Overriding it removes the
-     * guarantees of fetchPublicUrlContent() (the address checks on every hop,
-     * the byte cap and the time bounds); do not override it in application
-     * code.
+     * @internal Final, so no subclass can weaken the guarded fetch.
      */
-    protected function curlAvailable(): bool
+    final protected function curlAvailable(): bool
     {
-        return function_exists('curl_init');
+        if (is_bool(self::$testSeams['curlAvailable'] ?? null)) {
+            return self::$testSeams['curlAvailable'];
+        }
+
+        // As Guzzle checks before it builds its curl handler.
+        return function_exists('curl_exec')
+            && function_exists('curl_version')
+            && version_compare((string) (curl_version()['version'] ?? '0'), '7.21.2', '>=')
+            && class_exists(self::CURL_HANDLER);
     }
 
     /**
@@ -747,13 +779,16 @@ class Media implements Arrayable
      *
      * @throws PrismUrlRefused
      *
-     * @internal A seam for Prism's own tests. Overriding it removes the
-     * guarantees of fetchPublicUrlContent() (the address checks on every hop,
-     * the byte cap and the time bounds); do not override it in application
-     * code.
+     * @internal Final, so no subclass can weaken the guarded fetch.
      */
-    protected function assertPublicUrl(string $url, HostResolver $resolver): void
+    final protected function assertPublicUrl(string $url, HostResolver $resolver): void
     {
+        // Prism's own loopback tests only; useTestSeams() refuses outside
+        // unit tests.
+        if ((self::$testSeams['allowLoopback'] ?? false) === true && parse_url($url, PHP_URL_HOST) === '127.0.0.1') {
+            return;
+        }
+
         PublicUrl::assert($url, $resolver);
     }
 
@@ -761,14 +796,17 @@ class Media implements Arrayable
      * The HTTP client a guarded fetch sends each request with; it never
      * follows a redirect itself.
      *
-     * @internal A seam for Prism's own tests. Overriding it removes the
-     * guarantees of fetchPublicUrlContent() (the address checks on every hop,
-     * the byte cap and the time bounds); do not override it in application
-     * code.
+     * @internal Final, so no subclass can weaken the guarded fetch.
      */
-    protected function guardedClient(): PendingRequest
+    final protected function guardedClient(): PendingRequest
     {
-        return Http::withoutRedirecting();
+        // Pinned to curl, whatever handler Guzzle would choose by default:
+        // only curl bounds the fetch in total.
+        $handler = self::CURL_HANDLER;
+        $client = Http::withoutRedirecting()->setHandler(new $handler);
+        $timeout = self::$testSeams['clientTimeout'] ?? null;
+
+        return is_int($timeout) ? $client->timeout($timeout) : $client;
     }
 
     /**
@@ -778,12 +816,9 @@ class Media implements Arrayable
      *
      * @return array<int, int>
      *
-     * @internal A seam for Prism's own tests. Overriding it removes the
-     * guarantees of fetchPublicUrlContent() (the address checks on every hop,
-     * the byte cap and the time bounds); do not override it in application
-     * code.
+     * @internal Final, so no subclass can weaken the guarded fetch.
      */
-    protected function curlOptions(int $idleSeconds): array
+    final protected function curlOptions(int $idleSeconds): array
     {
         if (! defined('CURLOPT_LOW_SPEED_LIMIT') || ! defined('CURLOPT_LOW_SPEED_TIME')) {
             return [];
@@ -796,14 +831,13 @@ class Media implements Arrayable
      * Seconds a guarded fetch may run below 1 byte a second before curl stops
      * it.
      *
-     * @internal A seam for Prism's own tests. Overriding it removes the
-     * guarantees of fetchPublicUrlContent() (the address checks on every hop,
-     * the byte cap and the time bounds); do not override it in application
-     * code.
+     * @internal Final, so no subclass can weaken the guarded fetch.
      */
-    protected function idleLimitSeconds(): int
+    final protected function idleLimitSeconds(): int
     {
-        return 30;
+        $seam = self::$testSeams['idleLimitSeconds'] ?? null;
+
+        return is_int($seam) ? $seam : 30;
     }
 
     /**
@@ -811,14 +845,14 @@ class Media implements Arrayable
      *
      * @throws PrismStreamDeadlineExceededException
      */
-    protected function enforceDeadline(?StreamDeadline $deadline): void
+    final protected function enforceDeadline(?StreamDeadline $deadline): void
     {
         if ($deadline instanceof StreamDeadline && $deadline->elapsed() > $deadline->seconds) {
             throw new PrismStreamDeadlineExceededException($deadline->seconds, $deadline->elapsed());
         }
     }
 
-    protected function refuseBySink(string $id, int $maxBytes, ?StreamDeadline $deadline): void
+    final protected function refuseBySink(string $id, int $maxBytes, ?StreamDeadline $deadline): void
     {
         $this->refuseBy(BoundedSink::refusal($id), $maxBytes, $deadline);
     }
@@ -827,7 +861,7 @@ class Media implements Arrayable
      * @throws PrismUrlRefused
      * @throws PrismStreamDeadlineExceededException
      */
-    protected function refuseBy(?string $refusal, int $maxBytes, ?StreamDeadline $deadline): void
+    final protected function refuseBy(?string $refusal, int $maxBytes, ?StreamDeadline $deadline): void
     {
         if ($refusal === BoundedSink::REFUSED_SIZE) {
             throw new PrismUrlRefused('media_too_large', $this->safeUrl().' sent more than the '.$maxBytes.'-byte cap.');
@@ -847,7 +881,7 @@ class Media implements Arrayable
      * @throws PrismUrlRefused
      * @throws PrismStreamDeadlineExceededException
      */
-    protected function boundedBody(Response $response, int $maxBytes): string
+    final protected function boundedBody(Response $response, int $maxBytes): string
     {
         $declared = $response->header('Content-Length');
 
@@ -891,7 +925,7 @@ class Media implements Arrayable
      * "there was one, and it is not shown" is a different fact from "there was
      * none", and the difference matters when reading the failure.
      */
-    protected function safeUrl(): string
+    final protected function safeUrl(): string
     {
         $parts = parse_url((string) $this->url);
 
