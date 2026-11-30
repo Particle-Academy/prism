@@ -530,3 +530,18 @@ it('lets a batch-results download set its own stream deadline', function (): voi
 
     expect($caught?->deadlineSeconds)->toBe(1800.0);
 });
+
+it('treats an empty redirect max as redirects off, as Guzzle does', function (mixed $max, bool $followed): void {
+    foreach ([7, 8] as $major) {
+        expect(StreamDeadline::followsRedirect(302, true, ['allow_redirects' => ['max' => $max]], $major))->toBe($followed);
+    }
+})->with([
+    'max 0' => [0, false],
+    'max null' => [null, false],
+    'max false' => [false, false],
+    'max 5' => [5, true],
+]);
+
+it('follows with Guzzle\'s default max when allow_redirects names no max', function (): void {
+    expect(StreamDeadline::followsRedirect(302, true, ['allow_redirects' => ['strict' => true]], 8))->toBeTrue();
+});
