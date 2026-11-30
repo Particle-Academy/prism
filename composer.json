@@ -34,7 +34,8 @@
         "prism-php/prism": "self.version"
     },
     "suggest": {
-        "laravel/mcp": "Required to expose Prism tools through a Laravel MCP server (LaravelMcpTool)."
+        "laravel/mcp": "Required to expose Prism tools through a Laravel MCP server (LaravelMcpTool).",
+        "ext-curl": "Required by Media::fetchPublicUrlContent(), which refuses to fetch without it."
     },
     "config": {
         "allow-plugins": {
