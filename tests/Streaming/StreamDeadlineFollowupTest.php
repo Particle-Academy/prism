@@ -2,10 +2,11 @@
 
 declare(strict_types=1);
 
+use GuzzleHttp\Handler\StreamHandler;
 use GuzzleHttp\Promise\Create;
 use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Psr7\Response as Psr7Response;
-use Illuminate\Http\Client\PendingRequest;
+use GuzzleHttp\Utils;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
@@ -15,9 +16,9 @@ use Prism\Prism\Providers\Azure\Azure;
 use Prism\Prism\Providers\Azure\Handlers\Stream;
 use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Support\BoundedSink;
-use Prism\Prism\Support\HostResolver;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Media\Image;
+use Prism\Prism\ValueObjects\Media\Media;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
 use Tests\TestDoubles\EndlessStream;
 
@@ -38,7 +39,14 @@ beforeEach(function (): void {
 
 afterEach(function (): void {
     StreamDeadline::useClock(null);
+    Media::useTestSeams(null);
 });
+
+/** The guarded fetch over loopback: 127.0.0.1 allowed (unit tests only), a short idle limit. */
+function allowLoopbackFetch(array $seams = []): void
+{
+    Media::useTestSeams(['allowLoopback' => true, 'idleLimitSeconds' => 1, ...$seams]);
+}
 
 const FOLLOWUP_PING = "event: ping\ndata: {\"type\": \"ping\"}\n\n";
 
@@ -365,42 +373,14 @@ it('ends a guarded media fetch whose body keeps arriving at the deadline', funct
         ->and($seconds)->toBeLessThan(1.0 + 0.75);
 });
 
-/**
- * The guarded fetch end to end, against a server on 127.0.0.1. The address
- * check refuses loopback, as it must in production; this test-only subclass
- * lets exactly 127.0.0.1 through and shortens the idle limit, and nothing
- * else changes.
- */
-class LoopbackFetchImage extends Image
-{
-    protected function assertPublicUrl(string $url, HostResolver $resolver): void
-    {
-        if (parse_url($url, PHP_URL_HOST) !== '127.0.0.1') {
-            parent::assertPublicUrl($url, $resolver);
-        }
-    }
-
-    protected function idleLimitSeconds(): int
-    {
-        return 1;
-    }
-}
-
-/** The same, as where ext-curl is not loaded. */
-class LoopbackNoCurlImage extends LoopbackFetchImage
-{
-    protected function curlAvailable(): bool
-    {
-        return false;
-    }
-}
-
 it('refuses to fetch an untrusted URL without ext-curl, before any request', function (): void {
     Http::fake();
 
     $caught = null;
+    allowLoopbackFetch(['curlAvailable' => false]);
+
     try {
-        LoopbackNoCurlImage::fromUrl('http://127.0.0.1:9/picture.png?sig=secret-signature')->fetchPublicUrlContent();
+        Image::fromUrl('http://127.0.0.1:9/picture.png?sig=secret-signature')->fetchPublicUrlContent();
     } catch (Throwable $exception) {
         $caught = $exception;
     }
@@ -418,7 +398,9 @@ it('caps a sink, refuses a write past the cap, and throws on the write after', f
         expect(fwrite($sink, 'abc'))->toBe(3)
             ->and(fwrite($sink, 'def'))->toBe(0)
             ->and(BoundedSink::refusal($id))->toBe(BoundedSink::REFUSED_SIZE)
-            ->and(fn (): int|false => fwrite($sink, 'gh'))->toThrow(RuntimeException::class);
+            // Every write after the first refusal is refused, even one that
+            // would fit under the cap.
+            ->and(fn (): int|false => fwrite($sink, 'g'))->toThrow(RuntimeException::class);
         rewind($sink);
         expect(stream_get_contents($sink))->toBe('abc');
     } finally {
@@ -456,11 +438,12 @@ it('refuses a sink write past its deadline, and a discarded sink takes nothing',
 /** @return array{0: ?Throwable, 1: float} */
 function fetchOverLoopback(string $mode, string $suffix = '', int $maxBytes = 32 * 1024 * 1024): array
 {
+    allowLoopbackFetch();
     $server = startFollowupServer($mode);
     $started = hrtime(true);
     $caught = null;
     try {
-        LoopbackFetchImage::fromUrl($server['url'].$suffix)->fetchPublicUrlContent(maxBytes: $maxBytes);
+        Image::fromUrl($server['url'].$suffix)->fetchPublicUrlContent(maxBytes: $maxBytes);
     } catch (Throwable $exception) {
         $caught = $exception;
     } finally {
@@ -566,28 +549,16 @@ it('derives the Azure v1 per-read timeout from read_timeout, then timeout, then 
     'with the deadline off' => [[StreamDeadline::OPTION => 0, 'timeout' => 0], 300.0],
 ]);
 
-/** A guarded fetch whose client has its own 1 s timeout, as an app's might. */
-class ShortTimeoutLoopbackImage extends LoopbackFetchImage
-{
-    protected function guardedClient(): PendingRequest
-    {
-        return parent::guardedClient()->timeout(1);
-    }
-
-    // The production idle limit, so only the client's timeout can end it.
-    protected function idleLimitSeconds(): int
-    {
-        return 30;
-    }
-}
-
 it('keeps the client timeout as the only total bound when the deadline is off', function (): void {
     config()->set('prism.stream_deadline', 0);
     $server = startFollowupServer('trickleheaders');
     $started = hrtime(true);
     $caught = null;
+    // The production idle limit, so only the client's own 1 s timeout can end it.
+    allowLoopbackFetch(['idleLimitSeconds' => 30, 'clientTimeout' => 1]);
+
     try {
-        ShortTimeoutLoopbackImage::fromUrl($server['url'])->fetchPublicUrlContent();
+        Image::fromUrl($server['url'])->fetchPublicUrlContent();
     } catch (Throwable $exception) {
         $caught = $exception;
     } finally {
@@ -611,8 +582,9 @@ it('discards an endless 302 body and reaches the next hop promptly', function ()
     $started = hrtime(true);
     $caught = null;
     $image = null;
+    allowLoopbackFetch();
     try {
-        $image = LoopbackFetchImage::fromUrl($server['url'])->fetchPublicUrlContent(maxBytes: 1024);
+        $image = Image::fromUrl($server['url'])->fetchPublicUrlContent(maxBytes: 1024);
     } catch (Throwable $exception) {
         $caught = $exception;
     } finally {
@@ -633,3 +605,53 @@ it('refuses a redirect to a private address without either query in the message'
         ->and($caught->getMessage())->not->toContain('secret-source')
         ->and($caught->getMessage())->not->toContain('secret-target');
 });
+
+it('refuses the guarded fetch test seams outside unit tests', function (): void {
+    $env = app()['env'];
+    app()['env'] = 'production';
+
+    try {
+        expect(fn () => Media::useTestSeams(['allowLoopback' => true]))->toThrow(LogicException::class);
+        Media::useTestSeams(null);
+    } finally {
+        app()['env'] = $env;
+    }
+});
+
+it('still refuses loopback when the seams are not set', function (): void {
+    Http::fake();
+
+    expect(fn () => Image::fromUrl('http://127.0.0.1:9/picture.png')->fetchPublicUrlContent())
+        ->toThrow(PrismUrlRefused::class);
+    Http::assertNothingSent();
+});
+
+it('treats a deadline wrapped in another failure as final', function (): void {
+    $deadline = new PrismStreamDeadlineExceededException(10, 11);
+
+    expect(StreamDeadline::isFinal(new RuntimeException('wrapped', 0, $deadline)))->toBeTrue()
+        ->and(StreamDeadline::isFinal(new RuntimeException('other', 0, new RuntimeException('cause'))))->toBeFalse();
+});
+
+it('sends a guarded fetch through curl even when Guzzle would choose another handler', function (): void {
+    allowLoopbackFetch();
+    $server = startFollowupServer('trickleheaders');
+    config()->set('prism.stream_deadline', 1);
+    // A default handler that is not curl, as an app or a missing curl_multi
+    // could make Guzzle choose.
+    Utils::setDefaultHandlerFactory(fn (): callable => new StreamHandler);
+    $started = hrtime(true);
+    $caught = null;
+    try {
+        Image::fromUrl($server['url'])->fetchPublicUrlContent();
+    } catch (Throwable $exception) {
+        $caught = $exception;
+    } finally {
+        Utils::setDefaultHandlerFactory(null);
+        ($server['stop'])();
+    }
+
+    // Only curl bounds trickled headers in total.
+    expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class, $caught instanceof Throwable ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
+        ->and((hrtime(true) - $started) / 1e9)->toBeLessThan(1.75);
+})->skip(! method_exists(Utils::class, 'setDefaultHandlerFactory'), 'Guzzle 7 has no default handler factory to override.');
