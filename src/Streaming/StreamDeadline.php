@@ -37,9 +37,10 @@ use WeakMap;
  * as the deadline.
  *
  * The checks run when a read returns, so a connection that sends nothing at
- * all is bounded by the client's own limits: `timeout`, which limits
- * connecting and the wait for the response headers (on Guzzle 7 it also
- * limits each read), and `read_timeout`, which limits each read of the body.
+ * all is bounded by the client's own limits: `timeout`, which limits each
+ * wait while connecting and receiving the response headers, not their total
+ * (on Guzzle 7 it also limits each read), and `read_timeout`, which limits
+ * each read of the body.
  * The middleware lowers both to the deadline (see boundReadTimeouts()), so a
  * silent connection ends within at most twice the deadline, plus up to a
  * second of rounding.
@@ -252,7 +253,7 @@ class StreamDeadline
      * Whether the client will follow a redirect response, by the rule of the
      * installed Guzzle major: Guzzle 8 follows 301, 302, 303, 307 and 308,
      * Guzzle 7 any 3xx, in both cases only with a Location and when redirects
-     * are allowed. A response an `on_redirect` callback receives is treated as
+     * are allowed with a non-empty max. A response an `on_redirect` callback receives is treated as
      * not followed, so it is left open for the callback.
      *
      * @internal
@@ -263,7 +264,13 @@ class StreamDeadline
     {
         $redirects = $options['allow_redirects'] ?? false;
 
-        if (empty($redirects) || (is_array($redirects) && isset($redirects['on_redirect'])) || ! $hasLocation) {
+        if (empty($redirects) || ! $hasLocation) {
+            return false;
+        }
+
+        // Guzzle fills in its default max when none is named, and follows
+        // nothing when the max given is empty.
+        if (is_array($redirects) && (isset($redirects['on_redirect']) || (array_key_exists('max', $redirects) && empty($redirects['max'])))) {
             return false;
         }
 
@@ -335,7 +342,8 @@ class StreamDeadline
      * Lower the client's own limits to the deadline, so a silent connection
      * cannot outlive it by more than one wait:
      *
-     * - `timeout` (connecting and the response headers; each read on Guzzle
+     * - `timeout` (each wait while connecting and receiving the response
+     *   headers, not their total; each read on Guzzle
      *   7) becomes the deadline when it is longer, zero or unset;
      * - `read_timeout` (each read of the body) becomes the deadline when it
      *   is longer, and min(deadline, timeout) when it is zero or unset, with
