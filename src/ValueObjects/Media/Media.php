@@ -5,6 +5,7 @@ namespace Prism\Prism\ValueObjects\Media;
 use finfo;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Filesystem\FilesystemAdapter;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\File;
@@ -457,9 +458,10 @@ class Media implements Arrayable
      * is refused when the headers arrive. The default, 32 MiB, is the largest
      * inline document the providers accept. Every request is bounded by the
      * stream deadline (`prism.stream_deadline`), in total with curl. With the
-     * deadline off, the HTTP client's own timeout (Laravel's 30 seconds by
-     * default) is the only total bound, and curl still stops a transfer under
-     * 1 byte a second for 30 seconds.
+     * deadline off and curl, the HTTP client's own timeout (Laravel's 30
+     * seconds by default) is the only total bound, and curl still stops a
+     * transfer under 1 byte a second for 30 seconds. With the deadline off and
+     * no curl, only the byte cap and the per-wait timeout apply.
      *
      * @throws PrismUrlRefused when the URL, or a redirect from it, is not public, or the answer is over $maxBytes
      * @throws PrismStreamDeadlineExceededException when the fetch passes the stream deadline
@@ -475,8 +477,10 @@ class Media implements Arrayable
         $url = $this->url;
         $response = null;
 
-        // One stream deadline for the whole fetch, carried across the hops.
+        // One stream deadline and one byte budget for the whole fetch, carried
+        // across the hops.
         $startedAt = StreamDeadline::now();
+        $spent = 0;
 
         for ($hop = 0; $hop <= $maxRedirects; $hop++) {
             try {
@@ -494,7 +498,7 @@ class Media implements Arrayable
                 );
             }
 
-            $response = $this->guardedRequest($url, $startedAt, $maxBytes);
+            $response = $this->guardedRequest($url, $startedAt, $maxBytes - $spent, $spent);
 
             if (! $response->redirect()) {
                 break;
@@ -506,7 +510,8 @@ class Media implements Arrayable
                 break;
             }
 
-            // This hop's body is not read; release its connection.
+            // A redirect's body is discarded as it arrives (see
+            // guardedRequest()); release whatever is left of this hop.
             $response->toPsrResponse()->getBody()->close();
 
             // A relative Location keeps the host it came from, which was just
@@ -603,6 +608,12 @@ class Media implements Arrayable
      *   a second for the idle limit (30 seconds, or the time left if shorter)
      *   is stopped, with the deadline on or off. Without curl the `timeout`
      *   limits each wait, and the sink still stops the body at the deadline.
+     * - With the deadline off, the client's own `timeout` is the total bound
+     *   with curl; without curl, only the byte cap and the per-wait timeout
+     *   apply.
+     * - A redirect's body is discarded as it arrives, so it neither counts
+     *   against the cap nor delays the next hop; the hops share one byte budget
+     *   through `$spent`.
      *
      * A failure that the deadline or the cap explains is reported as that. Any
      * other transport failure is reported as a PrismException naming the URL
@@ -613,72 +624,102 @@ class Media implements Arrayable
      * @throws PrismStreamDeadlineExceededException
      * @throws PrismException
      */
-    protected function guardedRequest(string $url, float $startedAt, int $maxBytes): Response
+    protected function guardedRequest(string $url, float $startedAt, int $maxBytes, int &$spent = 0): Response
     {
         $deadline = StreamDeadline::fromOptions([], $startedAt);
         $this->enforceDeadline($deadline);
 
-        [$sink, $id] = BoundedSink::open($maxBytes, $deadline);
+        $sink = null;
+        $id = null;
+        $refusal = null;
         $declared = null;
-        $options = [
-            'sink' => $sink,
-            'on_headers' => static function (ResponseInterface $response) use ($maxBytes, &$declared): void {
-                $length = $response->getHeaderLine('Content-Length');
-
-                if (preg_match('/^\d+$/', $length) === 1 && (int) $length > $maxBytes) {
-                    $declared = $length;
-
-                    throw new RuntimeException('The declared Content-Length is over the cap.');
-                }
-            },
-        ];
-        $idle = $this->idleLimitSeconds();
-
-        if ($deadline instanceof StreamDeadline) {
-            $remaining = max(StreamDeadline::MINIMUM_SECONDS, $deadline->seconds - $deadline->elapsed());
-            // A hair past the time left, so a transfer curl stops for time
-            // has passed the deadline by the clock that judges it (curl
-            // rounds to milliseconds and starts its timer later).
-            $options['timeout'] = $remaining + 0.01;
-            $options['connect_timeout'] = min($remaining + 0.01, 10.0);
-            $idle = min($idle, max(1, (int) ceil($remaining)));
-        }
-
-        // With the deadline off, the client's own timeout (Laravel's 30 s by
-        // default) stays the total bound.
-
-        $curl = $this->curlOptions($idle);
-
-        if ($curl !== []) {
-            $options['curl'] = $curl;
-        }
+        $redirect = null;
 
         try {
-            /** @var Response $response */
-            $response = $this->guardedClient()->withOptions($options)->get($url);
-        } catch (Throwable $failure) {
-            if ($declared !== null) {
-                throw new PrismUrlRefused('media_too_large', $this->safeUrl().' declares '.$declared.' bytes, over the '.$maxBytes.'-byte cap.');
+            [$sink, $id] = BoundedSink::open($maxBytes, $deadline);
+            $options = [
+                'sink' => $sink,
+                'on_headers' => static function (ResponseInterface $response) use ($maxBytes, $id, &$declared, &$redirect): void {
+                    // A redirect this fetch will follow: its body is never
+                    // read, so the sink takes none of it and the transfer stops.
+                    $status = $response->getStatusCode();
+
+                    if ($status >= 300 && $status < 400 && $response->getHeaderLine('Location') !== '') {
+                        $redirect = [$status, $response->getHeaderLine('Location')];
+                        BoundedSink::discard($id);
+
+                        return;
+                    }
+
+                    $length = $response->getHeaderLine('Content-Length');
+
+                    if (preg_match('/^\d+$/', $length) === 1 && (int) $length > $maxBytes) {
+                        $declared = $length;
+
+                        throw new RuntimeException('The declared Content-Length is over the cap.');
+                    }
+                },
+            ];
+            $idle = $this->idleLimitSeconds();
+
+            if ($deadline instanceof StreamDeadline) {
+                $remaining = max(StreamDeadline::MINIMUM_SECONDS, $deadline->seconds - $deadline->elapsed());
+                // A hair past the time left, so a transfer curl stops for time
+                // has passed the deadline by the clock that judges it (curl
+                // rounds to milliseconds and starts its timer later).
+                $options['timeout'] = $remaining + 0.01;
+                $options['connect_timeout'] = min($remaining + 0.01, 10.0);
+                $idle = min($idle, max(1, (int) ceil($remaining)));
             }
 
-            $this->refuseBySink($id, $maxBytes, $deadline);
-            $this->enforceDeadline($deadline);
+            // With the deadline off, the client's own timeout (Laravel's 30 s by
+            // default) stays the total bound.
 
-            if ($failure instanceof PrismException) {
-                throw $failure;
+            $curl = $this->curlOptions($idle);
+
+            if ($curl !== []) {
+                $options['curl'] = $curl;
             }
 
-            throw new PrismException($this->safeUrl().' could not be fetched: the transfer failed.');
-        } finally {
+            try {
+                /** @var Response $response */
+                $response = $this->guardedClient()->withOptions($options)->get($url);
+            } catch (Throwable $failure) {
+                if ($declared !== null) {
+                    throw new PrismUrlRefused('media_too_large', $this->safeUrl().' declares '.$declared.' bytes, over the '.$maxBytes.'-byte cap.');
+                }
+
+                // The redirect's body was refused on purpose; the redirect is
+                // all this hop needs.
+                if ($redirect !== null && BoundedSink::refusal($id) === BoundedSink::REFUSED_DISCARDED) {
+                    return new Response(Factory::psr7Response('', $redirect[0], ['Location' => $redirect[1]]));
+                }
+
+                $this->refuseBySink($id, $maxBytes, $deadline);
+                $this->enforceDeadline($deadline);
+
+                if ($failure instanceof PrismException) {
+                    throw $failure;
+                }
+
+                throw new PrismException($this->safeUrl().' could not be fetched: the transfer failed.');
+            }
+
             $refusal = BoundedSink::refusal($id);
-            BoundedSink::release($id);
+            $spent += BoundedSink::written($id);
+        } finally {
+            if ($id !== null) {
+                BoundedSink::release($id);
+            }
         }
 
-        if ($refusal !== null) {
+        if ($refusal !== null && is_resource($sink)) {
             fclose($sink);
         }
 
-        $this->refuseBy($refusal, $maxBytes, $deadline);
+        if ($refusal !== BoundedSink::REFUSED_DISCARDED) {
+            $this->refuseBy($refusal, $maxBytes, $deadline);
+        }
 
         return $response;
     }
@@ -687,13 +728,26 @@ class Media implements Arrayable
      * The address check a guarded fetch applies to every URL it requests.
      *
      * @throws PrismUrlRefused
+     *
+     * @internal A seam for Prism's own tests. Overriding it removes the
+     * guarantees of fetchPublicUrlContent() (the address checks on every hop,
+     * the byte cap and the time bounds); do not override it in application
+     * code.
      */
     protected function assertPublicUrl(string $url, HostResolver $resolver): void
     {
         PublicUrl::assert($url, $resolver);
     }
 
-    /** The HTTP client a guarded fetch sends each request with; it never follows a redirect itself. */
+    /**
+     * The HTTP client a guarded fetch sends each request with; it never
+     * follows a redirect itself.
+     *
+     * @internal A seam for Prism's own tests. Overriding it removes the
+     * guarantees of fetchPublicUrlContent() (the address checks on every hop,
+     * the byte cap and the time bounds); do not override it in application
+     * code.
+     */
     protected function guardedClient(): PendingRequest
     {
         return Http::withoutRedirecting();
@@ -705,6 +759,11 @@ class Media implements Arrayable
      * handler is not curl (and Guzzle 8's stream handler refuses them).
      *
      * @return array<int, int>
+     *
+     * @internal A seam for Prism's own tests. Overriding it removes the
+     * guarantees of fetchPublicUrlContent() (the address checks on every hop,
+     * the byte cap and the time bounds); do not override it in application
+     * code.
      */
     protected function curlOptions(int $idleSeconds): array
     {
@@ -715,7 +774,15 @@ class Media implements Arrayable
         return [constant('CURLOPT_LOW_SPEED_LIMIT') => 1, constant('CURLOPT_LOW_SPEED_TIME') => $idleSeconds];
     }
 
-    /** Seconds a guarded fetch may run below 1 byte a second before curl stops it. */
+    /**
+     * Seconds a guarded fetch may run below 1 byte a second before curl stops
+     * it.
+     *
+     * @internal A seam for Prism's own tests. Overriding it removes the
+     * guarantees of fetchPublicUrlContent() (the address checks on every hop,
+     * the byte cap and the time bounds); do not override it in application
+     * code.
+     */
     protected function idleLimitSeconds(): int
     {
         return 30;

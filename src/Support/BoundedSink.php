@@ -30,10 +30,12 @@ class BoundedSink
 
     public const REFUSED_DEADLINE = 'deadline';
 
+    public const REFUSED_DISCARDED = 'discarded';
+
     /** @var resource|null */
     public $context;
 
-    /** @var array<string, array{max: int, deadline: ?StreamDeadline, refused: ?string}> */
+    /** @var array<string, array{max: int, deadline: ?StreamDeadline, refused: ?string, discard: bool, written: int}> */
     private static array $sinks = [];
 
     /** @var resource|null */
@@ -61,7 +63,7 @@ class BoundedSink
         }
 
         $id = bin2hex(random_bytes(8));
-        self::$sinks[$id] = ['max' => $maxBytes, 'deadline' => $deadline, 'refused' => null];
+        self::$sinks[$id] = ['max' => $maxBytes, 'deadline' => $deadline, 'refused' => null, 'discard' => false, 'written' => 0];
 
         $sink = fopen(self::PROTOCOL.'://'.$id, 'w+b');
 
@@ -74,7 +76,25 @@ class BoundedSink
         return [$sink, $id];
     }
 
-    /** Why the sink refused a write, if it did: REFUSED_SIZE or REFUSED_DEADLINE. */
+    /**
+     * Take nothing more: the body is not wanted (a redirect being followed).
+     * The next write is refused as REFUSED_DISCARDED, which stops the
+     * transfer without counting as a size or deadline refusal.
+     */
+    public static function discard(string $id): void
+    {
+        if (isset(self::$sinks[$id])) {
+            self::$sinks[$id]['discard'] = true;
+        }
+    }
+
+    /** Bytes the sink has taken. */
+    public static function written(string $id): int
+    {
+        return self::$sinks[$id]['written'] ?? 0;
+    }
+
+    /** Why the sink refused a write, if it did: REFUSED_SIZE, REFUSED_DEADLINE or REFUSED_DISCARDED. */
     public static function refusal(string $id): ?string
     {
         return self::$sinks[$id]['refused'] ?? null;
@@ -114,6 +134,10 @@ class BoundedSink
             return 0;
         }
 
+        if (self::$sinks[$this->id]['discard'] ?? false) {
+            return $this->refuse(self::REFUSED_DISCARDED);
+        }
+
         if ($this->deadline instanceof StreamDeadline && $this->deadline->elapsed() > $this->deadline->seconds) {
             return $this->refuse(self::REFUSED_DEADLINE);
         }
@@ -129,6 +153,10 @@ class BoundedSink
         }
 
         $this->written += $written;
+
+        if (isset(self::$sinks[$this->id])) {
+            self::$sinks[$this->id]['written'] = $this->written;
+        }
 
         return $written;
     }

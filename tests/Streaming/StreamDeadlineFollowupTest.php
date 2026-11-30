@@ -589,7 +589,7 @@ it('discards an endless 302 body and reaches the next hop promptly', function ()
     }
     $seconds = (hrtime(true) - $started) / 1e9;
 
-    expect($caught)->toBeNull($caught ? $caught::class.': '.$caught->getMessage() : '')
+    expect($caught)->toBeNull($caught instanceof Throwable ? $caught::class.': '.$caught->getMessage() : '')
         ->and($image?->rawContent())->toBe('final body')
         ->and($seconds)->toBeLessThan(1.0);
 });
