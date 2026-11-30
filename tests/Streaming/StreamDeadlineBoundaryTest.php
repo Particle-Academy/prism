@@ -103,12 +103,16 @@ it('lowers a longer or missing per-read timeout to the deadline, and leaves the 
         expect($seen[$key] ?? null)->toBe($value);
     }
 })->with([
-    'timeout above the deadline' => [['stream' => true, 'timeout' => 600, StreamDeadline::OPTION => 60], ['timeout' => 60.0]],
-    'timeout below the deadline' => [['stream' => true, 'timeout' => 30, StreamDeadline::OPTION => 60], ['timeout' => 30]],
-    'no timeout' => [['stream' => true, 'timeout' => 0, StreamDeadline::OPTION => 60], ['timeout' => 60.0]],
+    'timeout above the deadline' => [['stream' => true, 'timeout' => 600, StreamDeadline::OPTION => 60], ['timeout' => 60.0, 'read_timeout' => 60.0]],
+    'timeout below the deadline' => [['stream' => true, 'timeout' => 30, StreamDeadline::OPTION => 60], ['timeout' => 30, 'read_timeout' => 60.0]],
+    'no timeout' => [['stream' => true, 'timeout' => 0, StreamDeadline::OPTION => 60], ['timeout' => 60.0, 'read_timeout' => 60.0]],
+    'timeout unset' => [['stream' => true, StreamDeadline::OPTION => 60], ['timeout' => 60.0, 'read_timeout' => 60.0]],
     'read_timeout above the deadline' => [['stream' => true, 'timeout' => 30, 'read_timeout' => 900, StreamDeadline::OPTION => 60], ['read_timeout' => 60.0]],
-    'deadline off' => [['stream' => true, 'timeout' => 600, StreamDeadline::OPTION => 0], ['timeout' => 600]],
-    'not streamed' => [['timeout' => 600, StreamDeadline::OPTION => 60], ['timeout' => 600]],
+    'read_timeout below the deadline' => [['stream' => true, 'timeout' => 30, 'read_timeout' => 20, StreamDeadline::OPTION => 60], ['read_timeout' => 20]],
+    'read_timeout zero' => [['stream' => true, 'timeout' => 30, 'read_timeout' => 0, StreamDeadline::OPTION => 60], ['read_timeout' => 60.0]],
+    'read_timeout negative' => [['stream' => true, 'timeout' => 30, 'read_timeout' => -1, StreamDeadline::OPTION => 60], ['read_timeout' => 60.0]],
+    'deadline off' => [['stream' => true, 'timeout' => 600, StreamDeadline::OPTION => 0], ['timeout' => 600, 'read_timeout' => null]],
+    'not streamed' => [['timeout' => 600, StreamDeadline::OPTION => 60], ['timeout' => 600, 'read_timeout' => null]],
 ]);
 
 it('refuses the clock seam outside unit tests', function (): void {
@@ -151,6 +155,31 @@ it('bounds a Replicate output download with an endless body', function (): void 
         ->toThrow(PrismStreamDeadlineExceededException::class)
         ->and($body->hitSafetyCap)->toBeFalse()
         ->and($body->closed)->toBeTrue();
+});
+
+it('applies a per-request stream_deadline to a Replicate output download, and nothing else from the request', function (): void {
+    config()->set('prism.providers.replicate.api_key', 'fake-key');
+    $body = new EndlessStream("x\n", secondsPerLine: 0.001, safetyLines: 5_000_000);
+    StreamDeadline::useClock(fn (): float => $body->now);
+    Http::fake([
+        'https://api.replicate.com/v1/predictions' => Http::response(['id' => 'p1', 'status' => 'succeeded', 'output' => 'https://replicate.delivery/clip'], 201),
+        'replicate.delivery/*' => fn (): PromiseInterface => Create::promiseFor(new Psr7Response(200, [], $body)),
+    ]);
+
+    $caught = null;
+    try {
+        Prism::audio()->using('replicate', 'owned/tts')->withInput('Hello')->withVoice('v')
+            ->withClientOptions([StreamDeadline::OPTION => 10, 'headers' => ['X-Api-Only' => 'secret']])
+            ->asAudio();
+    } catch (PrismStreamDeadlineExceededException $exception) {
+        $caught = $exception;
+    }
+
+    expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($caught->deadlineSeconds)->toBe(10.0);
+    Http::assertSent(fn (Illuminate\Http\Client\Request $request): bool => str_contains($request->url(), 'replicate.delivery')
+        && ! $request->hasHeader('X-Api-Only')
+        && ! $request->hasHeader('Authorization'));
 });
 
 it('bounds a guarded media fetch with an endless body', function (): void {

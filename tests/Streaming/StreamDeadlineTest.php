@@ -222,6 +222,59 @@ it('accepts a numeric string, as an env value arrives', function (string $where)
         ->and($result['caught']->deadlineSeconds)->toBe(7.0);
 })->with(['option', 'config']);
 
+it('treats an empty PRISM_STREAM_DEADLINE as unset, falling back to 300 seconds', function (): void {
+    $body = new EndlessStream(ANTHROPIC_PING, ANTHROPIC_MESSAGE_START, secondsPerLine: 10.0);
+    fakeEndlessStream($body);
+    config()->set('prism.stream_deadline', '');
+
+    $result = drainStream(Prism::text()
+        ->using('anthropic', 'claude-sonnet-5-5')
+        ->withPrompt('hi')
+        ->asStream());
+
+    expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($result['caught']->deadlineSeconds)->toBe(300.0);
+});
+
+it('gives a Perplexity deep-research stream at least its deep-research timeout', function (string $model, array $config, array $clientOptions, float $expected): void {
+    config()->set('prism.providers.perplexity.api_key', 'fake-key');
+    foreach ($config as $key => $value) {
+        config()->set($key, $value);
+    }
+    $body = new EndlessStream(": keep-alive\n\n", secondsPerLine: 1.0);
+    fakeEndlessStream($body);
+
+    $result = drainStream(Prism::text()
+        ->using('perplexity', $model)
+        ->withClientOptions($clientOptions)
+        ->withPrompt('hi')
+        ->asStream());
+
+    expect($result['caught'])->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($result['caught']->deadlineSeconds)->toBe($expected);
+})->with([
+    'deep research, default config' => ['sonar-deep-research', [], [], 600.0],
+    'deep research, longer config' => ['sonar-deep-research', ['prism.stream_deadline' => 900], [], 900.0],
+    'deep research, longer timeout' => ['sonar-deep-research', ['prism.providers.perplexity.deep_research_timeout' => 1200], [], 1200.0],
+    'deep research, caller deadline' => ['sonar-deep-research', [], [StreamDeadline::OPTION => 50], 50.0],
+    'not deep research' => ['sonar', [], [], 300.0],
+]);
+
+it('keeps a Perplexity deep-research stream unbounded when the config turns the deadline off', function (): void {
+    config()->set('prism.providers.perplexity.api_key', 'fake-key');
+    config()->set('prism.stream_deadline', 0);
+    $body = new EndlessStream(": keep-alive\n\n", safetyLines: 300);
+    fakeEndlessStream($body);
+
+    $result = drainStream(Prism::text()
+        ->using('perplexity', 'sonar-deep-research')
+        ->withPrompt('hi')
+        ->asStream());
+
+    expect($result['caught'])->not->toBeInstanceOf(PrismStreamDeadlineExceededException::class)
+        ->and($body->hitSafetyCap)->toBeTrue();
+});
+
 it('refuses an invalid prism.stream_deadline config value', function (mixed $value): void {
     fakeEndlessStream(new EndlessStream(ANTHROPIC_PING, ANTHROPIC_MESSAGE_START));
     config()->set('prism.stream_deadline', $value);
