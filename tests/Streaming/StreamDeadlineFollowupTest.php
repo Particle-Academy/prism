@@ -524,9 +524,53 @@ it('derives the Azure v1 per-read timeout from read_timeout, then timeout, then 
 
     expect((float) RecordingAzureOpenWrapper::$timeout)->toBe($expected);
 })->with([
-    'read_timeout first, under a long deadline' => [[StreamDeadline::OPTION => 600, 'read_timeout' => 450, 'timeout' => 30], 450.0],
-    'then timeout, under a long deadline' => [[StreamDeadline::OPTION => 600, 'timeout' => 400], 400.0],
+    // StreamDeadline::DEFAULT_TIMEOUT_OPTION is what a provider client records
+    // for prism.request_timeout; a timeout equal to it is not the caller's.
+    'read_timeout first, under a long deadline' => [[StreamDeadline::OPTION => 600, StreamDeadline::DEFAULT_TIMEOUT_OPTION => 30, 'read_timeout' => 450, 'timeout' => 30], 450.0],
+    'then a caller timeout, under a long deadline' => [[StreamDeadline::OPTION => 600, StreamDeadline::DEFAULT_TIMEOUT_OPTION => 30, 'timeout' => 400], 400.0],
+    'not the request_timeout default: 300, as before' => [[StreamDeadline::OPTION => 600, StreamDeadline::DEFAULT_TIMEOUT_OPTION => 30, 'timeout' => 30], 300.0],
+    'the default 300 under the default deadline' => [[StreamDeadline::DEFAULT_TIMEOUT_OPTION => 30, 'timeout' => 30], 300.0],
     'then 300 when neither is set, under a long deadline' => [[StreamDeadline::OPTION => 600, 'timeout' => 0], 300.0],
-    'capped by a shorter deadline' => [[StreamDeadline::OPTION => 120, 'timeout' => 400], 120.0],
+    'capped by a shorter deadline' => [[StreamDeadline::OPTION => 120, StreamDeadline::DEFAULT_TIMEOUT_OPTION => 30, 'timeout' => 400], 120.0],
     'with the deadline off' => [[StreamDeadline::OPTION => 0, 'timeout' => 0], 300.0],
 ]);
+
+/** A guarded fetch whose client has its own 1 s timeout, as an app's might. */
+class ShortTimeoutLoopbackImage extends LoopbackFetchImage
+{
+    protected function guardedClient(): PendingRequest
+    {
+        return parent::guardedClient()->timeout(1);
+    }
+
+    // The production idle limit, so only the client's timeout can end it.
+    protected function idleLimitSeconds(): int
+    {
+        return 30;
+    }
+}
+
+it('keeps the client timeout as the only total bound when the deadline is off', function (): void {
+    config()->set('prism.stream_deadline', 0);
+    $server = startFollowupServer('trickleheaders');
+    $started = hrtime(true);
+    $caught = null;
+    try {
+        ShortTimeoutLoopbackImage::fromUrl($server['url'])->fetchPublicUrlContent();
+    } catch (Throwable $exception) {
+        $caught = $exception;
+    } finally {
+        ($server['stop'])();
+    }
+    $seconds = (hrtime(true) - $started) / 1e9;
+
+    expect($caught)->toBeInstanceOf(PrismException::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
+        ->and($seconds)->toBeLessThan(1.0 + 1.5);
+});
+
+it('refuses a later redirect hop that points at a private address', function (): void {
+    [$caught] = fetchOverLoopback('redirectprivate');
+
+    expect($caught)->toBeInstanceOf(PrismUrlRefused::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
+        ->and($caught->code())->toBe('redirect_refused');
+});

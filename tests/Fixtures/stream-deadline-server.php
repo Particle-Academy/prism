@@ -12,6 +12,7 @@ declare(strict_types=1);
 //              to /hop1 and then /hop2; /hop2 trickles;
 //   trickleheaders - a status line, then one header line every 50 ms,
 //              never ending the headers;
+//   redirectprivate - a 302 to a private address (10.0.0.1);
 //   biglength - a 200 declaring a Content-Length of 1 GB, a few bytes of
 //              body, then silence;
 //   status300, status305 - /stream answers that status with a Location of
@@ -20,7 +21,7 @@ declare(strict_types=1);
 // It gives up after 20 seconds, so it never outlives a test run.
 $folder = $argv[1] ?? '';
 $mode = $argv[2] ?? '';
-if (! is_dir($folder) || dirname((string) realpath($folder)) !== realpath(sys_get_temp_dir()) || ! str_starts_with(basename($folder), 'prism-deadline-') || ! in_array($mode, ['stall', 'trickle', 'silent', 'redirect', 'status300', 'status305', 'trickleheaders', 'biglength'], true)) {
+if (! is_dir($folder) || dirname((string) realpath($folder)) !== realpath(sys_get_temp_dir()) || ! str_starts_with(basename($folder), 'prism-deadline-') || ! in_array($mode, ['stall', 'trickle', 'silent', 'redirect', 'status300', 'status305', 'trickleheaders', 'biglength', 'redirectprivate'], true)) {
     exit(2);
 }
 
@@ -59,7 +60,10 @@ while (microtime(true) < $giveUpAt) {
 
     $stream = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
 
-    if ($mode === 'biglength') {
+    if ($mode === 'redirectprivate') {
+        // A redirect to a private address; a guarded fetch must not follow it.
+        @fwrite($connection, "HTTP/1.1 302 Found\r\nLocation: http://10.0.0.1/inside\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    } elseif ($mode === 'biglength') {
         @fwrite($connection, "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 1000000000\r\nConnection: close\r\n\r\nshort");
         $idle();
     } elseif ($mode === 'trickleheaders') {
