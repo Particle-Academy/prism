@@ -750,6 +750,7 @@ class Stream
                 ?? $request->providerOptions('reasoning.effort'),
             'verbosity' => $request->providerOptions('verbosity')
                 ?? $request->providerOptions('text_verbosity'),
+            'store' => $request->providerOptions('store'),
         ]));
     }
 
