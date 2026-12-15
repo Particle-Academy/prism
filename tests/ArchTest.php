@@ -23,7 +23,7 @@ describe('Custom relaxed preset', function (): void {
 });
 
 it('lets no class in src/ override the guarded media fetch seams', function (): void {
-    $seams = ['assertPublicUrl', 'guardedClient', 'curlOptions', 'idleLimitSeconds', 'curlAvailable', 'guardedRequest', 'refuseBy', 'refuseBySink', 'enforceDeadline', 'boundedBody', 'safeUrl'];
+    $seams = ['assertPublicUrl', 'guardedClient', 'curlOptions', 'idleLimitSeconds', 'curlAvailable', 'guardedRequest', 'refuseBy', 'refuseBySink', 'enforceDeadline', 'boundedBody', 'safeUrl', 'callIfDefined'];
     $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(dirname(__DIR__).'/src'));
     $checked = 0;
 
@@ -54,7 +54,7 @@ it('lets no class in src/ override the guarded media fetch seams', function (): 
 });
 
 it('makes the guarded media fetch seams impossible to override', function (): void {
-    foreach (['assertPublicUrl', 'guardedClient', 'curlOptions', 'idleLimitSeconds', 'curlAvailable', 'guardedRequest', 'refuseBy', 'refuseBySink', 'enforceDeadline', 'boundedBody', 'safeUrl'] as $seam) {
+    foreach (['assertPublicUrl', 'guardedClient', 'curlOptions', 'idleLimitSeconds', 'curlAvailable', 'guardedRequest', 'refuseBy', 'refuseBySink', 'enforceDeadline', 'boundedBody', 'safeUrl', 'callIfDefined'] as $seam) {
         expect((new ReflectionMethod(Media::class, $seam))->isFinal())->toBeTrue("{$seam} is not final");
     }
 });

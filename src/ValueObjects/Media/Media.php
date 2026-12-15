@@ -35,6 +35,12 @@ class Media implements Arrayable
     /** Guzzle's curl handler, named by string: the package does not depend on Guzzle directly. */
     protected const CURL_HANDLER = CurlHandler::class;
 
+    /**
+     * Guzzle 8's curl capability check, named by string: it does not exist on
+     * Guzzle 7, which the package also supports.
+     */
+    protected const CURL_VERSION = 'GuzzleHttp\\Handler\\CurlVersion';
+
     /** @var array{allowLoopback?: bool, idleLimitSeconds?: int, clientTimeout?: int, curlAvailable?: bool} */
     private static array $testSeams = [];
 
@@ -465,7 +471,8 @@ class Media implements Arrayable
      * `$maxBytes` (`media_too_large`), and a declared Content-Length over it
      * is refused when the headers arrive. The default, 32 MiB, is the largest
      * inline document the providers accept. Every request is bounded by the
-     * stream deadline (`prism.stream_deadline`), in total, through curl. With
+     * stream deadline (`prism.stream_deadline`), in total, through curl, or by
+     * the HTTP client's own timeout when that is stricter. With
      * the deadline off, the HTTP client's own timeout (Laravel's 30 seconds by
      * default) is the only total bound, and curl still stops a transfer under
      * 1 byte a second for 30 seconds. Without ext-curl the fetch is refused
@@ -484,7 +491,7 @@ class Media implements Arrayable
         // Fail closed: only curl gives the fetch a total time bound,
         // including the wait for the response headers.
         if (! $this->curlAvailable()) {
-            throw new PrismException('fetchPublicUrlContent() needs the curl PHP extension (libcurl 7.21.2 or later): a fetch of an untrusted URL is refused unless it can be bounded in total, and only curl gives it that bound. Install ext-curl.');
+            throw new PrismException('fetchPublicUrlContent() needs the curl PHP extension, with a libcurl Guzzle can use (7.34.0 or later with SSL on Guzzle 8, 7.21.2 or later on Guzzle 7): a fetch of an untrusted URL is refused unless it can be bounded in total, and only curl gives it that bound.');
         }
 
         $resolver = resolve(HostResolver::class);
@@ -692,13 +699,17 @@ class Media implements Arrayable
                 },
             ];
             $idle = $this->idleLimitSeconds();
+            $client = $this->guardedClient();
+            $configured = $client->getOptions()['timeout'] ?? null;
+            $clientTimeout = is_numeric($configured) && (float) $configured > 0 ? (float) $configured : null;
 
             if ($deadline instanceof StreamDeadline) {
                 $remaining = max(StreamDeadline::MINIMUM_SECONDS, $deadline->seconds - $deadline->elapsed());
                 // A hair past the time left, so a transfer curl stops for time
                 // has passed the deadline by the clock that judges it (curl
-                // rounds to milliseconds and starts its timer later).
-                $options['timeout'] = $remaining + 0.01;
+                // rounds to milliseconds and starts its timer later). A
+                // stricter timeout the client already has wins.
+                $options['timeout'] = $clientTimeout !== null ? min($remaining + 0.01, $clientTimeout) : $remaining + 0.01;
                 $options['connect_timeout'] = min($remaining + 0.01, 10.0);
                 $idle = min($idle, max(1, (int) ceil($remaining)));
             }
@@ -714,7 +725,7 @@ class Media implements Arrayable
 
             try {
                 /** @var Response $response */
-                $response = $this->guardedClient()->withOptions($options)->get($url);
+                $response = $client->withOptions($options)->get($url);
             } catch (Throwable $failure) {
                 if ($declared !== null) {
                     throw new PrismUrlRefused('media_too_large', $this->safeUrl().' declares '.$declared.' bytes, over the '.$maxBytes.'-byte cap.');
@@ -767,11 +778,32 @@ class Media implements Arrayable
             return self::$testSeams['curlAvailable'];
         }
 
-        // As Guzzle checks before it builds its curl handler.
-        return function_exists('curl_exec')
-            && function_exists('curl_version')
-            && version_compare((string) (curl_version()['version'] ?? '0'), '7.21.2', '>=')
-            && class_exists(self::CURL_HANDLER);
+        if (! class_exists(self::CURL_HANDLER) || ! function_exists('curl_exec') || ! function_exists('curl_version')) {
+            return false;
+        }
+
+        // Guzzle 8 says itself whether its curl handler can run (libcurl
+        // 7.34.0 or later, with SSL); Guzzle 7 needs libcurl 7.21.2.
+        $supported = self::callIfDefined(self::CURL_VERSION, 'supportsCurlHandler');
+
+        if ($supported !== null) {
+            return $supported;
+        }
+
+        return version_compare((string) (curl_version()['version'] ?? '0'), '7.21.2', '>=');
+    }
+
+    /**
+     * The boolean a static method returns, or null when the class or method
+     * does not exist (a check that only some dependency versions have).
+     *
+     * @internal Final, so no subclass can weaken the guarded fetch.
+     */
+    final protected static function callIfDefined(string $class, string $method): ?bool
+    {
+        $callable = [$class, $method];
+
+        return is_callable($callable) ? (bool) call_user_func($callable) : null;
     }
 
     /**
