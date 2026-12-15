@@ -655,3 +655,37 @@ it('sends a guarded fetch through curl even when Guzzle would choose another han
     expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class, $caught instanceof Throwable ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
         ->and((hrtime(true) - $started) / 1e9)->toBeLessThan(1.75);
 })->skip(! method_exists(Utils::class, 'setDefaultHandlerFactory'), 'Guzzle 7 has no default handler factory to override.');
+
+it('sends each guarded fetch request through curl, on every Guzzle major', function (): void {
+    allowLoopbackFetch();
+    $server = startFollowupServer('ok');
+    try {
+        $response = (new LoopbackImage(url: $server['url']))->requestOnce($server['url'], StreamDeadline::now(), 1024);
+    } finally {
+        ($server['stop'])();
+    }
+
+    // Only Guzzle's curl handler reports curl_getinfo() as the handler stats.
+    expect($response->status())->toBe(200)
+        ->and($response->handlerStats())->toHaveKey('total_time')
+        ->and($response->handlerStats())->toHaveKey('primary_ip');
+});
+
+it('lets a stricter client timeout than the deadline bound the fetch', function (): void {
+    // The deadline leaves 30 s; the client allows 1 s. The client wins.
+    config()->set('prism.stream_deadline', 30);
+    allowLoopbackFetch(['idleLimitSeconds' => 30, 'clientTimeout' => 1]);
+    $server = startFollowupServer('trickleheaders');
+    $started = hrtime(true);
+    $caught = null;
+    try {
+        Image::fromUrl($server['url'])->fetchPublicUrlContent();
+    } catch (Throwable $exception) {
+        $caught = $exception;
+    } finally {
+        ($server['stop'])();
+    }
+
+    expect($caught)->toBeInstanceOf(PrismException::class, $caught instanceof Throwable ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
+        ->and((hrtime(true) - $started) / 1e9)->toBeLessThan(1.0 + 1.5);
+});

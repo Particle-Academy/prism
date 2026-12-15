@@ -12,6 +12,7 @@ declare(strict_types=1);
 //              to /hop1 and then /hop2; /hop2 trickles;
 //   trickleheaders - a status line, then one header line every 50 ms,
 //              never ending the headers;
+//   ok       - a 200 with a short body;
 //   redirectprivate - a 302 to a private address (10.0.0.1), with a query;
 //   redirectendless - /stream is a 302 to /final with an endless body; /final
 //              answers "final body";
@@ -23,7 +24,7 @@ declare(strict_types=1);
 // It gives up after 20 seconds, so it never outlives a test run.
 $folder = $argv[1] ?? '';
 $mode = $argv[2] ?? '';
-if (! is_dir($folder) || dirname((string) realpath($folder)) !== realpath(sys_get_temp_dir()) || ! str_starts_with(basename($folder), 'prism-deadline-') || ! in_array($mode, ['stall', 'trickle', 'silent', 'redirect', 'status300', 'status305', 'trickleheaders', 'biglength', 'redirectprivate', 'redirectendless'], true)) {
+if (! is_dir($folder) || dirname((string) realpath($folder)) !== realpath(sys_get_temp_dir()) || ! str_starts_with(basename($folder), 'prism-deadline-') || ! in_array($mode, ['stall', 'trickle', 'silent', 'redirect', 'status300', 'status305', 'trickleheaders', 'biglength', 'redirectprivate', 'redirectendless', 'ok'], true)) {
     exit(2);
 }
 
@@ -62,7 +63,9 @@ while (microtime(true) < $giveUpAt) {
 
     $stream = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
 
-    if ($mode === 'redirectprivate') {
+    if ($mode === 'ok') {
+        @fwrite($connection, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+    } elseif ($mode === 'redirectprivate') {
         // A redirect to a private address; a guarded fetch must not follow it.
         @fwrite($connection, "HTTP/1.1 302 Found\r\nLocation: http://10.0.0.1/inside?sig=secret-target\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     } elseif ($mode === 'redirectendless' && $path === '/stream') {
