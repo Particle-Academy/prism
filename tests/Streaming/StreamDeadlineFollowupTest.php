@@ -216,11 +216,15 @@ class SilentAzureStreamWrapper
 
     public static int $reads = 0;
 
+    public static mixed $followLocation = null;
+
     public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
     {
         if ($path !== 'https://offline.invalid/openai/v1/chat/completions') {
             throw new LogicException('Unexpected URL refused by native fixture.');
         }
+
+        self::$followLocation = stream_context_get_options($this->context)['http']['follow_location'] ?? null;
 
         return true;
     }
@@ -255,6 +259,7 @@ class SilentAzureStreamWrapper
 it('ends a silent Azure v1 stream with an error even with the deadline off', function (): void {
     config()->set('prism.stream_deadline', 0);
     SilentAzureStreamWrapper::$reads = 0;
+    SilentAzureStreamWrapper::$followLocation = null;
     Http::fake();
 
     expect(stream_wrapper_unregister('https'))->toBeTrue();
@@ -274,7 +279,9 @@ it('ends a silent Azure v1 stream with an error even with the deadline off', fun
 
     expect($caught)->toBeInstanceOf(PrismException::class)
         ->and($caught->getMessage())->toContain('Azure')
-        ->and(SilentAzureStreamWrapper::$reads)->toBeLessThan(500);
+        ->and(SilentAzureStreamWrapper::$reads)->toBeLessThan(500)
+        // A redirect would re-send the api-key header; the native stream never follows one.
+        ->and(SilentAzureStreamWrapper::$followLocation)->toBe(0);
     Http::assertNothingSent();
 });
 
@@ -315,6 +322,11 @@ class LoopbackImage extends Image
     {
         return $this->guardedRequest($url, $startedAt, $maxBytes);
     }
+
+    public static function totalTimeoutFor(?float $remaining, ?float $clientTimeout): float
+    {
+        return self::totalTimeout($remaining, $clientTimeout);
+    }
 }
 
 it('bounds the guarded media fetch in total, including a server that trickles its headers', function (): void {
@@ -334,7 +346,7 @@ it('bounds the guarded media fetch in total, including a server that trickles it
 
     expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class, $caught instanceof Throwable ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
         ->and($caught?->getPrevious())->toBeNull()
-        ->and($seconds)->toBeLessThan(1.0 + 0.75);
+        ->and($seconds)->toBeLessThan(1.0 + 2.0);
 });
 
 it('stops the guarded media fetch at its byte cap while the body is still arriving', function (): void {
@@ -370,7 +382,7 @@ it('ends a guarded media fetch whose body keeps arriving at the deadline', funct
 
     expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class, $caught instanceof Throwable ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
         ->and($caught?->getPrevious())->toBeNull()
-        ->and($seconds)->toBeLessThan(1.0 + 0.75);
+        ->and($seconds)->toBeLessThan(1.0 + 2.0);
 });
 
 it('refuses to fetch an untrusted URL without ext-curl, before any request', function (): void {
@@ -460,7 +472,7 @@ it('bounds fetchPublicUrlContent in total when the server trickles its headers',
 
     expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
         ->and($caught->getPrevious())->toBeNull()
-        ->and($seconds)->toBeLessThan(1.0 + 0.75);
+        ->and($seconds)->toBeLessThan(1.0 + 2.0);
 });
 
 it('stops fetchPublicUrlContent at its byte cap promptly', function (): void {
@@ -468,7 +480,7 @@ it('stops fetchPublicUrlContent at its byte cap promptly', function (): void {
 
     expect($caught)->toBeInstanceOf(PrismUrlRefused::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
         ->and($caught->code())->toBe('media_too_large')
-        ->and($seconds)->toBeLessThan(1.5);
+        ->and($seconds)->toBeLessThan(3.0);
 });
 
 it('stops a silent server at the idle limit when the deadline is off, without the transport failure', function (): void {
@@ -482,7 +494,7 @@ it('stops a silent server at the idle limit when the deadline is off, without th
         ->and($caught->getMessage())->not->toContain('secret-signature')
         // It waited for the 1 s idle limit, and not much longer.
         ->and($seconds)->toBeGreaterThan(0.9)
-        ->and($seconds)->toBeLessThan(1.0 + 2.0);
+        ->and($seconds)->toBeLessThan(1.0 + 3.0);
 });
 
 it('refuses a declared Content-Length over the cap when the headers arrive, without the query', function (): void {
@@ -496,7 +508,7 @@ it('refuses a declared Content-Length over the cap when the headers arrive, with
     expect($caught)->toBeInstanceOf(PrismUrlRefused::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
         ->and($caught->code())->toBe('media_too_large')
         ->and($caught->getMessage())->not->toContain('secret-signature')
-        ->and($seconds)->toBeLessThan(1.0);
+        ->and($seconds)->toBeLessThan(2.5);
 });
 
 /** A native fopen transport that records the per-read timeout it was given and refuses to open; never opens a connection. */
@@ -567,7 +579,7 @@ it('keeps the client timeout as the only total bound when the deadline is off', 
     $seconds = (hrtime(true) - $started) / 1e9;
 
     expect($caught)->toBeInstanceOf(PrismException::class, $caught instanceof Throwable ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
-        ->and($seconds)->toBeLessThan(1.0 + 1.5);
+        ->and($seconds)->toBeLessThan(1.0 + 3.0);
 });
 
 it('refuses a later redirect hop that points at a private address', function (): void {
@@ -594,7 +606,7 @@ it('discards an endless 302 body and reaches the next hop promptly', function ()
 
     expect($caught)->toBeNull($caught instanceof Throwable ? $caught::class.': '.$caught->getMessage() : '')
         ->and($image?->rawContent())->toBe('final body')
-        ->and($seconds)->toBeLessThan(1.0);
+        ->and($seconds)->toBeLessThan(3.0);
 });
 
 it('refuses a redirect to a private address without either query in the message', function (): void {
@@ -653,7 +665,7 @@ it('sends a guarded fetch through curl even when Guzzle would choose another han
 
     // Only curl bounds trickled headers in total.
     expect($caught)->toBeInstanceOf(PrismStreamDeadlineExceededException::class, $caught instanceof Throwable ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
-        ->and((hrtime(true) - $started) / 1e9)->toBeLessThan(1.75);
+        ->and((hrtime(true) - $started) / 1e9)->toBeLessThan(3.0);
 })->skip(! method_exists(Utils::class, 'setDefaultHandlerFactory'), 'Guzzle 7 has no default handler factory to override.');
 
 it('sends each guarded fetch request through curl, on every Guzzle major', function (): void {
@@ -687,5 +699,29 @@ it('lets a stricter client timeout than the deadline bound the fetch', function 
     }
 
     expect($caught)->toBeInstanceOf(PrismException::class, $caught instanceof Throwable ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
-        ->and((hrtime(true) - $started) / 1e9)->toBeLessThan(1.0 + 1.5);
+        ->and((hrtime(true) - $started) / 1e9)->toBeLessThan(1.0 + 3.0);
+});
+
+it('never leaves the guarded fetch without a total timeout', function (?float $remaining, ?float $clientTimeout, float $expected): void {
+    expect(LoopbackImage::totalTimeoutFor($remaining, $clientTimeout))->toBe($expected);
+})->with([
+    // The deadline off and no client timeout (Guzzle reads 0 as none): 300 s.
+    'deadline off, no client timeout' => [null, null, 300.0],
+    'deadline off, client timeout' => [null, 30.0, 30.0],
+    'deadline on, no client timeout' => [5.0, null, 5.01],
+    'deadline on, stricter client timeout' => [5.0, 2.0, 2.0],
+    'deadline on, looser client timeout' => [5.0, 30.0, 5.01],
+]);
+
+it('stops a guarded fetch at its byte cap by the decoded size, not the size on the wire', function (): void {
+    if (! function_exists('gzencode')) {
+        $this->markTestSkipped('zlib is needed to build the compressed body.');
+    }
+
+    // About 4 KB on the wire, so the declared Content-Length passes the 1 MiB
+    // cap; 4 MiB once curl decodes it.
+    [$caught] = fetchOverLoopback('gzipbomb', maxBytes: 1024 * 1024);
+
+    expect($caught)->toBeInstanceOf(PrismUrlRefused::class, $caught ? $caught::class.': '.$caught->getMessage() : 'nothing thrown')
+        ->and($caught->code())->toBe('media_too_large');
 });

@@ -18,13 +18,14 @@ declare(strict_types=1);
 //              answers "final body";
 //   biglength - a 200 declaring a Content-Length of 1 GB, a few bytes of
 //              body, then silence;
+//   gzipbomb - a 200 with a small gzip body that inflates to 4 MiB;
 //   status300, status305 - /stream answers that status with a Location of
 //              /final and an endless body, writing hop-closed.txt in the
 //              folder once the client closes it; /final trickles.
 // It gives up after 20 seconds, so it never outlives a test run.
 $folder = $argv[1] ?? '';
 $mode = $argv[2] ?? '';
-if (! is_dir($folder) || dirname((string) realpath($folder)) !== realpath(sys_get_temp_dir()) || ! str_starts_with(basename($folder), 'prism-deadline-') || ! in_array($mode, ['stall', 'trickle', 'silent', 'redirect', 'status300', 'status305', 'trickleheaders', 'biglength', 'redirectprivate', 'redirectendless', 'ok'], true)) {
+if (! is_dir($folder) || dirname((string) realpath($folder)) !== realpath(sys_get_temp_dir()) || ! str_starts_with(basename($folder), 'prism-deadline-') || ! in_array($mode, ['stall', 'trickle', 'silent', 'redirect', 'status300', 'status305', 'trickleheaders', 'biglength', 'redirectprivate', 'redirectendless', 'gzipbomb', 'ok'], true)) {
     exit(2);
 }
 
@@ -79,6 +80,11 @@ while (microtime(true) < $giveUpAt) {
         continue;
     } elseif ($mode === 'redirectendless') {
         @fwrite($connection, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 10\r\nConnection: close\r\n\r\nfinal body");
+    } elseif ($mode === 'gzipbomb') {
+        // Small on the wire, 4 MiB once decoded: only the decoded size is the
+        // size a byte cap can mean.
+        $body = (string) gzencode(str_repeat("\0", 4 * 1024 * 1024));
+        @fwrite($connection, "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Encoding: gzip\r\nContent-Length: ".strlen($body)."\r\nConnection: close\r\n\r\n".$body);
     } elseif ($mode === 'biglength') {
         @fwrite($connection, "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 1000000000\r\nConnection: close\r\n\r\nshort");
         $idle();

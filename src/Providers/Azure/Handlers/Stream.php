@@ -133,6 +133,9 @@ class Stream
                 ]),
                 'content' => json_encode($this->buildRequestPayload($request, true), JSON_UNESCAPED_SLASHES),
                 'ignore_errors' => true,
+                // Never follow a redirect: it would re-send the api-key header
+                // to wherever the endpoint points.
+                'follow_location' => 0,
                 'timeout' => $this->nativeReadTimeout($deadline),
             ],
         ]);

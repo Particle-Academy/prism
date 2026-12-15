@@ -474,8 +474,9 @@ class Media implements Arrayable
      * stream deadline (`prism.stream_deadline`), in total, through curl, or by
      * the HTTP client's own timeout when that is stricter. With
      * the deadline off, the HTTP client's own timeout (Laravel's 30 seconds by
-     * default) is the only total bound, and curl still stops a transfer under
-     * 1 byte a second for 30 seconds. Without ext-curl the fetch is refused
+     * default) is the total bound, or 300 seconds when the client has none:
+     * a fetch of an untrusted URL is never unbounded. curl still stops a
+     * transfer under 1 byte a second for 30 seconds. Without ext-curl the fetch is refused
      * with a PrismException before any request: it cannot be bounded.
      *
      * @throws PrismUrlRefused when the URL, or a redirect from it, is not public, or the answer is over $maxBytes
@@ -618,7 +619,9 @@ class Media implements Arrayable
      * Seams for Prism's own loopback tests of the guarded fetch: let
      * 127.0.0.1 past the address check, set the idle limit, a client
      * timeout, or report curl missing. Refused outside unit tests; null
-     * clears them.
+     * clears them. The seams are process-wide and stay set until cleared, so a
+     * test that sets them must clear them with null when it ends (an afterEach),
+     * or a later test of the address check runs with loopback still allowed.
      *
      * @internal
      *
@@ -647,7 +650,8 @@ class Media implements Arrayable
      *   including the wait for the headers, and a transfer slower than 1 byte
      *   a second for the idle limit (30 seconds, or the time left if shorter)
      *   is stopped, with the deadline on or off.
-     * - With the deadline off, the client's own `timeout` is the total bound.
+     * - With the deadline off, the client's own `timeout` is the total bound,
+     *   or 300 seconds when the client has none (see totalTimeout()).
      *   fetchPublicUrlContent() refuses to run without curl.
      * - A redirect's body is discarded as it arrives, so it neither counts
      *   against the cap nor delays the next hop; the hops share one byte budget
@@ -703,19 +707,15 @@ class Media implements Arrayable
             $configured = $client->getOptions()['timeout'] ?? null;
             $clientTimeout = is_numeric($configured) && (float) $configured > 0 ? (float) $configured : null;
 
+            $remaining = null;
+
             if ($deadline instanceof StreamDeadline) {
                 $remaining = max(StreamDeadline::MINIMUM_SECONDS, $deadline->seconds - $deadline->elapsed());
-                // A hair past the time left, so a transfer curl stops for time
-                // has passed the deadline by the clock that judges it (curl
-                // rounds to milliseconds and starts its timer later). A
-                // stricter timeout the client already has wins.
-                $options['timeout'] = $clientTimeout !== null ? min($remaining + 0.01, $clientTimeout) : $remaining + 0.01;
                 $options['connect_timeout'] = min($remaining + 0.01, 10.0);
                 $idle = min($idle, max(1, (int) ceil($remaining)));
             }
 
-            // With the deadline off, the client's own timeout (Laravel's 30 s by
-            // default) stays the total bound.
+            $options['timeout'] = self::totalTimeout($remaining, $clientTimeout);
 
             $curl = $this->curlOptions($idle);
 
@@ -804,6 +804,28 @@ class Media implements Arrayable
         $callable = [$class, $method];
 
         return is_callable($callable) ? (bool) call_user_func($callable) : null;
+    }
+
+    /**
+     * The total timeout of one guarded request, in seconds; never unbounded.
+     *
+     * - With the deadline on: a hair past the time left of it, so a transfer
+     *   curl stops for time has passed the deadline by the clock that judges
+     *   it (curl rounds to milliseconds and starts its timer later). A
+     *   stricter timeout the client already has wins.
+     * - With the deadline off: the client's own timeout, or
+     *   StreamDeadline::DEFAULT_SECONDS when the client has none (a timeout
+     *   of 0 means none to Guzzle).
+     *
+     * @internal Final, so no subclass can weaken the guarded fetch.
+     */
+    final protected static function totalTimeout(?float $remaining, ?float $clientTimeout): float
+    {
+        if ($remaining === null) {
+            return $clientTimeout ?? (float) StreamDeadline::DEFAULT_SECONDS;
+        }
+
+        return $clientTimeout !== null ? min($remaining + 0.01, $clientTimeout) : $remaining + 0.01;
     }
 
     /**
