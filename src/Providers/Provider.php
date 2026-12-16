@@ -59,6 +59,20 @@ abstract class Provider implements ProjectsRequestPayload
     }
 
     /**
+     * Whether a SystemMessage may be placed inside `messages` -- between
+     * conversation turns rather than in the system prompt -- for this model.
+     *
+     * FALSE MEANS "UNKNOWN OR UNSUPPORTED", and it is the default on purpose.
+     * A caller deciding where to put per-turn context asks this first; a wrong
+     * "yes" is a refused request, a wrong "no" only costs a cache position.
+     * A provider that maps a SystemMessage in place says so by overriding it.
+     */
+    public function acceptsSystemMessagesInConversation(string $model): bool
+    {
+        return false;
+    }
+
+    /**
      * @param  'text'|'structured'|'stream'  $mode
      * @return array<string, mixed>|null
      */

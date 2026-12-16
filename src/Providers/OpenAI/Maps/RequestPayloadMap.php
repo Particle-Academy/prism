@@ -8,6 +8,7 @@ use Illuminate\Support\Arr;
 use InvalidArgumentException;
 use Prism\Prism\Enums\StructuredMode;
 use Prism\Prism\Providers\OpenAI\Support\StructuredModeResolver;
+use Prism\Prism\Providers\Support\PromptCacheOptions;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Support\RequestPayloadProjection;
 use Prism\Prism\Text\Request as TextRequest;
@@ -83,6 +84,8 @@ class RequestPayloadMap
             'parallel_tool_calls' => $request->providerOptions('parallel_tool_calls'),
             'previous_response_id' => $request->providerOptions('previous_response_id'),
             'service_tier' => $request->providerOptions('service_tier'),
+            'prompt_cache_key' => PromptCacheOptions::key($request->providerOptions('prompt_cache_key'), 'OpenAI'),
+            'prompt_cache_retention' => PromptCacheOptions::retention($request->providerOptions('prompt_cache_retention'), 'OpenAI'),
             'store' => $request->providerOptions('store'),
             'text' => $request->providerOptions('text_verbosity') ? [
                 'verbosity' => $request->providerOptions('text_verbosity'),
@@ -126,6 +129,8 @@ class RequestPayloadMap
             'reasoning' => $request->providerOptions('reasoning') ?? (
                 $request->reasoningEnabled() === false ? ['effort' => 'minimal'] : null
             ),
+            'prompt_cache_key' => PromptCacheOptions::key($request->providerOptions('prompt_cache_key'), 'OpenAI'),
+            'prompt_cache_retention' => PromptCacheOptions::retention($request->providerOptions('prompt_cache_retention'), 'OpenAI'),
             'store' => $request->providerOptions('store'),
             'text' => Arr::whereNotNull([
                 'format' => $responseFormat,
@@ -197,6 +202,8 @@ class RequestPayloadMap
             'tools' => ChatCompletionsToolMap::map($request->tools()),
             'tool_choice' => ChatCompletionsToolChoiceMap::map($request->toolChoice()),
             'verbosity' => $request->providerOptions('text_verbosity'),
+            'prompt_cache_key' => PromptCacheOptions::key($request->providerOptions('prompt_cache_key'), 'OpenAI'),
+            'prompt_cache_retention' => PromptCacheOptions::retention($request->providerOptions('prompt_cache_retention'), 'OpenAI'),
             'store' => $request->providerOptions('store'),
         ]);
     }
@@ -213,6 +220,8 @@ class RequestPayloadMap
             'top_p' => $request->topP(),
             'response_format' => ['type' => 'json_object'],
             'verbosity' => $request->providerOptions('text_verbosity'),
+            'prompt_cache_key' => PromptCacheOptions::key($request->providerOptions('prompt_cache_key'), 'OpenAI'),
+            'prompt_cache_retention' => PromptCacheOptions::retention($request->providerOptions('prompt_cache_retention'), 'OpenAI'),
             'store' => $request->providerOptions('store'),
         ]));
     }
@@ -230,6 +239,8 @@ class RequestPayloadMap
             'top_p' => $request->topP(),
             'tools' => ChatCompletionsToolMap::map($request->tools()),
             'tool_choice' => ChatCompletionsToolChoiceMap::map($request->toolChoice()),
+            'prompt_cache_key' => PromptCacheOptions::key($request->providerOptions('prompt_cache_key'), 'OpenAI'),
+            'prompt_cache_retention' => PromptCacheOptions::retention($request->providerOptions('prompt_cache_retention'), 'OpenAI'),
             'store' => $request->providerOptions('store'),
         ]));
     }

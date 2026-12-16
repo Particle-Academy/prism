@@ -18,6 +18,7 @@ use Prism\Prism\Exceptions\PrismStreamDecodeException;
 use Prism\Prism\Providers\OpenAI\Concerns\ProcessRateLimits;
 use Prism\Prism\Providers\OpenAI\Maps\ChatCompletionsCitationsMapper;
 use Prism\Prism\Providers\OpenAI\Maps\ChatCompletionsFinishReasonMap;
+use Prism\Prism\Providers\OpenAI\Maps\ChatCompletionsUsageMap;
 use Prism\Prism\Providers\OpenAI\Maps\RequestPayloadMap;
 use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Streaming\Events\ErrorEvent;
@@ -422,11 +423,7 @@ class Stream
             return null;
         }
 
-        return new Usage(
-            promptTokens: max(0, (int) data_get($usage, 'prompt_tokens', 0) - (int) data_get($usage, 'prompt_tokens_details.cached_tokens', 0)),
-            completionTokens: (int) data_get($usage, 'completion_tokens', 0),
-            cacheReadInputTokens: (int) data_get($usage, 'prompt_tokens_details.cached_tokens', 0) ?: null,
-        );
+        return ChatCompletionsUsageMap::map((array) $usage);
     }
 
     protected function sendRequest(Request $request): Response

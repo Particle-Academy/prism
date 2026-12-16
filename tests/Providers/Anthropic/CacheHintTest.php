@@ -107,16 +107,18 @@ it('changes nothing for a caller who sets no hints', function (): void {
     ]))->toBe(0);
 });
 
-it('leaves an explicit cacheType in charge where both are present', function (): void {
-    // A caller who has already placed their own breakpoints knows Anthropic's
-    // idiom. Deriving a second one from hints would spend a breakpoint they
-    // did not ask for, against a limit of four.
+it('merges a derived breakpoint with an explicit cacheType instead of standing aside', function (): void {
+    // G-391.2: the derived mark is placed beside the caller's marks, and the
+    // breakpoint budget -- which sees every source at once -- gives it up
+    // first when the request would exceed Anthropic's limits.
     $messages = [
         (new UserMessage('The manual'))->withProviderOptions(['cacheType' => 'ephemeral']),
         (new UserMessage('Also stable'))->withCacheHint(CacheStability::Stable),
         (new UserMessage('Question'))->withCacheHint(CacheStability::Volatile),
     ];
 
-    expect(breakpoints($messages))->toBe(1)
-        ->and(json_encode(MessageMap::map($messages)[0]) ?: '')->toContain('ephemeral');
+    expect(breakpoints($messages))->toBe(2)
+        ->and(json_encode(MessageMap::map($messages)[0]) ?: '')->toContain('ephemeral')
+        ->and(json_encode(MessageMap::map($messages)[1]) ?: '')->toContain('ephemeral')
+        ->and(json_encode(MessageMap::map($messages)) ?: '')->not->toContain('prism_derived');
 });

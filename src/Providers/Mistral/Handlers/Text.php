@@ -18,6 +18,7 @@ use Prism\Prism\Providers\Mistral\Concerns\ValidatesResponse;
 use Prism\Prism\Providers\Mistral\Maps\MessageMap;
 use Prism\Prism\Providers\Mistral\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Mistral\Maps\ToolMap;
+use Prism\Prism\Providers\Support\PromptCacheOptions;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response;
 use Prism\Prism\Text\ResponseBuilder;
@@ -147,6 +148,7 @@ class Text
                 'temperature' => $request->temperature(),
                 'top_p' => $request->topP(),
                 'reasoning_effort' => $request->providerOptions('reasoning_effort'),
+                'prompt_cache_key' => PromptCacheOptions::key($request->providerOptions('prompt_cache_key'), 'Mistral'),
                 'tools' => ToolMap::map($request->tools()),
                 'tool_choice' => ToolChoiceMap::map($request->toolChoice()),
             ]))

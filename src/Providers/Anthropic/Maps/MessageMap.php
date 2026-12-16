@@ -14,7 +14,9 @@ use Prism\Prism\Enums\CacheStability;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\Anthropic\Concerns\NormalizesCacheControl;
 use Prism\Prism\Providers\Anthropic\Support\ContentBlocks;
+use Prism\Prism\Providers\Anthropic\Support\ConversationSystemMessages;
 use Prism\Prism\Providers\Support\Payload;
+use Prism\Prism\Support\CacheHints;
 use Prism\Prism\Support\Json;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
@@ -31,15 +33,38 @@ class MessageMap
     use NormalizesCacheControl;
 
     /**
+     * Private marker on a mark this map DERIVED from a stability hint. It
+     * never leaves this class: {@see self::extractDerivedMarks()} strips it
+     * and reports where it was, so the breakpoint budget knows which marks it
+     * may give up.
+     */
+    protected const DERIVED = 'prism_derived_mark';
+
+    /**
      * @param  array<int, Message>  $messages
      * @param  array<string, mixed>  $requestProviderOptions
+     * @param  string|null  $model  the request's model; a SystemMessage in
+     *                              `$messages` is refused without one
      * @return array<int, mixed>
      */
-    public static function map(array $messages, array $requestProviderOptions = []): array
+    public static function map(array $messages, array $requestProviderOptions = [], ?string $model = null): array
     {
-        if (array_filter($messages, fn (Message $message): bool => $message instanceof SystemMessage) !== []) {
-            throw new PrismException('Anthropic does not support SystemMessages in the messages array. Use withSystemPrompt or withSystemPrompts instead.');
-        }
+        return self::mapWithDerivedMarks($messages, $requestProviderOptions, $model)[0];
+    }
+
+    /**
+     * The mapped messages, and the paths (relative to `messages`, e.g.
+     * `3.content.1`) of every mark derived from a stability hint.
+     *
+     * @param  array<int, Message>  $messages
+     * @param  array<string, mixed>  $requestProviderOptions
+     * @return array{0: array<int, mixed>, 1: list<string>}
+     */
+    public static function mapWithDerivedMarks(array $messages, array $requestProviderOptions = [], ?string $model = null): array
+    {
+        $messages = array_values($messages);
+
+        self::assertConversationSystemMessages($messages, $model);
 
         // Cache hints are placed before empty assistant turns are dropped: the
         // hint reads a message's position, and dropping first would shift it.
@@ -65,22 +90,209 @@ class MessageMap
                 $lastContent[count($lastContent) - 1]['cache_control'] = [
                     'type' => $requestProviderOptions['tool_result_cache_type'],
                 ];
+                unset($lastContent);
             }
         }
 
-        return $mappedMessages;
-    }
+        // Judged on the FINAL list: dropping an empty assistant turn changes
+        // what a system message follows.
+        self::assertSystemMessagePlacement($mappedMessages);
 
+        return self::extractDerivedMarks($mappedMessages);
+    }
     /**
      * @param  SystemMessage[]  $messages
      * @return array<int, mixed>
      */
     public static function mapSystemMessages(array $messages): array
     {
-        return array_map(
-            self::mapSystemMessage(...),
-            $messages
-        );
+        return self::mapSystemMessagesWithDerivedMarks($messages)[0];
+    }
+    /**
+     * The system blocks, and the indexes of marks derived from hints.
+     *
+     * `withCacheHint()` on a system prompt places the system breakpoint the
+     * same way it does on messages: after the last STABLE prompt before the
+     * first VOLATILE one, unless that block already carries an explicit mark.
+     *
+     * @param  SystemMessage[]  $messages
+     * @return array{0: array<int, mixed>, 1: list<string>}
+     */
+    public static function mapSystemMessagesWithDerivedMarks(array $messages): array
+    {
+        $messages = array_values($messages);
+        $blocks = array_map(self::mapSystemMessage(...), $messages);
+        $breakpoint = null;
+
+        foreach ($messages as $index => $message) {
+            $stability = $message->cacheStability();
+
+            if ($stability === CacheStability::Volatile) {
+                break;
+            }
+
+            if ($stability === CacheStability::Stable) {
+                $breakpoint = $index;
+            }
+        }
+
+        if ($breakpoint === null || isset($blocks[$breakpoint]['cache_control'])) {
+            return [$blocks, []];
+        }
+
+        $blocks[$breakpoint]['cache_control'] = Arr::whereNotNull([
+            'type' => 'ephemeral',
+            'ttl' => self::hintTtl($messages[$breakpoint]->cacheTtl()),
+        ]);
+
+        return [$blocks, [(string) $breakpoint]];
+    }
+
+    /**
+     * A SystemMessage inside `messages` is a mid-conversation operator
+     * message, which only some models accept. Everything that would make the
+     * provider refuse it is refused here first, before anything is sent.
+     *
+     * @param  array<int, Message>  $messages
+     */
+    protected static function assertConversationSystemMessages(array $messages, ?string $model): void
+    {
+        foreach ($messages as $index => $message) {
+            if (! $message instanceof SystemMessage) {
+                continue;
+            }
+
+            if ($model === null || ! ConversationSystemMessages::supports($model)) {
+                throw new PrismException(sprintf(
+                    'Anthropic model %s does not accept a SystemMessage inside messages (position %d). Use withSystemPrompt or withSystemPrompts, or ask Provider::acceptsSystemMessagesInConversation() first.',
+                    $model ?? '(unknown)',
+                    $index,
+                ));
+            }
+
+            if ($message->content === '') {
+                throw new PrismException("Anthropic: the SystemMessage at position {$index} has no content.");
+            }
+
+            if ($message->providerOptions('cacheType') !== null) {
+                throw new PrismException("Anthropic: a SystemMessage inside messages cannot carry a cache breakpoint (position {$index}). Mark the user turn before it instead.");
+            }
+
+            $clearAt = $message->providerOptions('clearAt');
+
+            if ($clearAt !== null && $clearAt !== 'next_user_message') {
+                throw new PrismException("Anthropic: clearAt on the SystemMessage at position {$index} must be 'next_user_message'.");
+            }
+        }
+    }
+
+    /**
+     * A mid-conversation system message follows a user turn (or an assistant
+     * turn ending in a server tool call), and is either the last entry or is
+     * followed by an assistant turn.
+     *
+     * @param  array<int, array<string, mixed>>  $mapped
+     */
+    protected static function assertSystemMessagePlacement(array $mapped): void
+    {
+        foreach ($mapped as $index => $message) {
+            if (($message['role'] ?? null) !== 'system') {
+                continue;
+            }
+
+            $previous = $mapped[$index - 1] ?? null;
+            $next = $mapped[$index + 1] ?? null;
+
+            $followsUser = is_array($previous) && (
+                ($previous['role'] ?? null) === 'user'
+                || (($previous['role'] ?? null) === 'assistant' && self::endsInServerToolUse($previous))
+            );
+
+            if (! $followsUser) {
+                throw new PrismException("Anthropic: a SystemMessage inside messages must follow a user message, and the one at position {$index} does not.");
+            }
+
+            if ($next !== null && ($next['role'] ?? null) !== 'assistant') {
+                throw new PrismException("Anthropic: a SystemMessage inside messages must be last or be followed by an assistant message, and the one at position {$index} is not.");
+            }
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $message
+     */
+    protected static function endsInServerToolUse(array $message): bool
+    {
+        $content = $message['content'] ?? null;
+
+        if (! is_array($content) || $content === []) {
+            return false;
+        }
+
+        $last = $content[array_key_last($content)];
+
+        return is_array($last) && ($last['type'] ?? null) === 'server_tool_use';
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected static function mapConversationSystemMessage(SystemMessage $message): array
+    {
+        $clearAt = $message->providerOptions('clearAt');
+
+        return [
+            'role' => 'system',
+            'content' => [['type' => 'text', 'text' => $message->content]],
+            ...($clearAt === null ? [] : ['clear_at' => $clearAt]),
+        ];
+    }
+
+    /**
+     * Strip the private derived tag from every mark and report where it was.
+     *
+     * @param  array<int, array<string, mixed>>  $blocks
+     * @return array{0: array<int, mixed>, 1: list<string>}
+     */
+    protected static function extractDerivedMarks(array $blocks): array
+    {
+        $paths = [];
+
+        $walk = function (array &$node, string $path) use (&$walk, &$paths): void {
+            if (is_array($node['cache_control'] ?? null) && array_key_exists(self::DERIVED, $node['cache_control'])) {
+                unset($node['cache_control'][self::DERIVED]);
+                $paths[] = $path;
+            }
+
+            foreach ($node as $key => &$child) {
+                if (is_array($child) && $key !== 'cache_control') {
+                    $walk($child, $path === '' ? (string) $key : $path.'.'.$key);
+                }
+            }
+
+            unset($child);
+        };
+
+        foreach ($blocks as $index => &$block) {
+            $walk($block, (string) $index);
+        }
+
+        unset($block);
+
+        return [$blocks, $paths];
+    }
+
+    /**
+     * A hint's TTL in Anthropic's vocabulary: up to five minutes is the
+     * default (no `ttl` key), anything longer is the one-hour entry.
+     */
+    protected static function hintTtl(?string $ttl): ?string
+    {
+        if ($ttl === null || $ttl === '') {
+            return null;
+        }
+
+        return CacheHints::ttlToSeconds($ttl, default: 0) > 300 ? '1h' : null;
     }
 
     /**
@@ -108,6 +320,7 @@ class MessageMap
             UserMessage::class => self::mapUserMessage($message, $requestProviderOptions),
             AssistantMessage::class => self::mapAssistantMessage($message),
             ToolResultMessage::class => self::mapToolResultMessage($message),
+            SystemMessage::class => self::mapConversationSystemMessage($message),
             default => throw new Exception('Could not map message type '.$message::class),
         };
     }
@@ -266,11 +479,12 @@ class MessageMap
      * says what they know -- which parts change -- without counting markers or
      * learning that Anthropic allows four.
      *
-     * Exactly one breakpoint is derived, and only when the caller placed none
-     * themselves. Someone who has written `cacheType` is working in Anthropic's
-     * idiom already; adding to their marks would spend one of the four they are
-     * budgeting. A volatile-first conversation gets nothing, because nothing
-     * stable precedes it -- there is no prefix to cache.
+     * Exactly one breakpoint is derived. It MERGES with marks the caller placed
+     * rather than standing aside for them: it is skipped only when its own
+     * block is already marked, and the breakpoint budget gives it up first if
+     * the request would otherwise break Anthropic's limits. A volatile-first
+     * conversation gets nothing, because nothing stable precedes it. A system
+     * message inside the conversation never carries a mark.
      *
      * @param  array<int, Message>  $messages
      * @param  array<int, array<string, mixed>>  $mapped
@@ -278,15 +492,6 @@ class MessageMap
      */
     protected static function applyCacheHints(array $messages, array $mapped): array
     {
-        // A caller who has already placed a breakpoint is working in
-        // Anthropic's idiom and budgeting against its limit of four. Read from
-        // the MAPPED payload rather than from the messages, so any route to a
-        // mark -- a message's `cacheType`, a tool result's, a request option --
-        // counts as the caller having taken charge.
-        if (str_contains(json_encode($mapped) ?: '', 'cache_control')) {
-            return $mapped;
-        }
-
         $messages = array_values($messages);
         $mapped = array_values($mapped);
         $breakpoint = null;
@@ -302,21 +507,29 @@ class MessageMap
                 break;
             }
 
-            if ($stability === CacheStability::Stable && ($mapped[$index]['content'] ?? []) !== []) {
+            if ($stability === CacheStability::Stable
+                && ! $message instanceof SystemMessage
+                && ($mapped[$index]['content'] ?? []) !== []) {
                 $breakpoint = $index;
             }
         }
 
-        if ($breakpoint === null || ! isset($mapped[$breakpoint]['content'])) {
+        if ($breakpoint === null || ! is_array($mapped[$breakpoint]['content'] ?? null)) {
             return $mapped;
         }
 
+        foreach ($mapped[$breakpoint]['content'] as $block) {
+            if (is_array($block) && isset($block['cache_control'])) {
+                return $mapped;
+            }
+        }
+
         $hinted = $messages[$breakpoint];
-        $ttl = $hinted instanceof DeclaresCacheStability ? $hinted->cacheTtl() : null;
+        $ttl = $hinted instanceof DeclaresCacheStability ? self::hintTtl($hinted->cacheTtl()) : null;
 
         $mapped[$breakpoint]['content'] = self::cacheFinalContentBlock(
             $mapped[$breakpoint]['content'],
-            Arr::whereNotNull(['type' => 'ephemeral', 'ttl' => $ttl]),
+            Arr::whereNotNull(['type' => 'ephemeral', 'ttl' => $ttl, self::DERIVED => true]),
         );
 
         return $mapped;

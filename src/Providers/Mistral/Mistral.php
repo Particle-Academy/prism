@@ -49,6 +49,13 @@ class Mistral extends Provider
     ) {}
 
     /** @return list<Model> */
+    /** A SystemMessage is mapped in place, as a `system` role entry, on every model. */
+    #[\Override]
+    public function acceptsSystemMessagesInConversation(string $model): bool
+    {
+        return true;
+    }
+
     #[\Override]
     public function listModels(?ListModelsRequest $request = null): array
     {

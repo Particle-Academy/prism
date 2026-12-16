@@ -20,6 +20,7 @@ use Prism\Prism\Providers\Mistral\Concerns\ValidatesResponse;
 use Prism\Prism\Providers\Mistral\Maps\MessageMap;
 use Prism\Prism\Providers\Mistral\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Mistral\Maps\ToolMap;
+use Prism\Prism\Providers\Support\PromptCacheOptions;
 use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
@@ -431,6 +432,7 @@ class Stream
                     'temperature' => $request->temperature(),
                     'top_p' => $request->topP(),
                     'reasoning_effort' => $request->providerOptions('reasoning_effort'),
+                    'prompt_cache_key' => PromptCacheOptions::key($request->providerOptions('prompt_cache_key'), 'Mistral'),
                     'tools' => ToolMap::map($request->tools()),
                     'tool_choice' => ToolChoiceMap::map($request->toolChoice()),
                 ]))

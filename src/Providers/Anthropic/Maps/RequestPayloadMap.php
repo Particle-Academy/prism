@@ -10,6 +10,7 @@ use Prism\Prism\Providers\Anthropic\Concerns\ResolvesThinking;
 use Prism\Prism\Providers\Anthropic\Handlers\StructuredStrategies\AnthropicStructuredStrategy;
 use Prism\Prism\Providers\Anthropic\Handlers\StructuredStrategies\NativeOutputFormatStructuredStrategy;
 use Prism\Prism\Providers\Anthropic\Handlers\StructuredStrategies\ToolStructuredStrategy;
+use Prism\Prism\Providers\Anthropic\Support\CacheBreakpointBudget;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Support\RequestPayloadProjection;
 use Prism\Prism\Text\Request as TextRequest;
@@ -52,10 +53,12 @@ class RequestPayloadMap
      */
     public static function text(TextRequest $request, array $tools, mixed $thinking): array
     {
-        return Arr::whereNotNull([
+        [$system, $messages, $derived] = self::mapPrompts($request);
+
+        return CacheBreakpointBudget::enforce(Arr::whereNotNull([
             'model' => $request->model(),
-            'system' => MessageMap::mapSystemMessages($request->systemPrompts()) ?: null,
-            'messages' => MessageMap::map($request->messages(), $request->providerOptions()),
+            'system' => $system ?: null,
+            'messages' => $messages,
             'thinking' => $thinking,
             'max_tokens' => $request->maxTokens() ?? 64000,
             'temperature' => $request->temperature(),
@@ -84,7 +87,7 @@ class RequestPayloadMap
                 ? ['effort' => $request->providerOptions('effort')]
                 : null,
             'fallbacks' => $request->providerOptions('fallbacks'),
-        ]);
+        ]), $derived);
     }
 
     /** @return array<string, mixed> */
@@ -101,10 +104,12 @@ class RequestPayloadMap
     {
         $structuredStrategy = self::createStrategy($request);
 
+        [$system, $messages, $derived] = self::mapPrompts($request);
+
         $basePayload = Arr::whereNotNull([
             'model' => $request->model(),
-            'messages' => MessageMap::map($request->messages(), $request->providerOptions()),
-            'system' => MessageMap::mapSystemMessages($request->systemPrompts()) ?: null,
+            'messages' => $messages,
+            'system' => $system ?: null,
             'thinking' => $thinking,
             'max_tokens' => $request->maxTokens() ?? 64000,
             'temperature' => $request->temperature(),
@@ -135,7 +140,7 @@ class RequestPayloadMap
             'fallbacks' => $request->providerOptions('fallbacks'),
         ]);
 
-        return $structuredStrategy->mutatePayload($basePayload);
+        return CacheBreakpointBudget::enforce($structuredStrategy->mutatePayload($basePayload), $derived);
     }
 
     public static function createStrategy(StructuredRequest $request): AnthropicStructuredStrategy
@@ -164,5 +169,25 @@ class RequestPayloadMap
         );
 
         return array_merge($providerTools, $tools);
+    }
+    /**
+     * The system blocks and messages, and the paths of every mark derived
+     * from a stability hint -- the marks the breakpoint budget may give up.
+     *
+     * @return array{0: array<int, mixed>, 1: array<int, mixed>, 2: list<string>}
+     */
+    protected static function mapPrompts(TextRequest|StructuredRequest $request): array
+    {
+        [$system, $systemDerived] = MessageMap::mapSystemMessagesWithDerivedMarks($request->systemPrompts());
+        [$messages, $messageDerived] = MessageMap::mapWithDerivedMarks($request->messages(), $request->providerOptions(), $request->model());
+
+        return [
+            $system,
+            $messages,
+            [
+                ...array_map(fn (string $path): string => 'system.'.$path, $systemDerived),
+                ...array_map(fn (string $path): string => 'messages.'.$path, $messageDerived),
+            ],
+        ];
     }
 }

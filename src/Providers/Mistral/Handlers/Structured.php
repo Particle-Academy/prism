@@ -18,6 +18,7 @@ use Prism\Prism\Providers\Mistral\Concerns\ValidatesResponse;
 use Prism\Prism\Providers\Mistral\Maps\MessageMap;
 use Prism\Prism\Providers\Mistral\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Mistral\Maps\ToolMap;
+use Prism\Prism\Providers\Support\PromptCacheOptions;
 use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Structured\ResponseBuilder;
@@ -210,6 +211,7 @@ class Structured
                 'temperature' => $request->temperature(),
                 'top_p' => $request->topP(),
                 'reasoning_effort' => $request->providerOptions('reasoning_effort'),
+                'prompt_cache_key' => PromptCacheOptions::key($request->providerOptions('prompt_cache_key'), 'Mistral'),
                 'tools' => $useTools ? ToolMap::map($request->tools()) : null,
                 'tool_choice' => $useTools ? ToolChoiceMap::map($request->toolChoice()) : null,
                 'response_format' => $useTools ? null : [

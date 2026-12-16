@@ -48,6 +48,7 @@ use Prism\Prism\Providers\Anthropic\Handlers\Stream;
 use Prism\Prism\Providers\Anthropic\Handlers\Structured;
 use Prism\Prism\Providers\Anthropic\Handlers\Text;
 use Prism\Prism\Providers\Anthropic\Maps\RequestPayloadMap;
+use Prism\Prism\Providers\Anthropic\Support\ConversationSystemMessages;
 use Prism\Prism\Providers\Provider;
 use Prism\Prism\Streaming\Events\StreamEvent;
 use Prism\Prism\Streaming\StreamDeadline;
@@ -55,6 +56,7 @@ use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response as TextResponse;
+use Prism\Prism\ValueObjects\Messages\SystemMessage;
 
 class Anthropic extends Provider implements DescribesProjectedPayload
 {
@@ -219,6 +221,16 @@ class Anthropic extends Provider implements DescribesProjectedPayload
     }
 
     /**
+     * Only the models on Anthropic's mid-conversation system message list;
+     * see {@see ConversationSystemMessages}.
+     */
+    #[\Override]
+    public function acceptsSystemMessagesInConversation(string $model): bool
+    {
+        return ConversationSystemMessages::supports($model);
+    }
+
+    /**
      * The configured `anthropic_beta` list, the request's own `anthropic_beta`
      * provider option, and the betas a request's other provider options
      * require, comma separated and de-duplicated in a stable order.
@@ -226,6 +238,14 @@ class Anthropic extends Provider implements DescribesProjectedPayload
     public function betaFeaturesFor(TextRequest|StructuredRequest $request): ?string
     {
         $betas = $this->requestBetaFeatures($request);
+
+        foreach ($request->messages() as $message) {
+            if ($message instanceof SystemMessage && $message->providerOptions('clearAt') !== null) {
+                $betas[] = ConversationSystemMessages::CLEAR_AT_BETA;
+
+                break;
+            }
+        }
 
         if ($request->providerOptions('fallbacks') !== null) {
             $betas[] = self::FALLBACKS_BETA;
