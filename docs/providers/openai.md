@@ -524,6 +524,23 @@ For complete details on handling provider tool events, see [Streaming Output](/c
 
 Automatic caching does not currently work with JsonMode. Please ensure you use StructuredMode if you wish to utilise automatic caching.
 
+To route requests that share a prefix to the same cache, pass `prompt_cache_key`. To keep cached prefixes longer, pass `prompt_cache_retention`:
+
+```php
+Prism::text()
+    ->using(Provider::OpenAI, 'gpt-5.5')
+    ->withPrompt('...')
+    ->withProviderOptions([
+        'prompt_cache_key' => 'tenant-7:support-agent',
+        'prompt_cache_retention' => '24h',
+    ])
+    ->asText();
+```
+
+Both work with the Responses API and Chat Completions, on text, structured and streamed requests. `prompt_cache_key` must be a string of 1 to 64 characters, and `prompt_cache_retention` must be `in_memory` or `24h`. Prism throws a `PrismException` with the error code `invalid_provider_option` for any other value, before sending.
+
+Chat Completions reports usage the same way as below, from `prompt_tokens_details.cached_tokens` and `prompt_tokens_details.cache_write_tokens`.
+
 OpenAI's `input_tokens` includes the tokens it read from the cache and the tokens it wrote to it. Prism splits that total into buckets that don't overlap, the same way it does for Anthropic, so text, structured and streamed responses all report usage like this:
 
 | Usage field | What it holds |

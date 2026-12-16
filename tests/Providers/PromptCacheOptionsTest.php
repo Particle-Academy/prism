@@ -137,7 +137,25 @@ describe('OpenAI', function (): void {
         'empty' => [['prompt_cache_key' => '']],
         'not a string' => [['prompt_cache_key' => ['k']]],
         'unknown retention' => [['prompt_cache_retention' => 'forever']],
+        'invalid UTF-8' => [['prompt_cache_key' => "k\xC3"]],
+        '65 code points of a multibyte character' => [['prompt_cache_key' => str_repeat('é', 65)]],
     ])->with(['responses', 'chat_completions']);
+
+    it('accepts 64 multibyte code points and names refusals invalid_provider_option', function (): void {
+        config()->set('prism.providers.openai.api_format', 'responses');
+        Http::preventStrayRequests();
+        Http::fake(['api.openai.com/*' => Http::response(openAiResponsesOk())]);
+
+        Prism::text()->using(Provider::OpenAI, 'gpt-5.5')->withPrompt('hi')->withProviderOptions(['prompt_cache_key' => str_repeat('é', 64)])->asText();
+        expect(onlyBody()['prompt_cache_key'])->toBe(str_repeat('é', 64));
+
+        try {
+            Prism::text()->using(Provider::OpenAI, 'gpt-5.5')->withPrompt('hi')->withProviderOptions(['prompt_cache_retention' => 'forever'])->asText();
+            $this->fail('expected a refusal');
+        } catch (PrismException $e) {
+            expect($e->errorCode())->toBe('invalid_provider_option');
+        }
+    });
 });
 
 describe('Mistral', function (): void {

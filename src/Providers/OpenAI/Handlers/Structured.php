@@ -100,7 +100,7 @@ class Structured
 
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($request, $toolCalls, $hasPendingToolCalls, $approvalRequests);
 
         if ($approvalRequests !== []) {
             // Replace the assistant message appended in handle() with one

@@ -14,6 +14,30 @@ class PrismException extends Exception implements JsonSerializable
 {
     private ?StreamFailureUsage $streamFailureUsage = null;
 
+    private ?string $errorCode = null;
+
+    /**
+     * A stable, cross-language name for why the request was refused, shared
+     * with prism-ts and prism-py (e.g. `cache_breakpoint_conflict`). Null for
+     * an exception that has not been given one.
+     */
+    public function errorCode(): ?string
+    {
+        return $this->errorCode;
+    }
+
+    public function withErrorCode(?string $code): static
+    {
+        $this->errorCode = $code;
+
+        return $this;
+    }
+
+    public static function coded(string $code, string $message): self
+    {
+        return (new self($message))->withErrorCode($code);
+    }
+
     public function streamFailureUsage(): ?StreamFailureUsage
     {
         return $this->streamFailureUsage;
@@ -40,7 +64,11 @@ class PrismException extends Exception implements JsonSerializable
             }
         }
 
-        return [...$public, ...($this->streamFailureUsage instanceof StreamFailureUsage ? ['failure_usage' => $this->streamFailureUsage->toArray()] : [])];
+        return [
+            ...$public,
+            ...($this->streamFailureUsage instanceof StreamFailureUsage ? ['failure_usage' => $this->streamFailureUsage->toArray()] : []),
+            ...($this->errorCode !== null ? ['error_code' => $this->errorCode] : []),
+        ];
     }
 
     public ?int $httpStatus = null;

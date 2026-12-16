@@ -30,9 +30,9 @@ class PromptCacheOptions
             return null;
         }
 
-        if (! is_string($value) || $value === '' || mb_strlen($value) > self::MAX_KEY_LENGTH) {
-            throw new PrismException(sprintf(
-                '%s: prompt_cache_key must be a string of 1 to %d characters.',
+        if (! is_string($value) || $value === '' || ! mb_check_encoding($value, 'UTF-8') || mb_strlen($value, 'UTF-8') > self::MAX_KEY_LENGTH) {
+            throw PrismException::coded('invalid_provider_option', sprintf(
+                '%s: prompt_cache_key must be a valid UTF-8 string of 1 to %d characters.',
                 $provider,
                 self::MAX_KEY_LENGTH,
             ));
@@ -51,7 +51,7 @@ class PromptCacheOptions
         }
 
         if (! is_string($value) || ! in_array($value, self::RETENTIONS, true)) {
-            throw new PrismException(sprintf(
+            throw PrismException::coded('invalid_provider_option', sprintf(
                 '%s: prompt_cache_retention must be one of: %s.',
                 $provider,
                 implode(', ', self::RETENTIONS),

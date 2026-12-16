@@ -15,6 +15,7 @@ use Prism\Prism\Support\ReplayableMessages;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
 use Prism\Prism\ValueObjects\ProviderTool;
+use Prism\Prism\ValueObjects\ToolDispatch;
 
 class Request implements PrismRequest
 {
@@ -47,6 +48,7 @@ class Request implements PrismRequest
         array $providerOptions = [],
         protected array $providerTools = [],
         ?bool $reasoningEnabled = null,
+        protected ?Closure $toolDispatchHook = null,
     ) {
         $this->providerOptions = $providerOptions;
         $this->reasoningEnabled = $reasoningEnabled;
@@ -71,6 +73,16 @@ class Request implements PrismRequest
     public function clientOptions(): array
     {
         return $this->clientOptions;
+    }
+
+    /**
+     * The check run before every tool dispatch, if one was set.
+     *
+     * @return (Closure(ToolDispatch): ?string)|null
+     */
+    public function toolDispatchHook(): ?Closure
+    {
+        return $this->toolDispatchHook;
     }
 
     /**

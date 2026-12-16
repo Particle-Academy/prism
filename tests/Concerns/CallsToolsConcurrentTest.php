@@ -5,14 +5,21 @@ declare(strict_types=1);
 use Prism\Prism\Concerns\CallsTools;
 use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\Streaming\Events\ToolResultEvent;
+use Prism\Prism\Text\Request;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\ToolCall;
 
 class TestToolCaller
 {
     use CallsTools {
-        callToolsAndYieldEvents as public;
         groupToolCallsByConcurrency as public;
+    }
+
+    public function callToolsAndYieldEvents(array $tools, array $toolCalls, string $messageId, array &$toolResults): Generator
+    {
+        $hasPendingToolCalls = false;
+
+        yield from $this->yieldToolEvents(new Request(model: 'test', tools: $tools), $toolCalls, $messageId, $toolResults, $hasPendingToolCalls, filterPending: false);
     }
 }
 

@@ -170,6 +170,7 @@ class RequestPayloadMap
 
         return array_merge($providerTools, $tools);
     }
+
     /**
      * The system blocks and messages, and the paths of every mark derived
      * from a stability hint -- the marks the breakpoint budget may give up.

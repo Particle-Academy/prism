@@ -103,7 +103,7 @@ class Text
     {
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $toolResults = $this->callToolsWithPending($this->request->tools(), $this->tempResponse->toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($this->request, $this->tempResponse->toolCalls, $hasPendingToolCalls, $approvalRequests);
 
         $this->addStep($toolResults, $approvalRequests);
 

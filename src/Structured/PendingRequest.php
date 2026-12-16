@@ -110,6 +110,7 @@ class PendingRequest
             providerOptions: $this->providerOptions,
             providerTools: $this->providerTools,
             reasoningEnabled: $this->reasoningEnabled,
+            toolDispatchHook: $this->toolDispatchHook,
         );
     }
 }

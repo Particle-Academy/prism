@@ -186,7 +186,7 @@ class CacheBreakpointBudget
                     return [$marks[$i], "it is 5m and precedes the 1h breakpoint at {$marks[$j]['path']}"];
                 }
 
-                throw new PrismException(sprintf(
+                throw PrismException::coded('cache_breakpoint_conflict', sprintf(
                     'Anthropic requires longer cache TTLs before shorter ones, but the 1h breakpoint at %s follows the 5m breakpoint at %s. Both were set explicitly.',
                     $marks[$j]['path'],
                     $marks[$i]['path'],
@@ -206,7 +206,7 @@ class CacheBreakpointBudget
                 }
             }
 
-            throw new PrismException(sprintf(
+            throw PrismException::coded('cache_breakpoint_conflict', sprintf(
                 'Anthropic allows at most %d cache breakpoints per request, and %d were set explicitly.',
                 self::MAX_BREAKPOINTS,
                 $count,

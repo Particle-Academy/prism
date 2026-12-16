@@ -100,6 +100,7 @@ class MessageMap
 
         return self::extractDerivedMarks($mappedMessages);
     }
+
     /**
      * @param  SystemMessage[]  $messages
      * @return array<int, mixed>
@@ -108,6 +109,7 @@ class MessageMap
     {
         return self::mapSystemMessagesWithDerivedMarks($messages)[0];
     }
+
     /**
      * The system blocks, and the indexes of marks derived from hints.
      *
@@ -163,7 +165,7 @@ class MessageMap
             }
 
             if ($model === null || ! ConversationSystemMessages::supports($model)) {
-                throw new PrismException(sprintf(
+                throw PrismException::coded('unknown_message_type', sprintf(
                     'Anthropic model %s does not accept a SystemMessage inside messages (position %d). Use withSystemPrompt or withSystemPrompts, or ask Provider::acceptsSystemMessagesInConversation() first.',
                     $model ?? '(unknown)',
                     $index,
@@ -171,17 +173,17 @@ class MessageMap
             }
 
             if ($message->content === '') {
-                throw new PrismException("Anthropic: the SystemMessage at position {$index} has no content.");
+                throw PrismException::coded('invalid_system_message', "Anthropic: the SystemMessage at position {$index} has no content.");
             }
 
             if ($message->providerOptions('cacheType') !== null) {
-                throw new PrismException("Anthropic: a SystemMessage inside messages cannot carry a cache breakpoint (position {$index}). Mark the user turn before it instead.");
+                throw PrismException::coded('invalid_system_message', "Anthropic: a SystemMessage inside messages cannot carry a cache breakpoint (position {$index}). Mark the user turn before it instead.");
             }
 
             $clearAt = $message->providerOptions('clearAt');
 
             if ($clearAt !== null && $clearAt !== 'next_user_message') {
-                throw new PrismException("Anthropic: clearAt on the SystemMessage at position {$index} must be 'next_user_message'.");
+                throw PrismException::coded('invalid_system_message', "Anthropic: clearAt on the SystemMessage at position {$index} must be 'next_user_message'.");
             }
         }
     }
@@ -209,11 +211,11 @@ class MessageMap
             );
 
             if (! $followsUser) {
-                throw new PrismException("Anthropic: a SystemMessage inside messages must follow a user message, and the one at position {$index} does not.");
+                throw PrismException::coded('misplaced_system_message', "Anthropic: a SystemMessage inside messages must follow a user message, and the one at position {$index} does not.");
             }
 
             if ($next !== null && ($next['role'] ?? null) !== 'assistant') {
-                throw new PrismException("Anthropic: a SystemMessage inside messages must be last or be followed by an assistant message, and the one at position {$index} is not.");
+                throw PrismException::coded('misplaced_system_message', "Anthropic: a SystemMessage inside messages must be last or be followed by an assistant message, and the one at position {$index} is not.");
             }
         }
     }

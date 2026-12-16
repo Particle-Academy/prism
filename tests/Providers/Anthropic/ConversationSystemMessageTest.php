@@ -192,3 +192,21 @@ it('answers the capability query per provider and model', function (): void {
         ->and($manager->resolve(Provider::Mistral)->acceptsSystemMessagesInConversation('mistral-large-latest'))->toBeTrue()
         ->and($manager->resolve(Provider::Gemini)->acceptsSystemMessagesInConversation('gemini-2.0-flash'))->toBeFalse();
 });
+
+it('names each refusal with the shared error code', function (array $messages, string $model, string $code): void {
+    fakeConversationOk();
+
+    try {
+        sendConversation($messages, $model);
+        $this->fail('expected a refusal');
+    } catch (PrismException $e) {
+        expect($e->errorCode())->toBe($code);
+    }
+
+    Http::assertNothingSent();
+})->with([
+    'unsupported model' => [[new UserMessage('q'), new SystemMessage('c')], 'claude-sonnet-5', 'unknown_message_type'],
+    'first' => [[new SystemMessage('c'), new UserMessage('q')], 'claude-opus-5-5', 'misplaced_system_message'],
+    'followed by user' => [[new UserMessage('q'), new SystemMessage('c'), new UserMessage('r')], 'claude-opus-5-5', 'misplaced_system_message'],
+    'empty' => [[new UserMessage('q'), new SystemMessage('')], 'claude-opus-5-5', 'invalid_system_message'],
+]);

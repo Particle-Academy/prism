@@ -103,12 +103,69 @@ use Prism\Prism\ValueObjects\Media\Document;
 (new UserMessage('I am a long re-usable user message.'))->withProviderOptions(['cacheType' => AnthropicCacheType::ephemeral]);
 ```
 **Important:** To enable prompt caching:
-- System messages must use `withSystemPrompt()` or `withSystemPrompts()` (Anthropic does not allow SystemMessages in the messages array)
+- System prompts that carry a breakpoint must use `withSystemPrompt()` or `withSystemPrompts()`. A `SystemMessage` inside the messages array can't carry one (see [System messages inside a conversation](#system-messages-inside-a-conversation))
 - User and Assistant messages must use `withMessages()`
 - Tools use `withTools()`
 - All message types support caching via `withProviderOptions(['cacheType' => 'ephemeral'])`
 - You cannot use `withPrompt()` for caching as it doesn't allow adding provider options to individual messages
 - Anthropic supports two TTL options: `5m` (default) or `1h`. You can leave the `cacheTtl` unset and Anthropic will use the default TTL of `5m`.
+
+### Stability hints
+
+Instead of placing breakpoints yourself, you can say which messages stay the same from turn to turn with `withCacheHint()`. Prism places one breakpoint after the last stable message before the first volatile one. The same works on system prompts passed to `withSystemPrompts()`.
+
+```php
+use Prism\Prism\Enums\CacheStability;
+
+Prism::text()
+    ->using(Provider::Anthropic, 'claude-sonnet-5-5')
+    ->withSystemPrompts([
+        (new SystemMessage('Mode prompt and skills'))->withCacheHint(CacheStability::Stable, ttl: '1h'),
+        (new SystemMessage("Today's context"))->withCacheHint(CacheStability::Volatile),
+    ])
+    ->withMessages([
+        (new UserMessage('The manual'))->withCacheHint(CacheStability::Stable),
+        (new UserMessage('The question'))->withCacheHint(CacheStability::Volatile),
+    ])
+    ->asText();
+```
+
+A hint TTL of five minutes or less uses Anthropic's default. A longer one, such as `'1h'` or `'3600'`, becomes `"ttl": "1h"`. A hint never replaces a breakpoint you placed with `cacheType`: when its block already has one, nothing is added.
+
+### Breakpoint limits
+
+Anthropic accepts at most four breakpoints per request, counting the top-level `cache_control` option. A one-hour breakpoint can't follow a five-minute one, and the top-level option can't have a different TTL from a breakpoint on the last block. Prism checks the finished request against these rules before sending it:
+
+- If the request breaks a rule, Prism removes the top-level `cache_control` option first, and then breakpoints that came from stability hints, starting with the last. It logs a warning for each one it removes.
+- Breakpoints you set with `cacheType`, `cacheTtl` or `tool_result_cache_type` are never removed. If they break a rule on their own, Prism throws a `PrismException` with the error code `cache_breakpoint_conflict` and sends nothing.
+
+Only breakpoints in positions Anthropic reads count. A tool argument or a tool parameter that happens to be named `cache_control` is data and isn't counted.
+
+### System messages inside a conversation
+
+Some models accept a `SystemMessage` between turns, which lets you add per-turn instructions without changing the cached system prompt. Ask the provider before you place one:
+
+```php
+use Prism\Prism\Facades\Prism;
+
+$provider = Prism::provider(Provider::Anthropic);
+
+if ($provider->acceptsSystemMessagesInConversation('claude-opus-5-5')) {
+    $messages[] = new SystemMessage("Today's context");
+}
+```
+
+It returns `true` for `claude-opus-5`, `claude-opus-5-5`, `claude-fable-5`, `claude-fable-5-1`, `claude-fable-5-2`, `claude-mythos-5`, `claude-mythos-5-1`, `claude-mythos-5-2`, `claude-sonnet-5-5` and `claude-haiku-5-5`, and for dated snapshots of them. It returns `false` for every other model.
+
+The message must come after a user message (or after an assistant message that ends in a server tool call), and must be the last message or be followed by an assistant message. Put per-turn context after the newest user message, not before it. Prism checks this before sending and throws a `PrismException` when it isn't met:
+
+| Error code | When |
+|------------|------|
+| `unknown_message_type` | The model doesn't accept a system message inside the conversation |
+| `misplaced_system_message` | The message is first, doesn't follow a user message, or is followed by a user message |
+| `invalid_system_message` | The message is empty, has a `cacheType`, or has a `clearAt` other than `next_user_message` |
+
+To show a reminder for one turn only, add `->withProviderOptions(['clearAt' => 'next_user_message'])`. Prism sends `clear_at` and adds the `mid-conversation-system-clear-at-2026-08-21` beta header for you. A system message inside the conversation never carries a breakpoint. Put the breakpoint on the user message before it.
 
 ### Cache-write usage and pricing
 
@@ -820,12 +877,7 @@ If you use an unsupported feature, Anthropic will return a 400 error with detail
 ## Limitations
 ### Messages
 
-Most providers' API include system messages in the messages array with a "system" role. Anthropic does not support the system role, and instead has a "system" property, separate from messages.
-
-Therefore, for Anthropic we:
-* Filter all `SystemMessage`s out, omitting them from messages.
-* Always submit the prompt defined with `->withSystemPrompt()` at the top of the system prompts array.
-* Move all `SystemMessage`s to the system prompts array in the order they were declared.
+Anthropic sends system prompts in a `system` property, separate from messages. Use `->withSystemPrompt()` or `->withSystemPrompts()` for them. A `SystemMessage` inside the messages array is sent in place only on models that accept one, under the rules in [System messages inside a conversation](#system-messages-inside-a-conversation).
 
 ### Images
 

@@ -716,7 +716,7 @@ class Stream
     {
         $toolResults = [];
         $hasPendingToolCalls = false;
-        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $toolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
+        yield from $this->callToolsAndYieldEventsWithPending($request, $toolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
 
         $this->state->markStepFinished();
         yield new StepFinishEvent(

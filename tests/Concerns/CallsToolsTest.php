@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Prism\Prism\Concerns\CallsTools;
 use Prism\Prism\Streaming\Events\ArtifactEvent;
 use Prism\Prism\Streaming\Events\ToolResultEvent;
+use Prism\Prism\Text\Request;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\Artifact;
 use Prism\Prism\ValueObjects\ToolCall;
@@ -17,12 +18,12 @@ class CallsToolsTestHandler
 
     public function execute(array $tools, array $toolCalls): array
     {
-        return $this->callTools($tools, $toolCalls);
+        return $this->callTools(new Request(model: 'test', tools: $tools), $toolCalls);
     }
 
     public function stream(array $tools, array $toolCalls, string $messageId, array &$toolResults): Generator
     {
-        return $this->callToolsAndYieldEvents($tools, $toolCalls, $messageId, $toolResults);
+        return $this->callToolsAndYieldEvents(new Request(model: 'test', tools: $tools), $toolCalls, $messageId, $toolResults);
     }
 }
 

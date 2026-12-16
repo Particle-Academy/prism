@@ -492,6 +492,34 @@ Handled tool errors are returned as tool results in the original call order. An 
 > [!NOTE]
 > Configure the appropriate [Laravel concurrency driver](https://laravel.com/docs/12.x/concurrency). Prism requires `laravel/serializable-closure` `^1.3.4|^2.0` so process workers can receive readonly tool-call array arguments and reasoning summaries. If your application locks an older version, update it together with Prism using `composer update particle-academy/prism laravel/serializable-closure --with-all-dependencies`.
 
+## Checking Calls Before They Run
+
+`beforeToolDispatch()` runs a check before every tool call the request makes. Use it to log, audit or refuse calls, including Laravel MCP tools and tools you didn't write.
+
+```php
+use Prism\Prism\ValueObjects\ToolDispatch;
+
+Prism::text()
+    ->using(Provider::Anthropic, 'claude-sonnet-5-5')
+    ->withTools([$searchTool, $deleteTool])
+    ->withMaxSteps(5)
+    ->beforeToolDispatch(function (ToolDispatch $dispatch): ?string {
+        AuditLog::record($dispatch->toolCallId, $dispatch->toolName, $dispatch->arguments);
+
+        return $dispatch->toolName === 'delete' ? 'Deleting is not allowed here.' : null;
+    })
+    ->withPrompt('Tidy up my files')
+    ->asText();
+```
+
+`ToolDispatch` has `toolCallId`, `toolName`, `arguments` (exactly what the tool receives), `tool`, `concurrent` and `approvalId` (set when an approved call runs on resume).
+
+- Return `null` to let the call run.
+- Return a string to refuse it. The tool doesn't run, and the model gets the string as a failed tool result.
+- Throw to stop. Nothing else is dispatched and the exception reaches your code.
+
+Any other return value is refused with a `PrismException`. The check runs in your process for every call: sequential calls, every call of a concurrent group before any of them starts, and approved calls on resume, on text, structured and streamed requests. It doesn't run for a call Prism wouldn't run anyway, such as a call to an unknown tool, a call with unreadable arguments, or a call waiting for approval. `Prism::structured()` requests take the same method.
+
 ## Using Laravel MCP Tools
 
 Install the optional dependency first with `composer require laravel/mcp`. It is not a production dependency of Prism core.

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Concerns;
 
+use Closure;
 use Generator;
 use Illuminate\Concurrency\ProcessDriver;
 use Illuminate\Support\Facades\Concurrency;
@@ -30,6 +31,7 @@ use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\ToolApprovalRequest;
 use Prism\Prism\ValueObjects\ToolApprovalResponse;
 use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\ToolDispatch;
 use Prism\Prism\ValueObjects\ToolError;
 use Prism\Prism\ValueObjects\ToolOutput;
 use Prism\Prism\ValueObjects\ToolResult;
@@ -62,14 +64,18 @@ trait CallsTools
      * that can meet a marked tool must use callToolsWithPending() or
      * callToolsAndYieldEventsWithPending() and end the turn on ToolCalls.
      *
-     * @param  Tool[]  $tools
+     * Takes the REQUEST rather than its tools, so the request's
+     * beforeToolDispatch hook travels with every call: there is no way into
+     * dispatch that does not carry it.
+     *
      * @param  ToolCall[]  $toolCalls
      * @return ToolResult[]
      *
      * @throws PrismException when a call targets a client-executed or approval-required tool
      */
-    protected function callTools(array $tools, array $toolCalls): array
+    protected function callTools(StructuredRequest|TextRequest $request, array $toolCalls): array
     {
+        $tools = $request->tools();
         $hasPendingToolCalls = false;
         $approvalRequiredToolCalls = [];
         $this->filterServerExecutedToolCalls($tools, $toolCalls, $hasPendingToolCalls, $approvalRequiredToolCalls);
@@ -81,7 +87,7 @@ trait CallsTools
         $toolResults = [];
 
         // Consume generator to execute all tools and collect results
-        foreach ($this->callToolsAndYieldEvents($tools, $toolCalls, EventID::generate(), $toolResults) as $event) {
+        foreach ($this->callToolsAndYieldEvents($request, $toolCalls, EventID::generate(), $toolResults) as $event) {
             // Events are discarded for non-streaming handlers
         }
 
@@ -95,16 +101,15 @@ trait CallsTools
      * handler stops its loop, and approval requests are collected into
      * $approvalRequests for correlation on resume.
      *
-     * @param  Tool[]  $tools
      * @param  ToolCall[]  $toolCalls
      * @param  ToolApprovalRequest[]  $approvalRequests
      * @return ToolResult[]
      */
-    protected function callToolsWithPending(array $tools, array $toolCalls, bool &$hasPendingToolCalls, array &$approvalRequests): array
+    protected function callToolsWithPending(StructuredRequest|TextRequest $request, array $toolCalls, bool &$hasPendingToolCalls, array &$approvalRequests): array
     {
         $toolResults = [];
 
-        foreach ($this->callToolsAndYieldEventsWithPending($tools, $toolCalls, EventID::generate(), $toolResults, $hasPendingToolCalls) as $event) {
+        foreach ($this->callToolsAndYieldEventsWithPending($request, $toolCalls, EventID::generate(), $toolResults, $hasPendingToolCalls) as $event) {
             if ($event instanceof ToolApprovalRequestEvent) {
                 $approvalRequests[] = $event->approvalRequest();
             }
@@ -140,39 +145,37 @@ trait CallsTools
     /**
      * Generate tool execution events and collect results (for streaming handlers).
      *
-     * @param  Tool[]  $tools
      * @param  ToolCall[]  $toolCalls
      * @param  ToolResult[]  $toolResults  Results are collected into this array by reference
      * @return Generator<ToolResultEvent|ArtifactEvent|ToolApprovalRequestEvent>
      */
-    protected function callToolsAndYieldEvents(array $tools, array $toolCalls, string $messageId, array &$toolResults): Generator
+    protected function callToolsAndYieldEvents(StructuredRequest|TextRequest $request, array $toolCalls, string $messageId, array &$toolResults): Generator
     {
         $hasPendingToolCalls = false;
 
-        yield from $this->yieldToolEvents($tools, $toolCalls, $messageId, $toolResults, $hasPendingToolCalls, filterPending: false);
+        yield from $this->yieldToolEvents($request, $toolCalls, $messageId, $toolResults, $hasPendingToolCalls, filterPending: false);
     }
 
     /**
      * Streaming variant honoring client-executed and approval-required markers.
      *
-     * @param  Tool[]  $tools
      * @param  ToolCall[]  $toolCalls
      * @param  ToolResult[]  $toolResults  Results are collected into this array by reference
      * @return Generator<ToolResultEvent|ArtifactEvent|ToolApprovalRequestEvent>
      */
-    protected function callToolsAndYieldEventsWithPending(array $tools, array $toolCalls, string $messageId, array &$toolResults, bool &$hasPendingToolCalls): Generator
+    protected function callToolsAndYieldEventsWithPending(StructuredRequest|TextRequest $request, array $toolCalls, string $messageId, array &$toolResults, bool &$hasPendingToolCalls): Generator
     {
-        yield from $this->yieldToolEvents($tools, $toolCalls, $messageId, $toolResults, $hasPendingToolCalls, filterPending: true);
+        yield from $this->yieldToolEvents($request, $toolCalls, $messageId, $toolResults, $hasPendingToolCalls, filterPending: true);
     }
 
     /**
-     * @param  Tool[]  $tools
      * @param  ToolCall[]  $toolCalls
      * @param  ToolResult[]  $toolResults
      * @return Generator<ToolResultEvent|ArtifactEvent|ToolApprovalRequestEvent>
      */
-    protected function yieldToolEvents(array $tools, array $toolCalls, string $messageId, array &$toolResults, bool &$hasPendingToolCalls, bool $filterPending): Generator
+    protected function yieldToolEvents(StructuredRequest|TextRequest $request, array $toolCalls, string $messageId, array &$toolResults, bool &$hasPendingToolCalls, bool $filterPending): Generator
     {
+        $tools = $request->tools();
         $approvalRequiredToolCalls = [];
 
         if ($this->malformedCallWithholdsStep($tools, $toolCalls)) {
@@ -187,7 +190,7 @@ trait CallsTools
 
         $groupedToolCalls = $this->groupToolCallsByConcurrency($tools, $executableToolCalls);
 
-        $executionResults = $this->executeToolsWithConcurrency($tools, $groupedToolCalls, $messageId);
+        $executionResults = $this->executeToolsWithConcurrency($request, $groupedToolCalls, $messageId);
 
         // This tool batch belongs to the current step; advance the telemetry
         // step cursor so the next step's tools are tagged one step later.
@@ -508,7 +511,11 @@ trait CallsTools
                         $result['failure'] = $refusal['kind'];
                     }
                 } else {
-                    $result = $this->executeToolCall($request->tools(), $toolCall, $messageId);
+                    $veto = self::guardToolDispatch($request->toolDispatchHook(), $request->tools(), $toolCall, concurrent: false, approvalId: $toolCallIdToApprovalId[$toolCall->id] ?? $approval->approvalId);
+
+                    $result = $veto !== null
+                        ? self::vetoedToolExecution($toolCall, $veto, $messageId)
+                        : $this->executeToolCall($request->tools(), $toolCall, $messageId);
                 }
 
                 $telemetryContext = Telemetry::current();
@@ -853,21 +860,46 @@ trait CallsTools
     }
 
     /**
-     * @param  Tool[]  $tools
      * @param  array{concurrent: array<int, ToolCall>, sequential: array<int, ToolCall>}  $groupedToolCalls
      * @return array<int, array{toolResult: ToolResult, events: array<int, ToolResultEvent|ArtifactEvent>, durationMs: float, failed: bool, failure: ?string}>
      */
-    protected function executeToolsWithConcurrency(array $tools, array $groupedToolCalls, string $messageId): array
+    protected function executeToolsWithConcurrency(StructuredRequest|TextRequest $request, array $groupedToolCalls, string $messageId): array
     {
+        $tools = $request->tools();
+        $hook = $request->toolDispatchHook();
+
         $results = [];
 
         $concurrentClosures = [];
 
         $telemetryContext = Telemetry::current();
 
-        $transportsNativeFailures = $groupedToolCalls['concurrent'] !== [] && Concurrency::driver() instanceof ProcessDriver;
+        // Every call of the group is put to the hook HERE, in this process and
+        // in index order, before anything is handed to a child. A throw stops
+        // the whole group; a veto answers its call and leaves it out.
+        $dispatchedConcurrent = [];
+
         foreach ($groupedToolCalls['concurrent'] as $index => $toolCall) {
-            $concurrentClosures[$index] = fn (): array|\Prism\Prism\Support\ConcurrentToolFailure => self::executeConcurrentToolCall($tools, $toolCall, $messageId, $transportsNativeFailures);
+            $veto = self::guardToolDispatch($hook, $tools, $toolCall, concurrent: true, approvalId: null);
+
+            if ($veto !== null) {
+                $results[$index] = self::vetoedToolExecution($toolCall, $veto, $messageId);
+
+                if ($telemetryContext instanceof TelemetryContext) {
+                    $this->recordToolTelemetry($telemetryContext, $toolCall, $results[$index], $index);
+                }
+
+                continue;
+            }
+
+            $dispatchedConcurrent[$index] = $toolCall;
+        }
+
+        $transportsNativeFailures = $dispatchedConcurrent !== [] && Concurrency::driver() instanceof ProcessDriver;
+        foreach ($dispatchedConcurrent as $index => $toolCall) {
+            // STATIC: the closure must not capture this handler, and with it
+            // the request and its hook, into a child process.
+            $concurrentClosures[$index] = static fn (): array|ConcurrentToolFailure => self::executeConcurrentToolCall($tools, $toolCall, $messageId, $transportsNativeFailures);
         }
 
         if ($concurrentClosures !== []) {
@@ -910,7 +942,11 @@ trait CallsTools
         }
 
         foreach ($groupedToolCalls['sequential'] as $index => $toolCall) {
-            $result = $this->executeToolCall($tools, $toolCall, $messageId);
+            $veto = self::guardToolDispatch($hook, $tools, $toolCall, concurrent: false, approvalId: null);
+
+            $result = $veto !== null
+                ? self::vetoedToolExecution($toolCall, $veto, $messageId)
+                : $this->executeToolCall($tools, $toolCall, $messageId);
 
             $results[$index] = $result;
 
@@ -945,6 +981,87 @@ trait CallsTools
         Telemetry::toolInvoked($context, $toolCall, $toolResult, is_float($durationMs) ? $durationMs : 0.0, $index,
             failed: ($result['failed'] ?? false) === true,
             failure: is_string($result['failure'] ?? null) ? $result['failure'] : null);
+    }
+
+    /**
+     * Put one call to the request's beforeToolDispatch hook, in this process.
+     *
+     * Returns null to dispatch, or the veto text. A call core would not
+     * dispatch anyway -- unparseable arguments, an unknown or ambiguous tool --
+     * is not put to the hook: the same gate {@see self::invokeToolCall()}
+     * applies refuses it. A hook that throws stops the dispatch by
+     * propagating; one that returns anything but null or a string is refused
+     * the same way, rather than read as permission.
+     *
+     * @param  Tool[]  $tools
+     *
+     * @throws PrismException when the hook returns something other than null or a string
+     */
+    protected static function guardToolDispatch(?Closure $hook, array $tools, ToolCall $toolCall, bool $concurrent, ?string $approvalId): ?string
+    {
+        if (! $hook instanceof Closure) {
+            return null;
+        }
+
+        if ($toolCall->argumentsFailure() instanceof PrismException) {
+            return null;
+        }
+
+        try {
+            $tool = self::resolveTool($toolCall->name, $tools);
+        } catch (PrismException) {
+            return null;
+        }
+
+        $verdict = $hook(new ToolDispatch(
+            toolCallId: $toolCall->id,
+            toolName: $toolCall->name,
+            arguments: $toolCall->arguments(),
+            tool: $tool,
+            concurrent: $concurrent,
+            approvalId: $approvalId,
+        ));
+
+        if ($verdict === null || is_string($verdict)) {
+            return $verdict;
+        }
+
+        throw new PrismException(sprintf(
+            'A beforeToolDispatch hook must return null to run the call or a string to refuse it; it returned %s for tool call %s.',
+            get_debug_type($verdict),
+            $toolCall->id,
+        ));
+    }
+
+    /**
+     * The answer to a call the hook refused. It was never dispatched.
+     *
+     * @return array{toolResult: ToolResult, events: array<int, ToolResultEvent|ArtifactEvent>, durationMs: float, failed: bool, failure: ?string}
+     */
+    protected static function vetoedToolExecution(ToolCall $toolCall, string $reason, string $messageId): array
+    {
+        $toolResult = new ToolResult(
+            toolCallId: $toolCall->id,
+            toolName: $toolCall->name,
+            args: $toolCall->arguments(),
+            result: $reason,
+            toolCallResultId: $toolCall->resultId,
+        );
+
+        return [
+            'toolResult' => $toolResult,
+            'events' => [new ToolResultEvent(
+                id: EventID::generate(),
+                timestamp: time(),
+                toolResult: $toolResult,
+                messageId: $messageId,
+                success: false,
+                error: $reason,
+            )],
+            'durationMs' => 0.0,
+            'failed' => true,
+            'failure' => 'vetoed',
+        ];
     }
 
     /**

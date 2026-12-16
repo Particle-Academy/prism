@@ -401,3 +401,52 @@ it('enforces the budget on a streamed request, counting tool marks', function ()
         'tools.0', 'messages.0.content.0', 'messages.2.content.0', 'messages.4.content.0',
     ]);
 });
+
+it('does not read a tool parameter named cache_control as a mark', function (): void {
+    fakeAnthropicOk();
+
+    $tool = (new Tool)->as('configure')->for('Configure caching')
+        ->withStringParameter('cache_control', 'A parameter that happens to share the name')
+        ->using(fn (string $cache_control): string => 'ok');
+
+    Prism::text()
+        ->using('anthropic', BUDGET_MODEL)
+        ->withTools([$tool])
+        ->withMessages([
+            explicit('a'), new AssistantMessage('1'),
+            explicit('b'), new AssistantMessage('2'),
+            explicit('c'), new AssistantMessage('3'),
+            explicit('d'),
+        ])
+        ->asText();
+
+    $body = sentBody();
+    expectAcceptableToAnthropic($body);
+    expect($body['tools'][0]['input_schema']['properties'])->toHaveKey('cache_control')
+        ->and(wireMarks($body))->toHaveCount(4);
+});
+
+it('names its refusals with the shared error code', function (): void {
+    fakeAnthropicOk();
+
+    $five = fn () => Prism::text()->using('anthropic', BUDGET_MODEL)->withMessages([
+        explicit('a'), new AssistantMessage('1'), explicit('b'), new AssistantMessage('2'),
+        explicit('c'), new AssistantMessage('3'), explicit('d'), new AssistantMessage('4'), explicit('e'),
+    ])->asText();
+
+    $order = fn () => Prism::text()->using('anthropic', BUDGET_MODEL)
+        ->withSystemPrompts([(new SystemMessage('core'))->withProviderOptions(['cacheType' => 'ephemeral'])])
+        ->withMessages([explicit('manual', '1h'), new AssistantMessage('ok'), new UserMessage('q')])->asText();
+
+    foreach ([$five, $order] as $attempt) {
+        try {
+            $attempt();
+            $this->fail('expected a refusal');
+        } catch (PrismException $e) {
+            expect($e->errorCode())->toBe('cache_breakpoint_conflict')
+                ->and(json_encode($e) ?: '')->toContain('"error_code":"cache_breakpoint_conflict"');
+        }
+    }
+
+    Http::assertNothingSent();
+});

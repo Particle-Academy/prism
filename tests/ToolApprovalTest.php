@@ -30,12 +30,12 @@ class ToolApprovalTestHandler
     {
         $approvalRequests = [];
 
-        return $this->callToolsWithPending($tools, $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        return $this->callToolsWithPending(new Request(model: 'test', tools: $tools), $toolCalls, $hasPendingToolCalls, $approvalRequests);
     }
 
     public function stream(array $tools, array $toolCalls, string $messageId, array &$toolResults, bool &$hasPendingToolCalls = false): Generator
     {
-        return $this->callToolsAndYieldEventsWithPending($tools, $toolCalls, $messageId, $toolResults, $hasPendingToolCalls);
+        return $this->callToolsAndYieldEventsWithPending(new Request(model: 'test', tools: $tools), $toolCalls, $messageId, $toolResults, $hasPendingToolCalls);
     }
 
     public function resolve(Request $request): void
@@ -48,7 +48,7 @@ class ToolApprovalTestHandler
      */
     public function callPlain(array $tools, array $toolCalls): array
     {
-        return $this->callTools($tools, $toolCalls);
+        return $this->callTools(new Request(model: 'test', tools: $tools), $toolCalls);
     }
 
     public function resolveStream(Request $request, string $messageId, ?StreamState $state = null): Generator
