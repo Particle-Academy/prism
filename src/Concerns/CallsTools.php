@@ -552,18 +552,27 @@ trait CallsTools
             return;
         }
 
-        if ($toolMessageIndexes !== []) {
-            $request->setMessages(array_values(array_filter(
-                $messages,
-                fn (int $index): bool => ! in_array($index, $toolMessageIndexes, true),
-                ARRAY_FILTER_USE_KEY,
-            )));
+        // The step's results go directly after the step, as one message,
+        // wherever its decisions arrived: a result answers the turn it
+        // follows, and a message between them would leave it answering none.
+        $rebuilt = [];
+
+        foreach ($messages as $index => $message) {
+            if (in_array($index, $toolMessageIndexes, true)) {
+                continue;
+            }
+
+            $rebuilt[] = $message;
+
+            if ($index === $assistantMessageIndex) {
+                $rebuilt[] = new ToolResultMessage(
+                    array_merge($toolMessage->toolResults, $approvalResolvedToolResults),
+                    $toolMessage->toolApprovalResponses,
+                );
+            }
         }
 
-        $request->addMessage(new ToolResultMessage(
-            array_merge($toolMessage->toolResults, $approvalResolvedToolResults),
-            $toolMessage->toolApprovalResponses,
-        ));
+        $request->setMessages($rebuilt);
     }
 
     /**
@@ -626,13 +635,11 @@ trait CallsTools
         foreach (array_slice($steps, 0, -1) as $position => $stepIndex) {
             /** @var AssistantMessage $step */
             $step = $messages[$stepIndex];
-            $segment = [];
             $results = [];
 
             // This step's segment: its results, up to the next step.
             for ($i = $stepIndex + 1; $i < $steps[$position + 1]; $i++) {
                 if ($messages[$i] instanceof ToolResultMessage) {
-                    $segment[] = $i;
                     $results = [...$results, ...$messages[$i]->toolResults];
                 }
             }
@@ -675,11 +682,13 @@ trait CallsTools
 
             $changed = true;
 
-            if ($segment !== []) {
-                $last = $segment[array_key_last($segment)];
+            // With the step's results directly after it: a result answers
+            // the turn it follows, so one placed past another message would
+            // answer none.
+            if (($messages[$stepIndex + 1] ?? null) instanceof ToolResultMessage) {
                 /** @var ToolResultMessage $existing */
-                $existing = $messages[$last];
-                $messages[$last] = new ToolResultMessage([...$existing->toolResults, ...$denials], $existing->toolApprovalResponses);
+                $existing = $messages[$stepIndex + 1];
+                $messages[$stepIndex + 1] = new ToolResultMessage([...$existing->toolResults, ...$denials], $existing->toolApprovalResponses);
             } else {
                 $insertAfter[$stepIndex] = new ToolResultMessage($denials);
             }

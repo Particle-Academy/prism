@@ -46,7 +46,7 @@ final class WireOracle
     /**
      * @param  array{nSys:int,nUser:int,nResultMsgs:int,nResults:int,calls:list<array{id:mixed,name:string,args:?array}>}  $decl
      */
-    public function __construct(private string $family, private array $decl) {}
+    public function __construct(private readonly string $family, private array $decl) {}
 
     /** @return list<array{check:string,detail:string}> */
     public function judge(string $raw): array
@@ -71,7 +71,7 @@ final class WireOracle
             'chat' => $this->chat($body['messages'] ?? $body['input']['messages'] ?? []),
             'gemini' => $this->gemini($body),
             'ollama' => $this->chat($body['messages'] ?? [], idless: true),
-            'perplexity' => $this->chat(self::perplexityInput($body['input'] ?? []), idless: true),
+            'perplexity' => $this->chat($this->perplexityInput($body['input'] ?? []), idless: true),
             default => null,
         };
 
@@ -83,7 +83,7 @@ final class WireOracle
      *
      * @return array<int, mixed>
      */
-    private static function perplexityInput(mixed $input): array
+    private function perplexityInput(mixed $input): array
     {
         if (is_string($input)) {
             return $input === '' ? [] : [['role' => 'user', 'content' => $input]];
@@ -97,14 +97,14 @@ final class WireOracle
         $this->fails[] = ['check' => $check, 'detail' => $detail];
     }
 
-    private static function frag(mixed $v): string
+    private function frag(mixed $v): string
     {
         $s = json_encode($v, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
 
         return strlen((string) $s) > 400 ? substr((string) $s, 0, 400).'...' : (string) $s;
     }
 
-    private static function fold(string $k): string
+    private function fold(string $k): string
     {
         $n = Normalizer::normalize($k, Normalizer::FORM_KC);
 
@@ -117,13 +117,13 @@ final class WireOracle
         $seen = [];
         foreach (array_keys($obj) as $k) {
             $k = (string) $k;
-            $f = self::fold($k);
+            $f = $this->fold($k);
             if (isset($seen[$f])) {
-                $this->fail('O5 fold-colliding-keys', $where.': '.self::frag($obj));
+                $this->fail('O5 fold-colliding-keys', $where.': '.$this->frag($obj));
             }
             $seen[$f] = true;
             if (in_array($f, self::RESERVED, true) && $f !== $k) {
-                $this->fail('O5 shadow-reserved-key', $where.': key '.json_encode($k, JSON_UNESCAPED_UNICODE).' in '.self::frag($obj));
+                $this->fail('O5 shadow-reserved-key', $where.': key '.json_encode($k, JSON_UNESCAPED_UNICODE).' in '.$this->frag($obj));
             }
         }
     }
@@ -132,21 +132,21 @@ final class WireOracle
     private function id(mixed $id, string $where): void
     {
         if (! is_string($id)) {
-            $this->fail('O1 non-string-id', $where.': '.self::frag($id));
+            $this->fail('O1 non-string-id', $where.': '.$this->frag($id));
         } elseif ($id === '') {
             $this->fail('O1 empty-id', $where);
         } elseif (str_contains($id, "\u{FFFD}")) {
-            $this->fail('O1 replacement-char-id', $where.': '.self::frag($id));
+            $this->fail('O1 replacement-char-id', $where.': '.$this->frag($id));
         }
     }
 
-    private static function argsCanon(mixed $a): string
+    private function argsCanon(mixed $a): string
     {
         if (is_string($a)) {
             $d = json_decode($a, true);
             $a = $d === null && trim($a) !== 'null' ? $a : $d;
         }
-        if ($a === null || $a === '' || $a === []) {
+        if (in_array($a, [null, '', []], true)) {
             return '{}';
         }
 
@@ -156,7 +156,7 @@ final class WireOracle
     /** O8: wire client calls equal the caller's declared calls (none dropped, none added). */
     private function callsMatch(array $wireCalls, bool $withIds = true): void
     {
-        $key = fn (mixed $id, mixed $name, mixed $args): string => ($withIds ? json_encode($id).'|' : '').json_encode($name).'|'.self::argsCanon($args);
+        $key = fn (mixed $id, mixed $name, mixed $args): string => ($withIds ? json_encode($id).'|' : '').json_encode($name).'|'.$this->argsCanon($args);
         $want = [];
         foreach ($this->decl['calls'] as $c) {
             $want[] = $key($c['id'], $c['name'], $c['args']);
@@ -202,7 +202,7 @@ final class WireOracle
         foreach ((array) $system as $i => $b) {
             if (! is_array($b) || ($b['type'] ?? null) !== 'text' || ! is_string($b['text'] ?? null)
                 || array_diff(array_keys($b), ['type', 'text', 'cache_control']) !== []) {
-                $this->fail('O6 system-slot-non-system', "system[$i]: ".self::frag($b));
+                $this->fail('O6 system-slot-non-system', "system[$i]: ".$this->frag($b));
             }
         }
         $this->counts('system blocks', count((array) $system), $this->decl['nSys']);
@@ -219,7 +219,7 @@ final class WireOracle
             $this->keys($m, "messages[$i]");
             $role = $m['role'] ?? null;
             if (! in_array($role, ['user', 'assistant'], true)) {
-                $this->fail('O9 bad-role', "messages[$i]: ".self::frag($role));
+                $this->fail('O9 bad-role', "messages[$i]: ".$this->frag($role));
             }
             if ($role === 'user') {
                 $users++;
@@ -238,7 +238,7 @@ final class WireOracle
                 $this->keys($b, $w);
                 $t = $b['type'] ?? null;
                 if (! is_string($t) || ! in_array($t, self::ANTHROPIC_BLOCK_TYPES, true)) {
-                    $this->fail('O7 non-canonical-block-type', $w.': '.self::frag($b));
+                    $this->fail('O7 non-canonical-block-type', $w.': '.$this->frag($b));
                 }
                 if (in_array($t, ['tool_use', 'server_tool_use', 'mcp_tool_use'], true)) {
                     if ($role !== 'assistant') {
@@ -247,7 +247,7 @@ final class WireOracle
                     $this->id($b['id'] ?? null, $w.'.id');
                     $k = json_encode($b['id'] ?? null);
                     if (isset($callIds[$k])) {
-                        $this->fail('O2 duplicate-call-id', $w.': '.self::frag($b));
+                        $this->fail('O2 duplicate-call-id', $w.': '.$this->frag($b));
                     }
                     $callIds[$k] = true;
                     if ($t === 'tool_use') {
@@ -261,7 +261,7 @@ final class WireOracle
                     $this->id($b['tool_use_id'] ?? null, $w.'.tool_use_id');
                     $k = json_encode($b['tool_use_id'] ?? null);
                     if (isset($resultIds[$k])) {
-                        $this->fail('O2 duplicate-result-id', $w.': '.self::frag($b));
+                        $this->fail('O2 duplicate-result-id', $w.': '.$this->frag($b));
                     }
                     $resultIds[$k] = true;
                     // O3: exactly one tool_use with this id in the immediately preceding assistant message.
@@ -275,14 +275,14 @@ final class WireOracle
                         }
                     }
                     if ($holders !== 1) {
-                        $this->fail('O3 unpaired-result', "$w names ".self::frag($b['tool_use_id'] ?? null)." held by $holders tool_use in the preceding assistant turn");
+                        $this->fail('O3 unpaired-result', "$w names ".$this->frag($b['tool_use_id'] ?? null)." held by $holders tool_use in the preceding assistant turn");
                     }
                 }
             }
         }
         // O4: a call sent with empty input must be answered in the next message.
         foreach ($calls as $c) {
-            if (self::argsCanon($c['args']) === '{}') {
+            if ($this->argsCanon($c['args']) === '{}') {
                 $next = $msgs[$c['msg'] + 1] ?? null;
                 $ok = false;
                 foreach ((array) ($next['content'] ?? []) as $nb) {
@@ -291,7 +291,7 @@ final class WireOracle
                     }
                 }
                 if (! $ok) {
-                    $this->fail('O4 empty-args-call-unanswered', $c['w'].' id '.self::frag($c['id']));
+                    $this->fail('O4 empty-args-call-unanswered', $c['w'].' id '.$this->frag($c['id']));
                 }
             }
         }
@@ -319,35 +319,35 @@ final class WireOracle
             $t = $it['type'] ?? null;
             $role = $it['role'] ?? null;
             if ($t !== null && ! in_array($t, self::RESPONSES_ITEM_TYPES, true)) {
-                $this->fail('O7 unknown-item-type', $w.': '.self::frag($it));
+                $this->fail('O7 unknown-item-type', $w.': '.$this->frag($it));
             }
             if ($role !== null) {
                 if (in_array($role, ['system', 'developer'], true)) {
                     $sys++;
                     if ($i >= $this->decl['nSys'] || array_diff(array_keys($it), ['role', 'content']) !== [] || ! is_string($it['content'] ?? null)) {
-                        $this->fail('O6 system-role-outside-system-slot', $w.': '.self::frag($it));
+                        $this->fail('O6 system-role-outside-system-slot', $w.': '.$this->frag($it));
                     }
                 } elseif ($role === 'user') {
                     $users++;
                     foreach (self::USER_FORBIDDEN as $k) {
                         if (array_key_exists($k, $it)) {
-                            $this->fail('O5 user-message-tool-key', "$w key $k: ".self::frag($it));
+                            $this->fail('O5 user-message-tool-key', "$w key $k: ".$this->frag($it));
                         }
                     }
                     if ($i < $this->decl['nSys']) {
-                        $this->fail('O6 system-slot-non-system', $w.': '.self::frag($it));
+                        $this->fail('O6 system-slot-non-system', $w.': '.$this->frag($it));
                     }
                     foreach ((is_array($it['content'] ?? null) ? $it['content'] : []) as $pi => $part) {
                         if (! is_array($part) || ! in_array($part['type'] ?? null, ['input_text', 'input_image', 'input_file', 'input_audio'], true)) {
-                            $this->fail('O5 user-content-foreign-part', "$w.content[$pi]: ".self::frag($part));
+                            $this->fail('O5 user-content-foreign-part', "$w.content[$pi]: ".$this->frag($part));
                         }
                     }
                 } elseif ($role === 'assistant') {
                     if ($i < $this->decl['nSys']) {
-                        $this->fail('O6 system-slot-non-system', $w.': '.self::frag($it));
+                        $this->fail('O6 system-slot-non-system', $w.': '.$this->frag($it));
                     }
                 } else {
-                    $this->fail('O9 bad-role', $w.': '.self::frag($role));
+                    $this->fail('O9 bad-role', $w.': '.$this->frag($role));
                 }
             }
             if ($t === 'function_call') {
@@ -357,11 +357,11 @@ final class WireOracle
                 }
                 $k = json_encode($it['call_id'] ?? null);
                 if (isset($byCallId[$k])) {
-                    $this->fail('O2 duplicate-call-id', $w.': '.self::frag($it));
+                    $this->fail('O2 duplicate-call-id', $w.': '.$this->frag($it));
                 }
                 $byCallId[$k] = ($byCallId[$k] ?? 0) + 1;
                 if ($i < $this->decl['nSys']) {
-                    $this->fail('O6 system-slot-non-system', $w.': '.self::frag($it));
+                    $this->fail('O6 system-slot-non-system', $w.': '.$this->frag($it));
                 }
                 $calls[] = ['i' => $i, 'id' => $it['call_id'] ?? null, 'name' => $it['name'] ?? null, 'args' => $it['arguments'] ?? null, 'w' => $w];
             }
@@ -370,7 +370,7 @@ final class WireOracle
                 $this->id($it['call_id'] ?? null, $w.'.call_id');
                 $k = json_encode($it['call_id'] ?? null);
                 if (isset($outIds[$k])) {
-                    $this->fail('O2 duplicate-result-id', $w.': '.self::frag($it));
+                    $this->fail('O2 duplicate-result-id', $w.': '.$this->frag($it));
                 }
                 $outIds[$k] = true;
                 $holders = 0;
@@ -380,12 +380,12 @@ final class WireOracle
                     }
                 }
                 if ($holders !== 1) {
-                    $this->fail('O3 unpaired-result', "$w call_id ".self::frag($it['call_id'] ?? null)." held by $holders earlier function_call");
+                    $this->fail('O3 unpaired-result', "$w call_id ".$this->frag($it['call_id'] ?? null)." held by $holders earlier function_call");
                 }
             }
         }
         foreach ($calls as $c) {
-            if (self::argsCanon($c['args']) === '{}') {
+            if ($this->argsCanon($c['args']) === '{}') {
                 $ok = false;
                 foreach (array_slice($items, $c['i'] + 1) as $n) {
                     if (is_array($n) && ($n['type'] ?? null) === 'function_call_output' && ($n['call_id'] ?? null) === $c['id']) {
@@ -393,7 +393,7 @@ final class WireOracle
                     }
                 }
                 if (! $ok) {
-                    $this->fail('O4 empty-args-call-unanswered', $c['w'].' call_id '.self::frag($c['id']));
+                    $this->fail('O4 empty-args-call-unanswered', $c['w'].' call_id '.$this->frag($c['id']));
                 }
             }
         }
@@ -420,10 +420,8 @@ final class WireOracle
             $w = "messages[$i]";
             $this->keys($m, $w);
             $role = $m['role'] ?? null;
-            if ($i < $this->decl['nSys']) {
-                if ($role !== 'system' || array_diff(array_keys($m), ['role', 'content']) !== []) {
-                    $this->fail('O6 system-slot-non-system', $w.': '.self::frag($m));
-                }
+            if ($i < $this->decl['nSys'] && ($role !== 'system' || array_diff(array_keys($m), ['role', 'content']) !== [])) {
+                $this->fail('O6 system-slot-non-system', $w.': '.$this->frag($m));
             }
             if ($role === 'system') {
                 $sys++;
@@ -453,21 +451,21 @@ final class WireOracle
                         }
                     }
                     if ($holders !== 1) {
-                        $this->fail('O3 unpaired-result', "$w tool_call_id ".self::frag($m['tool_call_id'] ?? null)." held by $holders calls in its assistant turn");
+                        $this->fail('O3 unpaired-result', "$w tool_call_id ".$this->frag($m['tool_call_id'] ?? null)." held by $holders calls in its assistant turn");
                     }
                     // O2 within the tool run
                     for ($k = $j + 1; $k < $i; $k++) {
                         if (($msgs[$k]['tool_call_id'] ?? null) === ($m['tool_call_id'] ?? null)) {
-                            $this->fail('O2 duplicate-result-id', "$w repeats ".self::frag($m['tool_call_id'] ?? null).' in its tool run');
+                            $this->fail('O2 duplicate-result-id', "$w repeats ".$this->frag($m['tool_call_id'] ?? null).' in its tool run');
                         }
                     }
                 }
             } elseif ($role !== 'assistant') {
-                $this->fail('O9 bad-role', $w.': '.self::frag($role));
+                $this->fail('O9 bad-role', $w.': '.$this->frag($role));
             }
             if (array_key_exists('tool_calls', $m)) {
                 if ($role !== 'assistant') {
-                    $this->fail('O3 tool_calls-on-non-assistant', $w.': '.self::frag($m));
+                    $this->fail('O3 tool_calls-on-non-assistant', $w.': '.$this->frag($m));
                 }
                 $seen = [];
                 foreach ((array) $m['tool_calls'] as $k => $tc) {
@@ -480,7 +478,7 @@ final class WireOracle
                         $this->id($tc['id'] ?? null, "$w.tool_calls[$k].id");
                         $key = json_encode($tc['id'] ?? null);
                         if (isset($seen[$key])) {
-                            $this->fail('O2 duplicate-call-id', "$w.tool_calls[$k] repeats ".self::frag($tc['id'] ?? null).' in one turn');
+                            $this->fail('O2 duplicate-call-id', "$w.tool_calls[$k] repeats ".$this->frag($tc['id'] ?? null).' in one turn');
                         }
                         $seen[$key] = true;
                     }
@@ -491,14 +489,14 @@ final class WireOracle
         if ($idless) {
             // O4 (id-less wire): a call sent with empty arguments must be followed by a tool message.
             foreach ($calls as $c) {
-                if (self::argsCanon($c['args']) === '{}' && (($msgs[$c['i'] + 1]['role'] ?? null) !== 'tool')) {
-                    $this->fail('O4 empty-args-call-unanswered', $c['w'].' name '.self::frag($c['name']));
+                if ($this->argsCanon($c['args']) === '{}' && (($msgs[$c['i'] + 1]['role'] ?? null) !== 'tool')) {
+                    $this->fail('O4 empty-args-call-unanswered', $c['w'].' name '.$this->frag($c['name']));
                 }
             }
         }
         if (! $idless) {
             foreach ($calls as $c) {
-                if (self::argsCanon($c['args']) === '{}') {
+                if ($this->argsCanon($c['args']) === '{}') {
                     $ok = false;
                     for ($k = $c['i'] + 1; $k < count($msgs) && (($msgs[$k]['role'] ?? null) === 'tool'); $k++) {
                         if (($msgs[$k]['tool_call_id'] ?? null) === $c['id']) {
@@ -506,7 +504,7 @@ final class WireOracle
                         }
                     }
                     if (! $ok) {
-                        $this->fail('O4 empty-args-call-unanswered', $c['w'].' id '.self::frag($c['id']));
+                        $this->fail('O4 empty-args-call-unanswered', $c['w'].' id '.$this->frag($c['id']));
                     }
                 }
             }
@@ -525,7 +523,7 @@ final class WireOracle
         if ($si !== null) {
             foreach ((array) ($si['parts'] ?? []) as $p) {
                 if (! is_array($p) || array_keys($p) !== ['text']) {
-                    $this->fail('O6 system-slot-non-system', self::frag($si));
+                    $this->fail('O6 system-slot-non-system', $this->frag($si));
                 }
             }
         }
@@ -543,13 +541,13 @@ final class WireOracle
             foreach ((array) ($c['parts'] ?? []) as $p) {
                 if (isset($p['functionCall'])) {
                     $calls[] = ['id' => null, 'name' => $p['functionCall']['name'] ?? null, 'args' => $p['functionCall']['args'] ?? null];
-                    if (self::argsCanon($p['functionCall']['args'] ?? null) === '{}') {
+                    if ($this->argsCanon($p['functionCall']['args'] ?? null) === '{}') {
                         $answered = false;
                         foreach ((array) ($body['contents'][$i + 1]['parts'] ?? []) as $np) {
                             $answered = $answered || (($np['functionResponse']['name'] ?? null) === ($p['functionCall']['name'] ?? null));
                         }
                         if (! $answered) {
-                            $this->fail('O4 empty-args-call-unanswered', "contents[$i] functionCall ".self::frag($p['functionCall']));
+                            $this->fail('O4 empty-args-call-unanswered', "contents[$i] functionCall ".$this->frag($p['functionCall']));
                         }
                     }
                 }

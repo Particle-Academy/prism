@@ -53,7 +53,7 @@ final class ReplayCases
 
     public static function item(string $callId = 'c_a', string $name = 'f', string $args = '{"i":1}', ?string $id = 'fc_a'): array
     {
-        return array_filter(['type' => 'function_call', 'id' => $id, 'call_id' => $callId, 'name' => $name, 'arguments' => $args], fn ($v) => $v !== null);
+        return array_filter(['type' => 'function_call', 'id' => $id, 'call_id' => $callId, 'name' => $name, 'arguments' => $args], fn (?string $v): bool => $v !== null);
     }
 
     /**
@@ -149,4 +149,3 @@ final class ReplayCases
 
     }
 }
-

@@ -134,7 +134,7 @@ function replayPropertyDraw(Randomizer $r, string $family): array
             $results[] = new ToolResult($call->id, $call->name, [], 'ok', $resultId);
         }
         if ($chance(5)) {
-            $results[] = new ToolResult('call_orphan', 'f', [], 'ok', null);
+            $results[] = new ToolResult('call_orphan', 'f', [], 'ok');
             $what[] = 'orphan result';
         }
         if ($results !== []) {

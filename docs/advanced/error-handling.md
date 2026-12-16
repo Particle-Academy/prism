@@ -86,6 +86,20 @@ Do not substitute the unguarded fetch after a refusal. See [remote media](/input
 
 `PrismRefusalException::code()` returns `response_refused`; `refusal()` exposes the provider's refusal text explicitly. `PrismRunException::code()` identifies `run_incomplete`, `run_failed` or `run_cancelled`. Its accessors include `status()`, `runId()`, `incompleteReason()`, `incompleteDetails()`, `output()`, `citations()`, `usage()` and `usageDetails()`. These diagnostics can contain partial answers and sensitive content. See [Perplexity run failures](/providers/perplexity#failures-arrive-as-http-200).
 
+`PrismException::code()` returns a stable string when Prism refuses to send a conversation it cannot replay faithfully, and `null` otherwise. Every refusal below happens before any request is made:
+
+| Code | Meaning |
+|---|---|
+| `invalid_tool_call_id` | A tool call or result has an empty or malformed id |
+| `duplicate_tool_call_id` | Two calls in one assistant turn, or two results in one request, share an id |
+| `unresolved_tool_result` | A tool result does not answer exactly one call of the assistant turn it directly follows |
+| `malformed_tool_call_arguments` | A tool call's arguments cannot be sent as the provider requires |
+| `reserved_message_attribute` | A message's additional attributes name a field the request builds itself, such as `role` or `content` |
+| `unreplayable_stored_content` | Stored provider content is ambiguous, out of place, or holds a tool call the message does not |
+| `unknown_message_type` | The provider cannot send this kind of message, such as tool history on Perplexity |
+
+Fix the conversation rather than retrying it unchanged. The messages name no ids, arguments or content.
+
 ## Provider mappings
 
 Exception mapping varies by integration. The table covers rate-limit, overload and request-size mappings; keep a fallback for generic failures.
