@@ -293,7 +293,7 @@ class CacheBreakpointBudget
         $node = &$payload;
 
         foreach ($segments as $segment) {
-            $node = &$node[ctype_digit($segment) ? (int) $segment : $segment];
+            $node = &$node[preg_match('/^\d+$/', $segment) === 1 ? (int) $segment : $segment];
         }
 
         if (is_array($node)) {

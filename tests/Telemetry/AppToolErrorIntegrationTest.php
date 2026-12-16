@@ -10,14 +10,33 @@ use Prism\Prism\Enums\TelemetryOperation;
 use Prism\Prism\Events\Telemetry\ToolInvoked;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Telemetry\Telemetry;
+use Prism\Prism\Text\Request as TextRequestFixture;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\ToolResult;
 
 class AppErrorCallsTools
 {
-    use CallsTools {
-        callTools as public execute;
-        callToolsAndYieldEvents as public stream;
+    use CallsTools;
+
+    /**
+     * @param  Tool[]  $tools
+     * @param  ToolCall[]  $toolCalls
+     * @return ToolResult[]
+     */
+    public function execute(array $tools, array $toolCalls): array
+    {
+        return $this->callTools(new TextRequestFixture(model: 'test', tools: $tools), $toolCalls);
+    }
+
+    /**
+     * @param  Tool[]  $tools
+     * @param  ToolCall[]  $toolCalls
+     * @param  ToolResult[]  $toolResults
+     */
+    public function stream(array $tools, array $toolCalls, string $messageId, array &$toolResults): Generator
+    {
+        yield from $this->callToolsAndYieldEvents(new TextRequestFixture(model: 'test', tools: $tools), $toolCalls, $messageId, $toolResults);
     }
 }
 
