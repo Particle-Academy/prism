@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\OpenAI\Maps;
 use Exception;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Providers\Support\Payload;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
@@ -68,6 +69,8 @@ class ChatCompletionsMessageMap
     protected function mapToolResultMessage(ToolResultMessage $message): void
     {
         foreach ($message->toolResults as $toolResult) {
+            ToolCallIds::assertSendable($toolResult->toolCallId);
+
             $this->mappedMessages[] = [
                 'role' => 'tool',
                 'tool_call_id' => $toolResult->toolCallId,
@@ -91,6 +94,10 @@ class ChatCompletionsMessageMap
 
     protected function mapAssistantMessage(AssistantMessage $message): void
     {
+        foreach ($message->toolCalls as $toolCall) {
+            ToolCallIds::assertSendable($toolCall->id);
+        }
+
         $toolCalls = array_map(fn (ToolCall $toolCall): array => [
             'id' => $toolCall->id,
             'type' => 'function',

@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\Mistral\Maps;
 use Exception;
 use Prism\Prism\Concerns\FiltersEmptyValues;
 use Prism\Prism\Contracts\Message;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -71,6 +72,8 @@ class MessageMap
     protected function mapToolResultMessage(ToolResultMessage $message): void
     {
         foreach ($message->toolResults as $toolResult) {
+            ToolCallIds::assertSendable($toolResult->toolCallId);
+
             $this->mappedMessages[] = [
                 'role' => 'tool',
                 'content' => $toolResult->wireResult(),
@@ -94,6 +97,10 @@ class MessageMap
 
     protected function mapAssistantMessage(AssistantMessage $message): void
     {
+        foreach ($message->toolCalls as $toolCall) {
+            ToolCallIds::assertSendable($toolCall->id);
+        }
+
         $toolCalls = array_map(fn (ToolCall $toolCall): array => [
             'id' => $toolCall->id,
             'type' => 'function',

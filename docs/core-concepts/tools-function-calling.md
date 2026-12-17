@@ -628,6 +628,8 @@ Objects in the output are sent the way `json_encode` sends them: a backed enum a
 
 When the output holds objects, `cache_control` marks or PHP references, the tool results in `$response->steps` and `$response->messages` hold the copy Prism sent, not your objects: objects become `stdClass` or arrays, a top-level associative array left empty by removing a mark becomes `[]`, and a subclass of `ToolResult` or `ToolResultMessage` comes back as the base class. Output that is only arrays, strings and numbers is returned as it was.
 
+A tool call or tool result id must be valid UTF-8, because it is what pairs a call with its result. An id that is not fails before anything is sent, with the error code `invalid_tool_call_id`. On Anthropic, OpenAI and Mistral this covers the ids of tool calls and results and the ids in stored content that is replayed.
+
 To cache up to a tool result, put the mark on the message with `cacheType`. Prism keeps it:
 
 ```php

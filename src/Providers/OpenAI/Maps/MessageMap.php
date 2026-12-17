@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\OpenAI\Maps;
 use Exception;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -77,6 +78,8 @@ class MessageMap
                 ) : strval($output);
             }
 
+            ToolCallIds::assertSendable($toolResult->toolCallResultId);
+
             $this->mappedMessages[] = [
                 'type' => 'function_call_output',
                 'call_id' => $toolResult->toolCallResultId,
@@ -134,6 +137,8 @@ class MessageMap
                 $first = $toolCalls->first();
 
                 if ($reasoningId !== '' && $first instanceof ToolCall) {
+                    ToolCallIds::assertSendable($first->reasoningId);
+
                     $this->mappedMessages[] = [
                         'type' => 'reasoning',
                         'id' => $first->reasoningId,
@@ -142,6 +147,9 @@ class MessageMap
                 }
 
                 foreach ($toolCalls as $toolCall) {
+                    ToolCallIds::assertSendable($toolCall->id);
+                    ToolCallIds::assertSendable($toolCall->resultId);
+
                     $this->mappedMessages[] = [
                         'id' => $toolCall->id,
                         'call_id' => $toolCall->resultId,
@@ -182,6 +190,7 @@ class MessageMap
             if (OutputItems::isReplayable($item)) {
                 /** @var array<string, mixed> $item */
                 $item = OutputItems::normalize($item);
+                ToolCallIds::assertSendableIn($item);
 
                 // The same replay every other path sends for unusable arguments.
                 if (($item['type'] ?? null) === 'function_call') {

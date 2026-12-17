@@ -18,6 +18,8 @@ use Prism\Prism\Providers\Anthropic\Support\ConversationSystemMessages;
 use Prism\Prism\Providers\Support\Payload;
 use Prism\Prism\Support\CacheHints;
 use Prism\Prism\Support\Json;
+use Prism\Prism\Support\StoredContentTypes;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Support\ToolOutputMarks;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
@@ -354,6 +356,8 @@ class MessageMap
 
                 // Payload::compact, not withoutEmptyValues: a tool result
                 // may be the integer 0, which is real output.
+                ToolCallIds::assertSendable($toolResult->toolCallId);
+
                 return Payload::compact([
                     'type' => 'tool_result',
                     'tool_use_id' => $toolResult->toolCallId,
@@ -380,7 +384,11 @@ class MessageMap
         // Stored blocks are arrays (an object block is refused earlier, by
         // ContentBlocks); what they hold may be objects, and the walk reads those.
         foreach ($blocks as $index => $block) {
+            // The type decides what is checked below, and the ids what the
+            // provider pairs; each must read one way only, or nothing is sent.
             $type = is_array($block) ? ($block['type'] ?? null) : null;
+            StoredContentTypes::assertUnambiguous($type);
+            ToolCallIds::assertSendableIn($block);
             if (! is_string($type)) {
                 continue;
             }
