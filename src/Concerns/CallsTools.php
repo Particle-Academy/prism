@@ -21,6 +21,7 @@ use Prism\Prism\Streaming\Events\ToolResultEvent;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Support\ConcurrentToolFailure;
+use Prism\Prism\Support\ToolDispatchHooks;
 use Prism\Prism\Support\ToolResultClassifier;
 use Prism\Prism\Telemetry\Telemetry;
 use Prism\Prism\Telemetry\TelemetryContext;
@@ -68,13 +69,15 @@ trait CallsTools
      * beforeToolDispatch hook travels with every call: there is no way into
      * dispatch that does not carry it.
      *
+     * @param  StructuredRequest|TextRequest|array<array-key, mixed>  $request  the request; a tools array is deprecated
      * @param  ToolCall[]  $toolCalls
      * @return ToolResult[]
      *
      * @throws PrismException when a call targets a client-executed or approval-required tool
      */
-    protected function callTools(StructuredRequest|TextRequest $request, array $toolCalls): array
+    protected function callTools(StructuredRequest|TextRequest|array $request, array $toolCalls): array
     {
+        $request = static::requestForDispatch($request);
         $tools = $request->tools();
         $hasPendingToolCalls = false;
         $approvalRequiredToolCalls = [];
@@ -101,12 +104,14 @@ trait CallsTools
      * handler stops its loop, and approval requests are collected into
      * $approvalRequests for correlation on resume.
      *
+     * @param  StructuredRequest|TextRequest|array<array-key, mixed>  $request  the request; a tools array is deprecated
      * @param  ToolCall[]  $toolCalls
      * @param  ToolApprovalRequest[]  $approvalRequests
      * @return ToolResult[]
      */
-    protected function callToolsWithPending(StructuredRequest|TextRequest $request, array $toolCalls, bool &$hasPendingToolCalls, array &$approvalRequests): array
+    protected function callToolsWithPending(StructuredRequest|TextRequest|array $request, array $toolCalls, bool &$hasPendingToolCalls, array &$approvalRequests): array
     {
+        $request = static::requestForDispatch($request);
         $toolResults = [];
 
         foreach ($this->callToolsAndYieldEventsWithPending($request, $toolCalls, EventID::generate(), $toolResults, $hasPendingToolCalls) as $event) {
@@ -145,12 +150,14 @@ trait CallsTools
     /**
      * Generate tool execution events and collect results (for streaming handlers).
      *
+     * @param  StructuredRequest|TextRequest|array<array-key, mixed>  $request  the request; a tools array is deprecated
      * @param  ToolCall[]  $toolCalls
      * @param  ToolResult[]  $toolResults  Results are collected into this array by reference
      * @return Generator<ToolResultEvent|ArtifactEvent|ToolApprovalRequestEvent>
      */
-    protected function callToolsAndYieldEvents(StructuredRequest|TextRequest $request, array $toolCalls, string $messageId, array &$toolResults): Generator
+    protected function callToolsAndYieldEvents(StructuredRequest|TextRequest|array $request, array $toolCalls, string $messageId, array &$toolResults): Generator
     {
+        $request = static::requestForDispatch($request);
         $hasPendingToolCalls = false;
 
         yield from $this->yieldToolEvents($request, $toolCalls, $messageId, $toolResults, $hasPendingToolCalls, filterPending: false);
@@ -159,22 +166,26 @@ trait CallsTools
     /**
      * Streaming variant honoring client-executed and approval-required markers.
      *
+     * @param  StructuredRequest|TextRequest|array<array-key, mixed>  $request  the request; a tools array is deprecated
      * @param  ToolCall[]  $toolCalls
      * @param  ToolResult[]  $toolResults  Results are collected into this array by reference
      * @return Generator<ToolResultEvent|ArtifactEvent|ToolApprovalRequestEvent>
      */
-    protected function callToolsAndYieldEventsWithPending(StructuredRequest|TextRequest $request, array $toolCalls, string $messageId, array &$toolResults, bool &$hasPendingToolCalls): Generator
+    protected function callToolsAndYieldEventsWithPending(StructuredRequest|TextRequest|array $request, array $toolCalls, string $messageId, array &$toolResults, bool &$hasPendingToolCalls): Generator
     {
+        $request = static::requestForDispatch($request);
         yield from $this->yieldToolEvents($request, $toolCalls, $messageId, $toolResults, $hasPendingToolCalls, filterPending: true);
     }
 
     /**
+     * @param  StructuredRequest|TextRequest|array<array-key, mixed>  $request  the request; a tools array is deprecated
      * @param  ToolCall[]  $toolCalls
      * @param  ToolResult[]  $toolResults
      * @return Generator<ToolResultEvent|ArtifactEvent|ToolApprovalRequestEvent>
      */
-    protected function yieldToolEvents(StructuredRequest|TextRequest $request, array $toolCalls, string $messageId, array &$toolResults, bool &$hasPendingToolCalls, bool $filterPending): Generator
+    protected function yieldToolEvents(StructuredRequest|TextRequest|array $request, array $toolCalls, string $messageId, array &$toolResults, bool &$hasPendingToolCalls, bool $filterPending): Generator
     {
+        $request = static::requestForDispatch($request);
         $tools = $request->tools();
         $approvalRequiredToolCalls = [];
 
@@ -860,11 +871,13 @@ trait CallsTools
     }
 
     /**
+     * @param  StructuredRequest|TextRequest|array<array-key, mixed>  $request  the request; a tools array is deprecated
      * @param  array{concurrent: array<int, ToolCall>, sequential: array<int, ToolCall>}  $groupedToolCalls
      * @return array<int, array{toolResult: ToolResult, events: array<int, ToolResultEvent|ArtifactEvent>, durationMs: float, failed: bool, failure: ?string}>
      */
-    protected function executeToolsWithConcurrency(StructuredRequest|TextRequest $request, array $groupedToolCalls, string $messageId): array
+    protected function executeToolsWithConcurrency(StructuredRequest|TextRequest|array $request, array $groupedToolCalls, string $messageId): array
     {
+        $request = static::requestForDispatch($request);
         $tools = $request->tools();
         $hook = $request->toolDispatchHook();
 
@@ -984,6 +997,30 @@ trait CallsTools
     }
 
     /**
+     * The request a dispatch runs under. The deprecated tools-array form gets
+     * the beforeToolDispatch hook of the live requests holding its tools, so
+     * it goes through the same guard; it is removed in 0.159.0.
+     *
+     * @param  StructuredRequest|TextRequest|array<array-key, mixed>  $request
+     *
+     * @throws PrismException when live requests holding the tools carry different hooks
+     */
+    protected static function requestForDispatch(StructuredRequest|TextRequest|array $request): StructuredRequest|TextRequest
+    {
+        if (! is_array($request)) {
+            return $request;
+        }
+
+        ToolDispatchHooks::deprecateToolsArray();
+
+        return new TextRequest(
+            model: '',
+            tools: array_values($request),
+            toolDispatchHook: ToolDispatchHooks::for($request),
+        );
+    }
+
+    /**
      * Put one call to the request's beforeToolDispatch hook, in this process.
      *
      * Returns null to dispatch, or the veto text. A call core would not
@@ -1040,6 +1077,11 @@ trait CallsTools
      */
     protected static function vetoedToolExecution(ToolCall $toolCall, string $reason, string $messageId): array
     {
+        // A blank refusal would read to the model as an empty success.
+        if (trim($reason) === '') {
+            $reason = 'The tool call was refused.';
+        }
+
         $toolResult = new ToolResult(
             toolCallId: $toolCall->id,
             toolName: $toolCall->name,
@@ -1065,6 +1107,11 @@ trait CallsTools
     }
 
     /**
+     * INTERNAL and UNGUARDED: runs a tool call without asking the
+     * beforeToolDispatch hook. Every caller in this trait asks the hook first
+     * ({@see self::guardToolDispatch()}); a handler must dispatch through the
+     * callTools* entry points, never through this method.
+     *
      * @param  Tool[]  $tools
      * @return array{toolResult: ToolResult, events: array<int, ToolResultEvent|ArtifactEvent>, durationMs: float, failed: bool, failure: ?string}
      */

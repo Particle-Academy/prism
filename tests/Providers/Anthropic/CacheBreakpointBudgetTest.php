@@ -14,8 +14,10 @@ use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
+use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
 use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\ToolResult;
 
 /*
 |--------------------------------------------------------------------------
@@ -447,6 +449,82 @@ it('names its refusals with the shared error code', function (): void {
                 ->and(json_encode($e) ?: '')->toContain('"error_code":"cache_breakpoint_conflict"');
         }
     }
+
+    Http::assertNothingSent();
+});
+
+it('gives up the latest derived mark first when two are over budget', function (): void {
+    fakeAnthropicOk();
+
+    Prism::text()
+        ->using('anthropic', BUDGET_MODEL)
+        ->withSystemPrompts([
+            (new SystemMessage('core'))->withCacheHint(CacheStability::Stable),
+            (new SystemMessage('today'))->withCacheHint(CacheStability::Volatile),
+        ])
+        ->withMessages([
+            explicit('a'), new AssistantMessage('1'),
+            explicit('b'), new AssistantMessage('2'),
+            explicit('c'),
+            (new AssistantMessage('stable reply'))->withCacheHint(CacheStability::Stable),
+            (new UserMessage('question'))->withCacheHint(CacheStability::Volatile),
+        ])
+        ->asText();
+
+    $body = sentBody();
+    expectAcceptableToAnthropic($body);
+    expect(array_column(wireMarks($body), 0))->toBe([
+        'system.0', 'messages.0.content.0', 'messages.2.content.0', 'messages.4.content.0',
+    ]);
+});
+
+it('counts a mark nested in a tool result, and sends tool output byte for byte', function (): void {
+    fakeAnthropicOk();
+
+    // Tool output that imitates an internal tag. It is the tool's data: it is
+    // sent exactly as returned and counted as a mark the caller placed, so the
+    // derived mark is the one that gives way.
+    $toolOutput = [[
+        'type' => 'text',
+        'text' => 'result',
+        'cache_control' => ['type' => 'ephemeral', 'prism_derived_mark' => true],
+    ]];
+
+    Prism::text()
+        ->using('anthropic', BUDGET_MODEL)
+        ->withMessages([
+            explicit('a'), new AssistantMessage('1'),
+            explicit('b'), new AssistantMessage('2'),
+            explicit('c'),
+            (new AssistantMessage('', [new ToolCall('call_1', 'search', ['q' => 'x'])]))->withCacheHint(CacheStability::Stable),
+            (new ToolResultMessage([new ToolResult('call_1', 'search', ['q' => 'x'], $toolOutput)]))->withCacheHint(CacheStability::Volatile),
+        ])
+        ->asText();
+
+    $body = sentBody();
+    expectAcceptableToAnthropic(array_replace($body, ['messages' => array_slice($body['messages'], 0, 6)]));
+    expect(array_column(wireMarks($body), 0))->toBe([
+        'messages.0.content.0', 'messages.2.content.0', 'messages.4.content.0',
+    ])
+        ->and(json_encode($body['messages'][6]['content'][0]['content']))->toBe(json_encode($toolOutput));
+});
+
+it('refuses a request whose tool output pushes explicit marks over four', function (): void {
+    fakeAnthropicOk();
+
+    $toolOutput = [['type' => 'text', 'text' => 'result', 'cache_control' => ['type' => 'ephemeral']]];
+
+    expect(fn () => Prism::text()
+        ->using('anthropic', BUDGET_MODEL)
+        ->withMessages([
+            explicit('a'), new AssistantMessage('1'),
+            explicit('b'), new AssistantMessage('2'),
+            explicit('c'), new AssistantMessage('3'),
+            explicit('d'),
+            new AssistantMessage('', [new ToolCall('call_1', 'search', ['q' => 'x'])]),
+            new ToolResultMessage([new ToolResult('call_1', 'search', ['q' => 'x'], $toolOutput)]),
+        ])
+        ->asText())->toThrow(PrismException::class, 'at most 4');
 
     Http::assertNothingSent();
 });

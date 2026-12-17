@@ -210,3 +210,36 @@ it('names each refusal with the shared error code', function (array $messages, s
     'followed by user' => [[new UserMessage('q'), new SystemMessage('c'), new UserMessage('r')], 'claude-opus-5-5', 'misplaced_system_message'],
     'empty' => [[new UserMessage('q'), new SystemMessage('')], 'claude-opus-5-5', 'invalid_system_message'],
 ]);
+
+it('accepts a system message after an assistant turn that ends in a server tool call', function (): void {
+    fakeConversationOk();
+
+    sendConversation([
+        new UserMessage('question'),
+        new AssistantMessage('', additionalContent: ['provider_tool_calls' => [
+            ['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => '{"query":"x"}'],
+        ]]),
+        new SystemMessage('context'),
+    ]);
+
+    [$body] = sentConversation();
+
+    expect(array_column($body['messages'], 'role'))->toBe(['user', 'assistant', 'system'])
+        ->and($body['messages'][1]['content'][0]['type'])->toBe('server_tool_use');
+});
+
+it('refuses a system message after an assistant turn whose server tool call is not last', function (): void {
+    fakeConversationOk();
+
+    expect(fn () => sendConversation([
+        new UserMessage('question'),
+        new AssistantMessage('done', additionalContent: ['provider_tool_calls' => [
+            ['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => '{"query":"x"}'],
+        ], 'provider_tool_results' => [
+            ['type' => 'web_search_tool_result', 'tool_use_id' => 'srvtoolu_1', 'content' => []],
+        ]]),
+        new SystemMessage('context'),
+    ]))->toThrow(PrismException::class);
+
+    Http::assertNothingSent();
+});

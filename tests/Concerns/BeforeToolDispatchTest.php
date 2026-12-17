@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Concerns;
 
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Prism\Prism\Events\Telemetry\ToolInvoked;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
+use Prism\Prism\Streaming\Events\ToolResultEvent;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -172,17 +175,49 @@ it('does not dispatch a vetoed call on a stream', function (): void {
         ->push($sse($toolUse), 200, ['Content-Type' => 'text/event-stream'])
         ->push($sse($done), 200, ['Content-Type' => 'text/event-stream'])]);
     $ran = [];
+    $results = [];
 
     foreach (Prism::text()->using('anthropic', 'claude-opus-5-5')->withPrompt('go')
         ->withTools([recordingTool('search', $ran)])->withMaxSteps(3)
         ->beforeToolDispatch(fn (ToolDispatch $dispatch): string => 'refused')
-        ->asStream() as $ignored) {
-        // Drain.
+        ->asStream() as $event) {
+        if ($event instanceof ToolResultEvent) {
+            $results[] = [$event->toolResult->toolCallId, $event->success, $event->error];
+        }
     }
 
     expect($ran)->toBe([])
-        ->and(sentToolResults())->toBe(['t1' => 'refused']);
+        ->and(sentToolResults())->toBe(['t1' => 'refused'])
+        ->and($results)->toBe([['t1', false, 'refused']]);
 });
+
+it('reports a vetoed call to telemetry as failed, of kind vetoed', function (): void {
+    config()->set('prism.telemetry.enabled', true);
+    Event::fake([ToolInvoked::class]);
+    fakeAnthropicSequence([anthropicToolUse([['id' => 't1', 'name' => 'search', 'input' => ['q' => 'a']]]), anthropicDone()]);
+    $ran = [];
+
+    Prism::text()->using('anthropic', 'claude-opus-5-5')->withPrompt('go')
+        ->withTools([recordingTool('search', $ran)])->withMaxSteps(3)
+        ->beforeToolDispatch(fn (): string => 'refused by policy')->asText();
+
+    expect($ran)->toBe([]);
+    Event::assertDispatched(ToolInvoked::class, fn (ToolInvoked $event): bool => $event->toolCallId === 't1'
+        && $event->failed
+        && $event->failure === 'vetoed');
+});
+
+it('never answers a blank refusal with an empty result', function (string $blank): void {
+    fakeAnthropicSequence([anthropicToolUse([['id' => 't1', 'name' => 'search', 'input' => ['q' => 'a']]]), anthropicDone()]);
+    $ran = [];
+
+    Prism::text()->using('anthropic', 'claude-opus-5-5')->withPrompt('go')
+        ->withTools([recordingTool('search', $ran)])->withMaxSteps(3)
+        ->beforeToolDispatch(fn (): string => $blank)->asText();
+
+    expect($ran)->toBe([])
+        ->and(sentToolResults())->toBe(['t1' => 'The tool call was refused.']);
+})->with(['empty' => '', 'whitespace' => "  \n"]);
 
 it('dispatches nothing and sends nothing more when the hook throws', function (): void {
     fakeAnthropicSequence([anthropicToolUse([['id' => 't1', 'name' => 'search', 'input' => ['q' => 'a']]]), anthropicDone()]);

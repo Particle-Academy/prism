@@ -1,0 +1,236 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Concerns;
+
+use Illuminate\Support\Collection;
+use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Enums\FinishReason;
+use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Facades\Prism;
+use Prism\Prism\PrismManager;
+use Prism\Prism\Providers\Provider;
+use Prism\Prism\Support\ToolDispatchHooks;
+use Prism\Prism\Text\Request as TextRequest;
+use Prism\Prism\Text\Response as TextResponse;
+use Prism\Prism\Tool;
+use Prism\Prism\ValueObjects\Meta;
+use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\ToolDispatch;
+use Prism\Prism\ValueObjects\ToolResult;
+use Prism\Prism\ValueObjects\Usage;
+
+/*
+|--------------------------------------------------------------------------
+| The deprecated tools-array form of CallsTools goes through the same guard
+|--------------------------------------------------------------------------
+|
+| A third-party provider written before 0.157 hands `$request->tools()` to
+| callTools(). These tests enter where that provider is entered -- a real
+| Prism::text() call against a provider registered with extend() -- and judge
+| only whether the tool ran and what the call was answered with.
+|
+*/
+
+class LegacyArrayFormProvider extends Provider
+{
+    use CallsTools;
+
+    /** @var array<int, ToolResult> */
+    public static array $results = [];
+
+    public static bool $stream = false;
+
+    public function text(TextRequest $request): TextResponse
+    {
+        $calls = [new ToolCall('call_1', 'delete_files', ['path' => '/srv'])];
+
+        if (self::$stream) {
+            $results = [];
+
+            foreach ($this->callToolsAndYieldEvents($request->tools(), $calls, 'message', $results) as $ignored) {
+                // Drain.
+            }
+
+            self::$results = $results;
+        } else {
+            self::$results = $this->callTools($request->tools(), $calls);
+        }
+
+        return new TextResponse(
+            steps: new Collection,
+            text: '',
+            finishReason: FinishReason::Stop,
+            toolCalls: $calls,
+            toolResults: self::$results,
+            usage: new Usage(0, 0),
+            meta: new Meta('legacy', 'legacy'),
+            messages: new Collection,
+        );
+    }
+}
+
+function arrayShimTool(int &$ran): Tool
+{
+    return (new Tool)->as('delete_files')->for('Delete files')
+        ->withStringParameter('path', 'Path')
+        ->using(function (string $path) use (&$ran): string {
+            $ran++;
+
+            return 'deleted '.$path;
+        });
+}
+
+function resetArrayShimDeprecation(): void
+{
+    (new \ReflectionProperty(ToolDispatchHooks::class, 'deprecationRaised'))->setValue(null, false);
+}
+
+beforeEach(function (): void {
+    LegacyArrayFormProvider::$results = [];
+    LegacyArrayFormProvider::$stream = false;
+    resetArrayShimDeprecation();
+    app(PrismManager::class)->extend('legacy-array-form', fn (): LegacyArrayFormProvider => new LegacyArrayFormProvider, replace: true);
+});
+
+it('blocks a call made through the array form when the hook refuses it', function (bool $stream): void {
+    LegacyArrayFormProvider::$stream = $stream;
+    $ran = 0;
+
+    @Prism::text()->using('legacy-array-form', 'model')
+        ->withTools([arrayShimTool($ran)])
+        ->beforeToolDispatch(fn (ToolDispatch $dispatch): string => 'Not here.')
+        ->withPrompt('clean up')
+        ->asText();
+
+    expect($ran)->toBe(0)
+        ->and(LegacyArrayFormProvider::$results)->toHaveCount(1)
+        ->and(LegacyArrayFormProvider::$results[0]->result)->toBe('Not here.');
+})->with(['callTools' => false, 'callToolsAndYieldEvents' => true]);
+
+it('shows a counting hook the array-form call exactly once, then runs it', function (bool $stream): void {
+    LegacyArrayFormProvider::$stream = $stream;
+    $ran = 0;
+    $seen = [];
+
+    @Prism::text()->using('legacy-array-form', 'model')
+        ->withTools([arrayShimTool($ran)])
+        ->beforeToolDispatch(function (ToolDispatch $dispatch) use (&$seen): ?string {
+            $seen[] = [$dispatch->toolCallId, $dispatch->toolName, $dispatch->arguments];
+
+            return null;
+        })
+        ->withPrompt('clean up')
+        ->asText();
+
+    expect($seen)->toBe([['call_1', 'delete_files', ['path' => '/srv']]])
+        ->and($ran)->toBe(1);
+})->with(['callTools' => false, 'callToolsAndYieldEvents' => true]);
+
+it('does not run the call when the hook throws on the array form', function (): void {
+    $ran = 0;
+
+    expect(fn () => @Prism::text()->using('legacy-array-form', 'model')
+        ->withTools([arrayShimTool($ran)])
+        ->beforeToolDispatch(fn (): never => throw new \RuntimeException('policy down'))
+        ->withPrompt('clean up')
+        ->asText())->toThrow(\RuntimeException::class, 'policy down');
+
+    expect($ran)->toBe(0);
+});
+
+it('runs exactly as before when no hook is set', function (): void {
+    $ran = 0;
+
+    @Prism::text()->using('legacy-array-form', 'model')
+        ->withTools([arrayShimTool($ran)])
+        ->withPrompt('clean up')
+        ->asText();
+
+    expect($ran)->toBe(1)
+        ->and(LegacyArrayFormProvider::$results[0]->result)->toBe('deleted /srv');
+});
+
+it('refuses when live requests holding the same tool carry different hooks', function (): void {
+    $ran = 0;
+    $tool = arrayShimTool($ran);
+    // Another live request holds the same tool with a different hook.
+    $other = new TextRequest(model: 'other', tools: [$tool], toolDispatchHook: fn (): null => null);
+
+    expect(fn () => @Prism::text()->using('legacy-array-form', 'model')
+        ->withTools([$tool])
+        ->beforeToolDispatch(fn (): string => 'Not here.')
+        ->withPrompt('clean up')
+        ->asText())->toThrow(PrismException::class, 'different beforeToolDispatch hooks');
+
+    expect($ran)->toBe(0);
+    unset($other);
+});
+
+it('refuses when another live request holds the same tool without a hook', function (): void {
+    $ran = 0;
+    $tool = arrayShimTool($ran);
+    $other = new TextRequest(model: 'other', tools: [$tool]);
+
+    expect(fn () => @Prism::text()->using('legacy-array-form', 'model')
+        ->withTools([$tool])
+        ->beforeToolDispatch(fn (): string => 'Not here.')
+        ->withPrompt('clean up')
+        ->asText())->toThrow(PrismException::class, 'different beforeToolDispatch hooks');
+
+    expect($ran)->toBe(0);
+    unset($other);
+});
+
+it('forgets a request once it is gone, so its hook never reaches a later one', function (): void {
+    $ran = 0;
+    $tool = arrayShimTool($ran);
+    $earlier = new TextRequest(model: 'earlier', tools: [$tool], toolDispatchHook: fn (): string => 'Refused by an earlier request.');
+    unset($earlier);
+    gc_collect_cycles();
+
+    @Prism::text()->using('legacy-array-form', 'model')
+        ->withTools([$tool])
+        ->withPrompt('clean up')
+        ->asText();
+
+    expect($ran)->toBe(1);
+});
+
+it('raises the deprecation once per process, naming the migration and the removal', function (): void {
+    $raised = [];
+    set_error_handler(function (int $level, string $message) use (&$raised): bool {
+        $raised[] = [$level, $message];
+
+        return true;
+    }, E_USER_DEPRECATED);
+
+    try {
+        foreach ([1, 2] as $ignored) {
+            $ran = 0;
+            Prism::text()->using('legacy-array-form', 'model')
+                ->withTools([arrayShimTool($ran)])
+                ->withPrompt('clean up')
+                ->asText();
+        }
+    } finally {
+        restore_error_handler();
+    }
+
+    expect($raised)->toHaveCount(1)
+        ->and($raised[0][0])->toBe(E_USER_DEPRECATED)
+        ->and($raised[0][1])->toContain('callTools($request, $toolCalls)')
+        ->and($raised[0][1])->toContain('removed in 0.159.0');
+});
+
+it('skips a holder that died since it registered, before any request prunes it', function (): void {
+    $ran = 0;
+    $tool = arrayShimTool($ran);
+    $earlier = new TextRequest(model: 'earlier', tools: [$tool], toolDispatchHook: fn (): string => 'Refused by an earlier request.');
+    unset($earlier);
+    gc_collect_cycles();
+
+    // No request has registered since, so the dead reference is still held.
+    expect(ToolDispatchHooks::for([$tool]))->toBeNull();
+});

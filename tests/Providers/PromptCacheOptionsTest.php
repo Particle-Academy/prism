@@ -113,6 +113,27 @@ describe('OpenAI', function (): void {
             ->and($response->usage->promptTokens)->toBe(10);
     });
 
+    it('sends prompt_cache_key and retention on a Chat Completions stream', function (): void {
+        config()->set('prism.providers.openai.api_format', 'chat_completions');
+        Http::preventStrayRequests();
+        Http::fake(['api.openai.com/*' => Http::response(
+            'data: '.json_encode(['id' => 'c', 'object' => 'chat.completion.chunk', 'model' => 'gpt-5.5', 'choices' => [['index' => 0, 'delta' => ['content' => 'ok'], 'finish_reason' => 'stop']]])."\n\n"
+            .'data: '.json_encode(['id' => 'c', 'object' => 'chat.completion.chunk', 'model' => 'gpt-5.5', 'choices' => [], 'usage' => ['prompt_tokens' => 1, 'completion_tokens' => 1]])."\n\ndata: [DONE]\n\n",
+            200,
+            ['Content-Type' => 'text/event-stream'],
+        )]);
+
+        foreach (Prism::text()->using(Provider::OpenAI, 'gpt-5.5')->withPrompt('hi')
+            ->withProviderOptions(['prompt_cache_key' => 'tenant-7', 'prompt_cache_retention' => '24h'])->asStream() as $ignored) {
+            // Drain.
+        }
+
+        $body = onlyBody();
+        expect($body['stream'])->toBeTrue()
+            ->and($body['prompt_cache_key'])->toBe('tenant-7')
+            ->and($body['prompt_cache_retention'])->toBe('24h');
+    });
+
     it('sends neither field when unset', function (): void {
         config()->set('prism.providers.openai.api_format', 'responses');
         Http::preventStrayRequests();

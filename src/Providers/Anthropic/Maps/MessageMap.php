@@ -33,14 +33,6 @@ class MessageMap
     use NormalizesCacheControl;
 
     /**
-     * Private marker on a mark this map DERIVED from a stability hint. It
-     * never leaves this class: {@see self::extractDerivedMarks()} strips it
-     * and reports where it was, so the breakpoint budget knows which marks it
-     * may give up.
-     */
-    protected const DERIVED = 'prism_derived_mark';
-
-    /**
      * @param  array<int, Message>  $messages
      * @param  array<string, mixed>  $requestProviderOptions
      * @param  string|null  $model  the request's model; a SystemMessage in
@@ -68,10 +60,16 @@ class MessageMap
 
         // Cache hints are placed before empty assistant turns are dropped: the
         // hint reads a message's position, and dropping first would shift it.
-        $mappedMessages = self::withoutEmptyAssistantMessages(self::applyCacheHints($messages, array_map(
+        $hinted = self::applyCacheHints($messages, array_map(
             fn (Message $message): array => self::mapMessage($message, $requestProviderOptions),
             $messages
-        )));
+        ), $breakpoint);
+
+        // Where the hint's mark landed is known HERE, out of band. Nothing in
+        // the payload marks it, so no content -- tool output included -- can
+        // pass for a mark Prism placed, and nothing in the payload is rewritten.
+        $derivedPath = $breakpoint === null ? null : self::derivedMarkPath($hinted, $breakpoint);
+        $mappedMessages = self::withoutEmptyAssistantMessages($hinted);
 
         if (isset($requestProviderOptions['tool_result_cache_type'])) {
             $lastToolResultIndex = null;
@@ -87,10 +85,16 @@ class MessageMap
 
             if ($lastToolResultIndex !== null) {
                 $lastContent = &$mappedMessages[$lastToolResultIndex]['content'];
-                $lastContent[count($lastContent) - 1]['cache_control'] = [
+                $lastBlock = count($lastContent) - 1;
+                $lastContent[$lastBlock]['cache_control'] = [
                     'type' => $requestProviderOptions['tool_result_cache_type'],
                 ];
                 unset($lastContent);
+
+                // An explicit option that lands on the hinted block replaces it.
+                if ($derivedPath === $lastToolResultIndex.'.content.'.$lastBlock) {
+                    $derivedPath = null;
+                }
             }
         }
 
@@ -98,7 +102,7 @@ class MessageMap
         // what a system message follows.
         self::assertSystemMessagePlacement($mappedMessages);
 
-        return self::extractDerivedMarks($mappedMessages);
+        return [$mappedMessages, $derivedPath === null ? [] : [$derivedPath]];
     }
 
     /**
@@ -172,7 +176,7 @@ class MessageMap
                 ));
             }
 
-            if ($message->content === '') {
+            if (trim($message->content) === '') {
                 throw PrismException::coded('invalid_system_message', "Anthropic: the SystemMessage at position {$index} has no content.");
             }
 
@@ -251,37 +255,31 @@ class MessageMap
     }
 
     /**
-     * Strip the private derived tag from every mark and report where it was.
+     * The path, relative to `messages` AFTER empty assistant turns are
+     * dropped, of the mark the stability hint placed on message $breakpoint.
      *
-     * @param  array<int, array<string, mixed>>  $blocks
-     * @return array{0: array<int, mixed>, 1: list<string>}
+     * @param  array<int, array<string, mixed>>  $hinted  the mapped messages before the drop
      */
-    protected static function extractDerivedMarks(array $blocks): array
+    protected static function derivedMarkPath(array $hinted, int $breakpoint): ?string
     {
-        $paths = [];
+        $block = null;
 
-        $walk = function (array &$node, string $path) use (&$walk, &$paths): void {
-            if (is_array($node['cache_control'] ?? null) && array_key_exists(self::DERIVED, $node['cache_control'])) {
-                unset($node['cache_control'][self::DERIVED]);
-                $paths[] = $path;
+        foreach ($hinted[$breakpoint]['content'] ?? [] as $index => $candidate) {
+            if (is_array($candidate) && isset($candidate['cache_control'])) {
+                $block = $index;
             }
-
-            foreach ($node as $key => &$child) {
-                if (is_array($child) && $key !== 'cache_control') {
-                    $walk($child, $path === '' ? (string) $key : $path.'.'.$key);
-                }
-            }
-
-            unset($child);
-        };
-
-        foreach ($blocks as $index => &$block) {
-            $walk($block, (string) $index);
         }
 
-        unset($block);
+        if ($block === null) {
+            return null;
+        }
 
-        return [$blocks, $paths];
+        $kept = count(array_filter(
+            array_slice($hinted, 0, $breakpoint),
+            fn (array $message): bool => $message['role'] !== 'assistant' || $message['content'] !== []
+        ));
+
+        return $kept.'.content.'.$block;
     }
 
     /**
@@ -490,13 +488,17 @@ class MessageMap
      *
      * @param  array<int, Message>  $messages
      * @param  array<int, array<string, mixed>>  $mapped
+     *
+     * @param-out int|null  $placed  the index of the message the hint marked, if it marked one
+     *
      * @return array<int, array<string, mixed>>
      */
-    protected static function applyCacheHints(array $messages, array $mapped): array
+    protected static function applyCacheHints(array $messages, array $mapped, ?int &$placed = null): array
     {
         $messages = array_values($messages);
         $mapped = array_values($mapped);
         $breakpoint = null;
+        $placed = null;
 
         foreach ($messages as $index => $message) {
             if (! $message instanceof DeclaresCacheStability) {
@@ -531,8 +533,9 @@ class MessageMap
 
         $mapped[$breakpoint]['content'] = self::cacheFinalContentBlock(
             $mapped[$breakpoint]['content'],
-            Arr::whereNotNull(['type' => 'ephemeral', 'ttl' => $ttl, self::DERIVED => true]),
+            Arr::whereNotNull(['type' => 'ephemeral', 'ttl' => $ttl]),
         );
+        $placed = $breakpoint;
 
         return $mapped;
     }

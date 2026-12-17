@@ -520,6 +520,16 @@ Prism::text()
 
 Any other return value is refused with a `PrismException`. The check runs in your process for every call: sequential calls, every call of a concurrent group before any of them starts, and approved calls on resume, on text, structured and streamed requests. It doesn't run for a call Prism wouldn't run anyway, such as a call to an unknown tool, a call with unreadable arguments, or a call waiting for approval. `Prism::structured()` requests take the same method.
 
+### Custom Providers
+
+A custom provider that uses the `CallsTools` concern passes the request to it, so the check applies to the calls it makes:
+
+```php
+$results = $this->callTools($request, $toolCalls);
+```
+
+Passing an array of tools instead, as in `$this->callTools($request->tools(), $toolCalls)`, is deprecated and will be removed in 0.159.0. Until then the array form raises one `E_USER_DEPRECATED` notice per process and applies the check of the request the tools came from. If those tools belong to more than one live request with different checks, the call throws a `PrismException` with the error code `ambiguous_tool_dispatch_hook`.
+
 ## Using Laravel MCP Tools
 
 Install the optional dependency first with `composer require laravel/mcp`. It is not a production dependency of Prism core.

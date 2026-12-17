@@ -20,14 +20,21 @@ class ChatCompletionsUsageMap
      */
     public static function map(array $usage): Usage
     {
-        $cacheRead = (int) data_get($usage, 'prompt_tokens_details.cached_tokens', 0);
-        $cacheWrite = data_get($usage, 'prompt_tokens_details.cache_write_tokens');
+        // A count the provider reports is never negative; anything that is not
+        // a non-negative number is read as absent rather than trusted.
+        $cacheRead = static::count(data_get($usage, 'prompt_tokens_details.cached_tokens')) ?? 0;
+        $cacheWrite = static::count(data_get($usage, 'prompt_tokens_details.cache_write_tokens'));
 
         return new Usage(
-            promptTokens: max(0, (int) data_get($usage, 'prompt_tokens', 0) - $cacheRead - (int) $cacheWrite),
-            completionTokens: (int) data_get($usage, 'completion_tokens', 0),
-            cacheWriteInputTokens: $cacheWrite === null ? null : (int) $cacheWrite,
+            promptTokens: max(0, (static::count(data_get($usage, 'prompt_tokens')) ?? 0) - $cacheRead - ($cacheWrite ?? 0)),
+            completionTokens: static::count(data_get($usage, 'completion_tokens')) ?? 0,
+            cacheWriteInputTokens: $cacheWrite,
             cacheReadInputTokens: $cacheRead ?: null,
         );
+    }
+
+    protected static function count(mixed $value): ?int
+    {
+        return is_numeric($value) ? max(0, (int) $value) : null;
     }
 }

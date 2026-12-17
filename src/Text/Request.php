@@ -12,6 +12,7 @@ use Prism\Prism\Contracts\Message;
 use Prism\Prism\Contracts\PrismRequest;
 use Prism\Prism\Enums\ToolChoice;
 use Prism\Prism\Support\ReplayableMessages;
+use Prism\Prism\Support\ToolDispatchHooks;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
 use Prism\Prism\ValueObjects\ProviderTool;
@@ -50,6 +51,8 @@ class Request implements PrismRequest
         ?bool $reasoningEnabled = null,
         protected ?Closure $toolDispatchHook = null,
     ) {
+        // The deprecated tools-array form of CallsTools finds the hook through the tools.
+        ToolDispatchHooks::register($this, $tools);
         $this->providerOptions = $providerOptions;
         $this->reasoningEnabled = $reasoningEnabled;
     }
