@@ -373,7 +373,9 @@ class MessageMap
     /**
      * Server and MCP tool results replayed from a stored assistant turn are
      * tool output too, including a mark on the result block itself: it came
-     * with the stored content, not through the request's cache API. Runs
+     * with the stored content, not through the request's cache API. Every
+     * other replayed block loses a block-level mark for the same reason (in
+     * one run, step 1's reply is replayed into step 2). Runs before the
      * caller's own mark is applied, so that mark is kept.
      *
      * @param  array<int, mixed>  $blocks
@@ -393,6 +395,15 @@ class MessageMap
                 continue;
             }
             if (! str_ends_with($type, '_tool_result')) {
+                // A block-level mark on replayed content came from upstream,
+                // never from the caller: only the caller's cacheType, applied
+                // after this, places a breakpoint. Only the key goes; a
+                // thinking block's signature and every other field are sent
+                // as stored, and a tool call's input is data, left as it ran.
+                if (array_key_exists('cache_control', $block)) {
+                    unset($blocks[$index]['cache_control']);
+                }
+
                 continue;
             }
 
