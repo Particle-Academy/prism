@@ -10,6 +10,7 @@ use Prism\Prism\Enums\StructuredMode;
 use Prism\Prism\Providers\OpenAI\Support\StructuredModeResolver;
 use Prism\Prism\Providers\Support\PromptCacheOptions;
 use Prism\Prism\Structured\Request as StructuredRequest;
+use Prism\Prism\Support\ProviderTools;
 use Prism\Prism\Support\RequestPayloadProjection;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
@@ -175,7 +176,7 @@ class RequestPayloadMap
         $providerTools = array_map(
             fn (ProviderTool $tool): array => [
                 'type' => $tool->type,
-                ...$tool->options,
+                ...ProviderTools::options($tool, ['type']),
             ],
             $request->providerTools()
         );
@@ -193,6 +194,8 @@ class RequestPayloadMap
      */
     public static function chatText(TextRequest $request): array
     {
+        ProviderTools::refuseUnsupported($request, 'OpenAI Chat Completions');
+
         return Arr::whereNotNull([
             'model' => $request->model(),
             'messages' => (new ChatCompletionsMessageMap($request->messages(), $request->systemPrompts()))(),
@@ -211,6 +214,8 @@ class RequestPayloadMap
     /** @return array<string, mixed> */
     public static function chatStructured(StructuredRequest $request): array
     {
+        ProviderTools::refuseUnsupported($request, 'OpenAI Chat Completions');
+
         return array_merge([
             'model' => $request->model(),
             'messages' => (new ChatCompletionsMessageMap($request->messages(), $request->systemPrompts()))(),
@@ -229,6 +234,8 @@ class RequestPayloadMap
     /** @return array<string, mixed> */
     public static function chatStream(TextRequest $request): array
     {
+        ProviderTools::refuseUnsupported($request, 'OpenAI Chat Completions');
+
         return array_merge([
             'stream' => true,
             'model' => $request->model(),

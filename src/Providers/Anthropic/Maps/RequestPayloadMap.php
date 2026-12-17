@@ -12,6 +12,7 @@ use Prism\Prism\Providers\Anthropic\Handlers\StructuredStrategies\NativeOutputFo
 use Prism\Prism\Providers\Anthropic\Handlers\StructuredStrategies\ToolStructuredStrategy;
 use Prism\Prism\Providers\Anthropic\Support\CacheBreakpointBudget;
 use Prism\Prism\Structured\Request as StructuredRequest;
+use Prism\Prism\Support\ProviderTools;
 use Prism\Prism\Support\RequestPayloadProjection;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\ValueObjects\DroppedCacheMark;
@@ -174,7 +175,7 @@ class RequestPayloadMap
             fn (ProviderTool $tool): array => [
                 'type' => $tool->type,
                 'name' => $tool->name,
-                ...$tool->options,
+                ...ProviderTools::options($tool, ['type', 'name']),
             ],
             $request->providerTools()
         );

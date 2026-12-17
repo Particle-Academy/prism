@@ -15,6 +15,7 @@ use Prism\Prism\Providers\Z\Handlers\Stream;
 use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
+use Prism\Prism\Support\ProviderTools;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response;
 
@@ -33,6 +34,8 @@ class Z extends Provider
     #[\Override]
     public function text(TextRequest $request): Response
     {
+        ProviderTools::refuseUnsupported($request, 'Z');
+
         $handler = new Handlers\Text(
             $this->client($request->clientOptions(), $request->clientRetry())
         );
@@ -43,6 +46,8 @@ class Z extends Provider
     #[\Override]
     public function structured(StructuredRequest $request): StructuredResponse
     {
+        ProviderTools::refuseUnsupported($request, 'Z');
+
         $handler = new Handlers\Structured(
             $this->client($request->clientOptions(), $request->clientRetry())
         );
@@ -57,6 +62,8 @@ class Z extends Provider
      */
     public function stream(TextRequest $request): Generator
     {
+        ProviderTools::refuseUnsupported($request, 'Z');
+
         $handler = new Stream($this->client(
             $request->clientOptions(),
             $request->clientRetry()
