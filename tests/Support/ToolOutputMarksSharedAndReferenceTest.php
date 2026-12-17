@@ -107,14 +107,18 @@ it('refuses a shared DAG whose JSON would be too large, quickly and before anyth
     $start = microtime(true);
 
     expect(fn (): ToolResult => ToolOutputMarks::fromResult(new ToolResult('call_1', 'search', [], $output)))
-        ->toThrow(fn (PrismException $e) => expect($e->errorCode())->toBe('invalid_tool_output'));
+        ->toThrow(function (PrismException $e): void {
+            expect($e->errorCode())->toBe('invalid_tool_output');
+        });
 
     expect(microtime(true) - $start)->toBeLessThan(5.0);
 })->with(['stdClass', 'ArrayObject', 'array']);
 
 it('refuses the same DAG on the wire path too', function (): void {
     expect(fn (): mixed => ToolOutputMarks::forWire(new ToolResult('call_1', 'search', [], ['root' => sharedObjectDag(30)])))
-        ->toThrow(fn (PrismException $e) => expect($e->errorCode())->toBe('invalid_tool_output'));
+        ->toThrow(function (PrismException $e): void {
+            expect($e->errorCode())->toBe('invalid_tool_output');
+        });
 });
 
 it('starts every read with a fresh memo', function (): void {
@@ -175,7 +179,9 @@ it('still returns plain output with no reference and no mark as it is', function
 
 it('refuses INF or NAN anywhere in the output, before anything is sent', function (mixed $output): void {
     expect(fn (): ToolResult => ToolOutputMarks::fromResult(new ToolResult('call_1', 'search', [], $output)))
-        ->toThrow(fn (PrismException $e) => expect($e->errorCode())->toBe('invalid_tool_output'));
+        ->toThrow(function (PrismException $e): void {
+            expect($e->errorCode())->toBe('invalid_tool_output');
+        });
 })->with([
     'plain array' => fn (): array => ['a' => [1.5, NAN]],
     'ArrayObject' => fn (): array => ['bag' => new ArrayObject(['bad' => INF])],
@@ -284,3 +290,151 @@ it('refuses output that refers to itself with the same message as too deep', fun
                 ->and($e->getMessage())->toBe('Prism: tool output nests deeper than 480 levels, or refers to itself, so it cannot be sent.');
         });
 });
+
+/** $value inside $levels nested single-key arrays. */
+function nestedAround(mixed $value, int $levels): array
+{
+    for ($level = 0; $level < $levels; $level++) {
+        $value = ['n' => $value];
+    }
+
+    return $value;
+}
+
+it('refuses a shared node met shallow first and then where it would nest too deep', function (): void {
+    // 100 levels of its own: fine near the top, past the cap under 470 more.
+    $shared = (object) nestedAround('leaf', 99);
+
+    expect(fn (): ToolResult => ToolOutputMarks::fromResult(new ToolResult('call_1', 'search', [], ['first' => $shared, 'second' => nestedAround($shared, 470)])))
+        ->toThrow(function (PrismException $e): void {
+            expect($e->errorCode())->toBe('invalid_tool_output')
+                ->and($e->getMessage())->toBe('Prism: tool output nests deeper than 480 levels, or refers to itself, so it cannot be sent.');
+        });
+});
+
+it('sends a reused shared node reaching level 480 and refuses one reaching 481', function (int $chain, bool $sent): void {
+    // The top-level array is level 1; the chain takes levels 2..chain+1; the
+    // node (an object plus 99 arrays, 100 levels) then reaches chain+101.
+    $shared = (object) ['n' => nestedAround('leaf', 99)];
+    $output = ['first' => $shared, 'second' => nestedAround($shared, $chain)];
+    $read = fn (): ToolResult => ToolOutputMarks::fromResult(new ToolResult('call_1', 'search', [], $output));
+
+    if ($sent) {
+        expect(json_encode($read()->result, 0, 512))->toBe(json_encode($output, 0, 512));
+
+        return;
+    }
+
+    expect($read)->toThrow(function (PrismException $e): void {
+        expect($e->errorCode())->toBe('invalid_tool_output')
+            ->and($e->getMessage())->toBe('Prism: tool output nests deeper than 480 levels, or refers to itself, so it cannot be sent.');
+    });
+})->with(['level 480' => [379, true], 'level 481' => [380, false]]);
+
+it('sends a shared node met shallow first and then deep, while it still fits', function (): void {
+    // Top-level array (1), 'second' chain, then the node's own 100 levels: 480 in all.
+    $shared = (object) nestedAround('leaf', 99);
+    $output = ['first' => $shared, 'second' => nestedAround($shared, 379)];
+
+    $got = ToolOutputMarks::fromResult(new ToolResult('call_1', 'search', [], $output));
+
+    expect(json_encode($got->result, 0, 512))->toBe(json_encode($output, 0, 512));
+});
+
+it('refuses chained shared nodes whose combined nesting is too deep', function (): void {
+    $node = (object) ['leaf' => true];
+    $chain = [];
+    for ($link = 0; $link < 10; $link++) {
+        $node = (object) nestedAround($node, 59);
+        $chain[] = $node;
+    }
+
+    expect(fn (): ToolResult => ToolOutputMarks::fromResult(new ToolResult('call_1', 'search', [], $chain)))
+        ->toThrow(function (PrismException $e): void {
+            expect($e->errorCode())->toBe('invalid_tool_output');
+        });
+});
+
+it('counts and bounds an ArrayObject read by its own properties or around a wrapped object', function (string $shape): void {
+    $dag = sharedArrayDag(26);
+    $value = match ($shape) {
+        'properties as list' => (function () use ($dag): ArrayObject {
+            $bag = new ToolOutputPropertyBag([], ArrayObject::STD_PROP_LIST);
+            $bag->dag = $dag;
+
+            return $bag;
+        })(),
+        'wrapping an object with private state' => new ArrayObject(new ToolOutputPrivateWrapped($dag)),
+    };
+
+    expect(fn (): ToolResult => ToolOutputMarks::fromResult(new ToolResult('call_1', 'search', [], ['v' => $value])))
+        ->toThrow(function (PrismException $e): void {
+            expect($e->errorCode())->toBe('invalid_tool_output');
+        });
+})->with(['properties as list', 'wrapping an object with private state']);
+
+it('reads an ArrayObject that redefines its storage the way json_encode does, and still strips its marks', function (): void {
+    $value = new ToolOutputLyingArrayObject(['real' => 1, 'cache_control' => ['type' => 'ephemeral']]);
+
+    $got = ToolOutputMarks::fromResult(new ToolResult('call_1', 'search', [], ['v' => $value]));
+
+    expect(json_encode($got->result))->toBe('{"v":{"real":1}}');
+});
+
+it('stops following report origins that loop', function (): void {
+    $lines = 0;
+    countToolOutputLines($lines);
+    $a = new \stdClass;
+    $b = new \stdClass;
+    ToolOutputMarks::derivedFrom($a, $b);
+    ToolOutputMarks::derivedFrom($b, $a);
+
+    ToolOutputMarks::reportOnce($a, 'tool_result', 'call_1', 1);
+
+    expect($lines)->toBe(1);
+});
+
+class ToolOutputPropertyBag extends ArrayObject
+{
+    public array $dag = [];
+}
+
+class ToolOutputPrivateWrapped
+{
+    private int $secret = 1;
+
+    public function __construct(public array $dag) {}
+
+    public function secret(): int
+    {
+        return $this->secret;
+    }
+}
+
+class ToolOutputLyingArrayObject extends ArrayObject
+{
+    public function getArrayCopy(): array
+    {
+        return ['clean' => 1];
+    }
+}
+
+it('leaves out a wrapped object\'s private state, as json_encode does, however large it is', function (): void {
+    $value = new ArrayObject(new ToolOutputHiddenBulk(sharedArrayDag(26)));
+
+    $got = ToolOutputMarks::fromResult(new ToolResult('call_1', 'search', [], ['v' => $value]));
+
+    expect(json_encode($got->result))->toBe('{"v":{"visible":1}}');
+});
+
+class ToolOutputHiddenBulk
+{
+    public int $visible = 1;
+
+    public function __construct(private readonly array $bulk) {}
+
+    public function bulk(): array
+    {
+        return $this->bulk;
+    }
+}

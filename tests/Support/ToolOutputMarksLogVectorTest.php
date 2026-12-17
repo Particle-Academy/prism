@@ -99,8 +99,8 @@ it('writes every line of the cross-language fixture byte for byte', function ():
 
     foreach ($fixture['vectors'] as $vector) {
         $lines = [];
-        ToolOutputMarks::report((string) hex2bin($vector['type_hex']), (string) hex2bin($vector['id_hex']), $vector['count']);
+        ToolOutputMarks::report((string) hex2bin((string) $vector['type_hex']), (string) hex2bin((string) $vector['id_hex']), $vector['count']);
 
-        expect($lines)->toBe($vector['line_hex'] === null ? [] : [(string) hex2bin($vector['line_hex'])], $vector['name']);
+        expect($lines)->toBe($vector['line_hex'] === null ? [] : [(string) hex2bin((string) $vector['line_hex'])], $vector['name']);
     }
 });

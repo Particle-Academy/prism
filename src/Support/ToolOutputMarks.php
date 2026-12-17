@@ -13,6 +13,7 @@ use JsonSerializable;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\ValueObjects\ToolResult;
 use ReflectionClass;
+use ReflectionMethod;
 use ReflectionReference;
 use SplObjectStorage;
 use stdClass;
@@ -76,6 +77,8 @@ class ToolOutputMarks
     /**
      * Records that $copy stands for $original when marks are reported. Held
      * weakly: nothing outlives the copy.
+     *
+     * @internal
      */
     public static function derivedFrom(object $copy, object $original): void
     {
@@ -188,9 +191,9 @@ class ToolOutputMarks
 
         // The frame being built is a local; $parents holds the frames above it.
         // Every level is a fresh copy, so nothing the caller holds is written.
-        /** @var array{kind: string, items: array<array-key, mixed>, keys: list<array-key>, next: int, out: array<array-key, mixed>, key: array-key|null, source: object|null, removed: int, nodes: int} $frame */
-        $frame = ['kind' => $kind, 'items' => $payload, 'keys' => array_keys($payload), 'next' => 0, 'out' => [], 'key' => null, 'source' => is_object($value) ? $value : null, 'removed' => $removed, 'nodes' => $nodes];
-        /** @var list<array{kind: string, items: array<array-key, mixed>, keys: list<array-key>, next: int, out: array<array-key, mixed>, key: array-key|null, source: object|null, removed: int, nodes: int}> $parents */
+        /** @var array{kind: string, items: array<array-key, mixed>, keys: list<array-key>, next: int, out: array<array-key, mixed>, key: array-key|null, source: object|null, removed: int, nodes: int, height: int} $frame */
+        $frame = ['kind' => $kind, 'items' => $payload, 'keys' => array_keys($payload), 'next' => 0, 'out' => [], 'key' => null, 'source' => is_object($value) ? $value : null, 'removed' => $removed, 'nodes' => $nodes, 'height' => 1];
+        /** @var list<array{kind: string, items: array<array-key, mixed>, keys: list<array-key>, next: int, out: array<array-key, mixed>, key: array-key|null, source: object|null, removed: int, nodes: int, height: int}> $parents */
         $parents = [];
 
         while (true) {
@@ -210,8 +213,16 @@ class ToolOutputMarks
                 $child = $frame['items'][$key];
 
                 if (is_object($child) && $memo->offsetExists($child)) {
-                    /** @var array{0: mixed, 1: int, 2: int} $resolved */
+                    /** @var array{0: mixed, 1: int, 2: int, 3: int} $resolved */
                     $resolved = $memo[$child];
+
+                    // The copy brings its own nesting: placed here it must
+                    // still fit under MAX_DEPTH, as a walk of it would have.
+                    if (count($parents) + 1 + $resolved[3] > self::MAX_DEPTH) {
+                        throw self::tooDeep();
+                    }
+
+                    $frame['height'] = max($frame['height'], $resolved[3] + 1);
                     $frame['out'][$key] = $resolved[0];
                     $removed += $resolved[1];
                     $nodes = self::counted($nodes + $resolved[2]);
@@ -226,21 +237,18 @@ class ToolOutputMarks
                     $frame['out'][$key] = $childPayload;
 
                     if (is_object($child)) {
-                        $memo[$child] = [$childPayload, 0, 1];
+                        $memo[$child] = [$childPayload, 0, 1, 0];
                     }
 
                     continue;
                 }
 
                 if (count($parents) + 1 >= self::MAX_DEPTH) {
-                    throw PrismException::coded('invalid_tool_output', sprintf(
-                        'Prism: tool output nests deeper than %d levels, or refers to itself, so it cannot be sent.',
-                        self::MAX_DEPTH,
-                    ));
+                    throw self::tooDeep();
                 }
 
                 $parents[] = $frame;
-                $frame = ['kind' => $childKind, 'items' => $childPayload, 'keys' => array_keys($childPayload), 'next' => 0, 'out' => [], 'key' => $key, 'source' => is_object($child) ? $child : null, 'removed' => $removed, 'nodes' => $nodes];
+                $frame = ['kind' => $childKind, 'items' => $childPayload, 'keys' => array_keys($childPayload), 'next' => 0, 'out' => [], 'key' => $key, 'source' => is_object($child) ? $child : null, 'removed' => $removed, 'nodes' => $nodes, 'height' => 1];
 
                 continue;
             }
@@ -251,7 +259,7 @@ class ToolOutputMarks
             $built = $isObject ? (object) $frame['out'] : $frame['out'];
 
             if ($frame['source'] !== null) {
-                $memo[$frame['source']] = [$built, $removed - $frame['removed'], $nodes - $frame['nodes'] + 1];
+                $memo[$frame['source']] = [$built, $removed - $frame['removed'], $nodes - $frame['nodes'] + 1, $frame['height']];
             }
 
             $parent = array_pop($parents);
@@ -260,27 +268,10 @@ class ToolOutputMarks
                 return $built;
             }
 
+            $parent['height'] = max($parent['height'], $frame['height'] + 1);
             $parent['out'][$frame['key']] = $built;
             $frame = $parent;
         }
-    }
-
-    /**
-     * $nodes, refused past MAX_NODES: output small in memory can be huge as
-     * JSON when it holds the same node many times over.
-     *
-     * @throws PrismException with code invalid_tool_output
-     */
-    protected static function counted(int $nodes): int
-    {
-        if ($nodes > self::MAX_NODES) {
-            throw PrismException::coded('invalid_tool_output', sprintf(
-                'Prism: tool output would be more than %d JSON values, so it cannot be sent.',
-                self::MAX_NODES,
-            ));
-        }
-
-        return $nodes;
     }
 
     /**
@@ -331,18 +322,6 @@ class ToolOutputMarks
         return '"'.$escaped.'"';
     }
 
-    /** The codepoint of one UTF-8 character of up to three bytes. */
-    protected static function codepoint(string $character): int
-    {
-        $bytes = array_values((array) unpack('C*', $character));
-
-        return match (count($bytes)) {
-            1 => (int) $bytes[0],
-            2 => (((int) $bytes[0] & 0x1F) << 6) | ((int) $bytes[1] & 0x3F),
-            default => (((int) $bytes[0] & 0x0F) << 12) | (((int) $bytes[1] & 0x3F) << 6) | ((int) $bytes[2] & 0x3F),
-        };
-    }
-
     /**
      * Reports marks removed from tool output once per owner and place: a
      * ToolResult, or a stored assistant turn whose server tool results are
@@ -362,7 +341,7 @@ class ToolOutputMarks
 
         // A copy made for one read (a stored turn rebuilt on every step)
         // reports as the message it was made from.
-        while (static::$origins instanceof WeakMap && isset(static::$origins[$owner])) {
+        for ($hops = 0; static::$origins instanceof WeakMap && isset(static::$origins[$owner]) && $hops < 64; $hops++) {
             $owner = static::$origins[$owner];
         }
 
@@ -376,6 +355,44 @@ class ToolOutputMarks
         $seen[$place] = true;
         static::$reported[$owner] = $seen;
         self::report($type, $toolUseId, $removed);
+    }
+
+    protected static function tooDeep(): PrismException
+    {
+        return PrismException::coded('invalid_tool_output', sprintf(
+            'Prism: tool output nests deeper than %d levels, or refers to itself, so it cannot be sent.',
+            self::MAX_DEPTH,
+        ));
+    }
+
+    /**
+     * $nodes, refused past MAX_NODES: output small in memory can be huge as
+     * JSON when it holds the same node many times over.
+     *
+     * @throws PrismException with code invalid_tool_output
+     */
+    protected static function counted(int $nodes): int
+    {
+        if ($nodes > self::MAX_NODES) {
+            throw PrismException::coded('invalid_tool_output', sprintf(
+                'Prism: tool output would be more than %d JSON values, so it cannot be sent.',
+                self::MAX_NODES,
+            ));
+        }
+
+        return $nodes;
+    }
+
+    /** The codepoint of one UTF-8 character of up to three bytes. */
+    protected static function codepoint(string $character): int
+    {
+        $bytes = array_values((array) unpack('C*', $character));
+
+        return match (count($bytes)) {
+            1 => (int) $bytes[0],
+            2 => (((int) $bytes[0] & 0x1F) << 6) | ((int) $bytes[1] & 0x3F),
+            default => (((int) $bytes[0] & 0x0F) << 12) | (((int) $bytes[1] & 0x3F) << 6) | ((int) $bytes[2] & 0x3F),
+        };
     }
 
     /**
@@ -425,15 +442,19 @@ class ToolOutputMarks
             return ['object', get_object_vars($value)];
         }
 
-        // An ArrayObject or ArrayIterator over an array is its storage, as a
-        // JSON object. Read here rather than through json_encode, which would
-        // expand everything below it at once, past the memo and the count.
-        if (($value instanceof ArrayObject || $value instanceof ArrayIterator) && ($value->getFlags() & ArrayObject::STD_PROP_LIST) === 0) {
-            $storage = $value->getArrayCopy();
-
-            if (! self::hasMangledKey($storage)) {
-                return ['object', $storage];
+        // An ArrayObject or ArrayIterator is read here rather than through
+        // json_encode, which would expand everything below it at once, past
+        // the memo, the depth cap and the count. json_encode writes its
+        // storage as a JSON object, leaving out a wrapped object's protected
+        // and private properties, or with STD_PROP_LIST its own public
+        // properties. A subclass that redefines how its storage or flags are
+        // read is not trusted to report what json_encode would write.
+        if (($value instanceof ArrayObject || $value instanceof ArrayIterator) && self::readsStorageNatively($value)) {
+            if (($value->getFlags() & ArrayObject::STD_PROP_LIST) !== 0) {
+                return ['object', get_object_vars($value)];
             }
+
+            return ['object', self::withoutMangledKeys($value->getArrayCopy())];
         }
 
         // A built-in class (a date, an ArrayObject, ...) serialises in its
@@ -448,21 +469,31 @@ class ToolOutputMarks
     }
 
     /**
-     * Whether an ArrayObject's storage holds a protected or private property
-     * of a wrapped object, which json_encode would leave out: such a value
-     * is read through json_encode instead.
+     * $storage without a wrapped object's protected and private properties,
+     * whose names start with a NUL byte: json_encode leaves them out.
      *
      * @param  array<array-key, mixed>  $storage
+     * @return array<array-key, mixed>
      */
-    protected static function hasMangledKey(array $storage): bool
+    protected static function withoutMangledKeys(array $storage): array
     {
-        foreach (array_keys($storage) as $key) {
-            if (is_string($key) && str_starts_with($key, "\0")) {
-                return true;
+        return array_filter($storage, fn (int|string $key): bool => ! is_string($key) || ! str_starts_with($key, "\0"), ARRAY_FILTER_USE_KEY);
+    }
+
+    /**
+     * Whether getArrayCopy() and getFlags() are the built-in ones.
+     *
+     * @param  ArrayObject<array-key, mixed>|ArrayIterator<array-key, mixed>  $value
+     */
+    protected static function readsStorageNatively(ArrayObject|ArrayIterator $value): bool
+    {
+        foreach (['getArrayCopy', 'getFlags'] as $method) {
+            if (! (new ReflectionMethod($value, $method))->getDeclaringClass()->isInternal()) {
+                return false;
             }
         }
 
-        return false;
+        return true;
     }
 
     /**

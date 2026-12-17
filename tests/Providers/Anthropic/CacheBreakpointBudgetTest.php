@@ -1011,7 +1011,9 @@ it('refuses tool output JSON cannot send, before anything is sent', function (ar
     fakeAnthropicOk();
 
     expect(fn (): mixed => sendWithToolOutput($output))
-        ->toThrow(fn (PrismException $e) => expect($e->errorCode())->toBe('invalid_tool_output'));
+        ->toThrow(function (PrismException $e): void {
+            expect($e->errorCode())->toBe('invalid_tool_output');
+        });
 
     Http::assertNothingSent();
 })->with([
@@ -1049,7 +1051,9 @@ it('refuses tool output nested past the cap with the coded error, never a bare e
     fakeAnthropicOk();
 
     expect(fn (): mixed => sendWithToolOutput(toolOutputNestedTo($levels)))
-        ->toThrow(fn (PrismException $e) => expect($e->errorCode())->toBe('invalid_tool_output'));
+        ->toThrow(function (PrismException $e): void {
+            expect($e->errorCode())->toBe('invalid_tool_output');
+        });
 
     Http::assertNothingSent();
 })->with([481, 505, 511, 600]);

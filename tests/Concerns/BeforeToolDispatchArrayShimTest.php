@@ -430,7 +430,9 @@ it('refuses a cloned-tools call while the only live hook is on a cloned request'
     gc_collect_cycles();
 
     expect(fn (): mixed => @(new LegacyArrayFormProvider)->text($clone))
-        ->toThrow(fn (PrismException $e) => expect($e->errorCode())->toBe('unattributed_tool_dispatch_hook'));
+        ->toThrow(function (PrismException $e): void {
+            expect($e->errorCode())->toBe('unattributed_tool_dispatch_hook');
+        });
     expect($ran)->toBe(0);
 });
 
@@ -443,7 +445,9 @@ it('counts a hooked request that holds no tools as a live hook', function (): vo
         ->withTools([arrayShimTool($ran)])
         ->withPrompt('clean up')
         ->asText())
-        ->toThrow(fn (PrismException $e) => expect($e->errorCode())->toBe('unattributed_tool_dispatch_hook'));
+        ->toThrow(function (PrismException $e): void {
+            expect($e->errorCode())->toBe('unattributed_tool_dispatch_hook');
+        });
     expect($ran)->toBe(0);
     unset($hookedWithoutTools);
 });
