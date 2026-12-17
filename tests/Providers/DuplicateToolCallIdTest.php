@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Providers;
 
 use Illuminate\Support\Facades\Http;
+use Prism\Prism\Contracts\Message;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
@@ -229,7 +230,7 @@ beforeEach(function (): void {
 describe('the pinned corpus vectors', function (): void {
     it('pins the vectors file', function (): void {
         expect(hash_file('sha256', __DIR__.'/../Fixtures/wire-id-vectors.json'))
-            ->toBe('36562994dc2387a4e9eee8327ebcc1982f43d031b5eb281183336b71ff1b3493');
+            ->toBe('4ecc5fcf3601390ee861aa8867a52908121af8c93a48ae0256ca4645ce38699c');
     });
 
     it('sends every vector as pinned', function (string $shape, string $name): void {
@@ -343,6 +344,29 @@ describe('the pinned corpus vectors', function (): void {
             // Idempotent: a body already remapped passes through byte-identical.
             ->and(json_encode(ToolCallWireIds::responses($sent)))->toBe(json_encode($sent));
     })->with(array_column(json_decode((string) file_get_contents(__DIR__.'/../Fixtures/wire-id-vectors.json'), true)['responses']['vectors'], 'id'));
+
+    it('builds the pinned Responses input from messages as pinned', function (string $name): void {
+        $vector = collect(json_decode((string) file_get_contents(__DIR__.'/../Fixtures/wire-id-vectors.json'), true)['responses']['built']['vectors'])->keyBy('id')[$name];
+
+        config()->set('prism.providers.openai.api_format', 'responses');
+        Http::fake(['api.openai.com/*' => Http::response([
+            'id' => 'resp_1', 'object' => 'response', 'status' => 'completed', 'model' => 'gpt-5',
+            'output' => [['id' => 'msg_1', 'type' => 'message', 'status' => 'completed', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'annotations' => [], 'text' => 'ok']]]],
+            'usage' => ['input_tokens' => 1, 'output_tokens' => 1, 'total_tokens' => 2],
+        ])]);
+
+        $messages = array_map(function (array $message): Message {
+            expect(array_keys($message))->toBe(['role', 'content']);
+
+            return $message['role'] === 'user' ? new UserMessage($message['content']) : new AssistantMessage($message['content']);
+        }, $vector['messages']);
+
+        Prism::text()->using('openai', 'gpt-5')->withMessages($messages)->asText();
+
+        $sent = json_decode((string) Http::recorded()->values()[0][0]->body(), true);
+
+        expect(json_encode($sent['input']))->toBe(json_encode($vector['expected']['items']));
+    })->with(array_column(json_decode((string) file_get_contents(__DIR__.'/../Fixtures/wire-id-vectors.json'), true)['responses']['built']['vectors'], 'id'));
 
     it('gives Mistral the pinned nine-character candidates, bumping n past a used id', function (): void {
         $mistral = json_decode((string) file_get_contents(__DIR__.'/../Fixtures/wire-id-vectors.json'), true)['mistral'];

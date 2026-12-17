@@ -1298,7 +1298,61 @@
           ]
         }
       }
-    ]
+    ],
+    "built": {
+      "note": "A request core BUILDS from messages (no stored output_items to replay): the input items as PHP core's Responses message map writes them. An assistant text turn is sent as role and content, with no \"type\" key.",
+      "vectors": [
+        {
+          "id": "responses-built-text-turn",
+          "title": "an assistant text turn with no stored output items, built by core",
+          "messages": [
+            {
+              "role": "user",
+              "content": "Weather in Paris?"
+            },
+            {
+              "role": "assistant",
+              "content": "Sunny in Paris."
+            },
+            {
+              "role": "user",
+              "content": "And Rome?"
+            }
+          ],
+          "expected": {
+            "items": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "input_text",
+                    "text": "Weather in Paris?"
+                  }
+                ]
+              },
+              {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "output_text",
+                    "text": "Sunny in Paris."
+                  }
+                ]
+              },
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "input_text",
+                    "text": "And Rome?"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
   },
   "mistral": {
     "note": "Core only, not the harness view: Mistral accepts 9 characters of [a-zA-Z0-9], so a RENAMED id there takes this candidate in place of <id>_<n> / <p>_<h>. First occurrences, USED and n are as in the rule. H = SHA-256 over the UTF-8 bytes of <id>, U+000A and decimal <n>; the candidate is D[H[i] mod 62] for i = 0..8, D = digits, then lowercase, then uppercase.",
