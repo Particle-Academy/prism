@@ -16,13 +16,19 @@ class ToolCallWireState
     /** @var array<string, true> every id the request sends so far */
     protected array $used = [];
 
-    /** @var array<string, list<string>> the message's wire ids, per original id, in order */
+    /**
+     * The message's wire ids, per kind of call (`client`, or `server` for an
+     * Anthropic server or MCP call) and original id, in order. A result
+     * answers only a call of its own kind.
+     *
+     * @var array<string, array<string, list<string>>>
+     */
     protected array $calls = [];
 
-    /** @var array<string, int> how many results named each original id so far */
+    /** @var array<string, array<string, int>> how many results named each original id so far, per kind */
     protected array $answered = [];
 
-    /** @var array<string, string> the latest wire id each original call id was sent under */
+    /** @var array<string, array<string, string>> the latest wire id each original call id was sent under, per kind */
     protected array $latest = [];
 
     /** @param Closure(string, int): string $form */
@@ -36,12 +42,14 @@ class ToolCallWireState
      */
     public function startMessage(): void
     {
-        foreach ($this->calls as $id => $wires) {
-            $answered = $this->answered[$id] ?? 0;
+        foreach ($this->calls as $kind => $calls) {
+            foreach ($calls as $id => $wires) {
+                $answered = $this->answered[$kind][$id] ?? 0;
 
-            // Some but not all of several same-id calls answered: which ones is unknown.
-            if ($answered > 0 && $answered < count($wires)) {
-                throw PrismException::coded('duplicate_tool_call_id', ToolCallIds::DUPLICATE_MESSAGE);
+                // Some but not all of several same-id calls answered: which ones is unknown.
+                if ($answered > 0 && $answered < count($wires)) {
+                    throw PrismException::coded('duplicate_tool_call_id', ToolCallIds::DUPLICATE_MESSAGE);
+                }
             }
         }
 
@@ -49,12 +57,12 @@ class ToolCallWireState
         $this->answered = [];
     }
 
-    /** A call's wire id, recorded for the results that answer it. */
-    public function call(string $id): string
+    /** A call's wire id, recorded for the results of its kind that answer it. */
+    public function call(string $id, string $kind = 'client'): string
     {
         $wire = $this->name($id);
-        $this->calls[$id][] = $wire;
-        $this->latest[$id] = $wire;
+        $this->calls[$kind][$id][] = $wire;
+        $this->latest[$kind][$id] = $wire;
 
         return $wire;
     }
@@ -78,18 +86,19 @@ class ToolCallWireState
     }
 
     /**
-     * A result's wire id: the wire id of the next unanswered call it names in
-     * the message it answers, or its own id when that message has no such
-     * call.
+     * A result's wire id: the wire id of the next unanswered client call it
+     * names in the message it answers, or its own id when that message has
+     * no call with it.
      *
      * @throws PrismException with code duplicate_tool_call_id
      */
     public function result(string $id): string
     {
-        if (! isset($this->calls[$id])) {
+        if (! isset($this->calls['client'][$id])) {
             // It names no call of its message. Sent as it is, unless an
-            // earlier row already sent that id: then it could answer either.
-            if (isset($this->used[$id])) {
+            // earlier row already sent that id, or a call of another kind in
+            // its message has it: then it could answer either.
+            if (isset($this->used[$id]) || isset($this->calls['server'][$id])) {
                 throw PrismException::coded('duplicate_tool_call_id', ToolCallIds::DUPLICATE_MESSAGE);
             }
 
@@ -98,34 +107,49 @@ class ToolCallWireState
             return $id;
         }
 
-        $k = $this->answered[$id] ?? 0;
-
-        if ($k >= count($this->calls[$id])) {
-            throw PrismException::coded('duplicate_tool_call_id', ToolCallIds::DUPLICATE_MESSAGE);
-        }
-
-        $this->answered[$id] = $k + 1;
-
-        return $this->calls[$id][$k];
+        return $this->answer('client', $id);
     }
 
     /**
-     * A server tool result's wire id (Anthropic `*_tool_result`). It pairs
-     * like any result in the message holding its call; a paused turn can
-     * carry it on in a later assistant message, where it takes the wire id
-     * its call was last sent under.
+     * A server tool result's wire id (Anthropic `*_tool_result`). It answers
+     * only a server or MCP call: the next unanswered one with its id in the
+     * message holding it. A paused turn can carry it on in a later assistant
+     * message, where it takes the wire id its server call was last sent
+     * under. One that only a client call's id could name is refused.
      *
      * @throws PrismException with code duplicate_tool_call_id
      */
     public function serverResult(string $id): string
     {
-        if (isset($this->calls[$id])) {
-            return $this->result($id);
+        if (isset($this->calls['server'][$id])) {
+            return $this->answer('server', $id);
         }
 
-        $wire = $this->latest[$id] ?? $id;
+        if (isset($this->calls['client'][$id]) || (! isset($this->latest['server'][$id]) && isset($this->latest['client'][$id]))) {
+            throw PrismException::coded('duplicate_tool_call_id', ToolCallIds::DUPLICATE_MESSAGE);
+        }
+
+        $wire = $this->latest['server'][$id] ?? $id;
         $this->used[$wire] = true;
 
         return $wire;
+    }
+
+    /**
+     * The wire id of the next unanswered call of $kind with $id.
+     *
+     * @throws PrismException with code duplicate_tool_call_id
+     */
+    protected function answer(string $kind, string $id): string
+    {
+        $k = $this->answered[$kind][$id] ?? 0;
+
+        if ($k >= count($this->calls[$kind][$id])) {
+            throw PrismException::coded('duplicate_tool_call_id', ToolCallIds::DUPLICATE_MESSAGE);
+        }
+
+        $this->answered[$kind][$id] = $k + 1;
+
+        return $this->calls[$kind][$id][$k];
     }
 }

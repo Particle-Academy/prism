@@ -176,7 +176,7 @@ class ToolCallWireIds
                 $order = self::inMessageOrder(array_keys($calls), fn (int|string $index): ?int => $ranks[$at.'.'.$index] ?? null);
 
                 foreach ($order as $index) {
-                    $messages[$at]['content'][$index]['id'] = $state->call($calls[$index]['id']);
+                    $messages[$at]['content'][$index]['id'] = $state->call($calls[$index]['id'], $calls[$index]['type'] === 'tool_use' ? 'client' : 'server');
                 }
             }
 

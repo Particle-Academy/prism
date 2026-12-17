@@ -207,6 +207,7 @@ class MessageMap
         $ranks = [];
         $answering = [];
         $answered = [];
+        $shared = [];
         $at = 0;
 
         foreach ($hinted as $index => $mapped) {
@@ -220,6 +221,7 @@ class MessageMap
                 $answering = array_values($message->toolCalls);
                 $answered = [];
                 $taken = [];
+                $shared = self::sharedCallIds(is_array($mapped['content']) ? $mapped['content'] : []);
 
                 foreach (is_array($mapped['content']) ? $mapped['content'] : [] as $block => $content) {
                     if (! is_array($content)) {
@@ -241,13 +243,74 @@ class MessageMap
             }
 
             if ($message instanceof ToolResultMessage) {
+                $landed = $answered;
                 ToolCallWireIds::assertResultsAnswer($answering, $message->toolResults, $answered);
+                self::assertNamesOfSharedIds($answering, $message->toolResults, $shared, $landed);
             }
 
             $at++;
         }
 
         return $ranks;
+    }
+
+    /**
+     * The ids more than one call block of a message holds, whatever their
+     * kind: a client call and a server call can share one.
+     *
+     * @param  array<array-key, mixed>  $content
+     * @return array<string, true>
+     */
+    protected static function sharedCallIds(array $content): array
+    {
+        $seen = [];
+        $shared = [];
+
+        foreach ($content as $block) {
+            if (! is_array($block) || ! ToolCallWireIds::isAnthropicCall($block['type'] ?? null) || ! is_string($block['id'] ?? null)) {
+                continue;
+            }
+
+            if (isset($seen[$block['id']])) {
+                $shared[$block['id']] = true;
+            }
+
+            $seen[$block['id']] = true;
+        }
+
+        return $shared;
+    }
+
+    /**
+     * Refuses a result whose tool name is not the name of the client call it
+     * answers in order, where its id is held by more than one call block (a
+     * server call's among them). A result without a name contradicts
+     * nothing.
+     *
+     * @param  array<int, ToolCall>  $toolCalls
+     * @param  array<int, ToolResult>  $toolResults
+     * @param  array<string, true>  $shared
+     * @param  array<array-key, int>  $answered  results per id before these
+     *
+     * @throws PrismException with code duplicate_tool_call_id
+     */
+    protected static function assertNamesOfSharedIds(array $toolCalls, array $toolResults, array $shared, array $answered): void
+    {
+        foreach ($toolResults as $toolResult) {
+            $id = $toolResult->toolCallId;
+            $k = $answered[$id] ?? 0;
+            $answered[$id] = $k + 1;
+
+            if (! isset($shared[$id]) || $toolResult->toolName === '') {
+                continue;
+            }
+
+            $calls = array_values(array_filter($toolCalls, fn (ToolCall $toolCall): bool => $toolCall->id === $id));
+
+            if (isset($calls[$k]) && $calls[$k]->name !== $toolResult->toolName) {
+                throw PrismException::coded('duplicate_tool_call_id', ToolCallIds::DUPLICATE_MESSAGE);
+            }
+        }
     }
 
     /**
