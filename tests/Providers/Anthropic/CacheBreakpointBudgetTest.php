@@ -1188,3 +1188,33 @@ it('keeps an automatic mark of any container type that breaks no rule, as sent',
 
     expect(json_decode((string) Http::recorded()[0][0]->body(), true)['cache_control'] ?? null)->toBe(['type' => 'ephemeral']);
 })->with(['stdClass', 'ArrayObject', 'JsonSerializable']);
+
+it('counts an automatic mark of any container type next to three tool marks', function (string $container, ?string $toolTtl): void {
+    fakeAnthropicOk();
+
+    $tools = array_map(
+        fn (string $name): Tool => (new Tool)->as($name)->for('Search')->withStringParameter('q', 'Query')->using(fn (): string => 'r')
+            ->withProviderOptions(array_filter(['cacheType' => 'ephemeral', 'cacheTtl' => $toolTtl])),
+        ['one', 'two', 'three'],
+    );
+    $control = $container === 'array' ? ['type' => 'ephemeral', 'ttl' => '1h'] : automaticMarkAs($container, '1h');
+
+    Prism::text()->using('anthropic', BUDGET_MODEL)
+        ->withTools($tools)
+        ->withMessages([new UserMessage('a')])
+        ->withProviderOptions(['cache_control' => $control])
+        ->asText();
+
+    $wire = json_decode((string) Http::recorded()[0][0]->body(), true);
+    expectAcceptableToAnthropic($wire);
+    expect(count(wireMarks($wire)))->toBeLessThanOrEqual(4);
+
+    if ($toolTtl === '1h') {
+        expect(wireMarks($wire))->toBe([['tools.0', '1h'], ['tools.1', '1h'], ['tools.2', '1h'], ['cache_control', '1h']])
+            ->and($wire['cache_control'])->toBe(['type' => 'ephemeral', 'ttl' => '1h']);
+    } else {
+        // A 1h automatic mark may not follow the 5m tool marks: given up.
+        expect(wireMarks($wire))->toBe([['tools.0', '5m'], ['tools.1', '5m'], ['tools.2', '5m']])
+            ->and($wire)->not->toHaveKey('cache_control');
+    }
+})->with(['array', 'stdClass', 'ArrayObject', 'JsonSerializable'])->with(['5m' => [null], '1h' => ['1h']]);
