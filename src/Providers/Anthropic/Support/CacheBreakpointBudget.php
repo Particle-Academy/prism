@@ -113,28 +113,6 @@ class CacheBreakpointBudget
     }
 
     /**
-     * @param  array<array-key, mixed>  $node
-     * @return array<array-key, mixed>
-     */
-    protected static function withArrayMark(array $node): array
-    {
-        $control = $node['cache_control'] ?? null;
-
-        if (! is_object($control)) {
-            return $node;
-        }
-
-        $encoded = json_encode($control);
-        $decoded = $encoded === false ? null : json_decode($encoded, true);
-
-        if (is_array($decoded)) {
-            $node['cache_control'] = $decoded;
-        }
-
-        return $node;
-    }
-
-    /**
      * Every mark in render order, the automatic one last.
      *
      * @param  array<string, mixed>  $payload
@@ -201,6 +179,27 @@ class CacheBreakpointBudget
         }
 
         return $marks;
+    }
+    /**
+     * @param  array<array-key, mixed>  $node
+     * @return array<array-key, mixed>
+     */
+    protected static function withArrayMark(array $node): array
+    {
+        $control = $node['cache_control'] ?? null;
+
+        if (! is_object($control)) {
+            return $node;
+        }
+
+        $encoded = json_encode($control);
+        $decoded = $encoded === false ? null : json_decode($encoded, true);
+
+        if (is_array($decoded)) {
+            $node['cache_control'] = $decoded;
+        }
+
+        return $node;
     }
 
     /**

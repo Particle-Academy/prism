@@ -1186,5 +1186,5 @@ it('reads the TTL of an automatic mark of any container type', function (string 
 it('keeps an automatic mark of any container type that breaks no rule, as sent', function (string $container): void {
     sendWithObjectAutomaticMark('text', automaticMarkAs($container), fourExplicit: false);
 
-    expect(json_decode(Http::recorded()[0][0]->body(), true)['cache_control'] ?? null)->toBe(['type' => 'ephemeral']);
+    expect(json_decode((string) Http::recorded()[0][0]->body(), true)['cache_control'] ?? null)->toBe(['type' => 'ephemeral']);
 })->with(['stdClass', 'ArrayObject', 'JsonSerializable']);
