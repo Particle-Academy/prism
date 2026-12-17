@@ -251,20 +251,6 @@ class ToolCallWireIds
     }
 
     /**
-     * $id, refused when empty: an empty id is no id.
-     *
-     * @throws PrismException with code invalid_tool_call_id
-     */
-    protected static function present(string $id): string
-    {
-        if ($id === '') {
-            throw PrismException::coded('invalid_tool_call_id', ToolCallIds::MESSAGE);
-        }
-
-        return $id;
-    }
-
-    /**
      * $positions (wire order) in the order their calls are named: a call with
      * a rank (its ToolCall's place in message order) takes the next ranked
      * slot in rank order; a call with none (a stored item or block no
@@ -365,6 +351,20 @@ class ToolCallWireIds
                 throw PrismException::coded('duplicate_tool_call_id', ToolCallIds::DUPLICATE_MESSAGE);
             }
         }
+    }
+
+    /**
+     * $id, refused when empty: an empty id is no id.
+     *
+     * @throws PrismException with code invalid_tool_call_id
+     */
+    protected static function present(string $id): string
+    {
+        if ($id === '') {
+            throw PrismException::coded('invalid_tool_call_id', ToolCallIds::MESSAGE);
+        }
+
+        return $id;
     }
 
     /**
