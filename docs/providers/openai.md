@@ -284,7 +284,7 @@ Newer models such as `gpt-6.x` label every assistant message with a `phase`: `co
 
 ### Conversation Replay and Reasoning Items
 
-Each step keeps the response's message, reasoning and function call items, in their original order, in `additionalContent['output_items']`. When you send those messages back (the next tool-loop request, or a conversation you stored and reloaded), Prism replays these items exactly as OpenAI returned them: commentary before its tool calls, every reasoning item with its `encrypted_content`, and each message's `phase`, which OpenAI asks you to resend.
+Each step keeps the response's message, reasoning and function call items, in their original order, in `additionalContent['output_items']`. When you send those messages back (the next tool-loop request, or a conversation you stored and reloaded), Prism replays these items exactly as OpenAI returned them: commentary before its tool calls, every reasoning item with its `encrypted_content`, and each message's `phase`, which OpenAI asks you to resend. An empty object in an item (`"meta": {}`, `"extra": {}`) goes back as `{}`, and an empty list as `[]`.
 
 ```php
 $response = Prism::text()
