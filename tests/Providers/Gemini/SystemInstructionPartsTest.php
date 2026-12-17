@@ -81,19 +81,27 @@ it('keys the Vertex stable prefix as before with one system prompt', function ()
         '*' => Http::response(systemPartsReply('done')),
     ]);
 
-    Prism::text()->using('vertex', 'gemini-2.5-flash')
+    $messages = [
+        (new UserMessage('The manual'))->withCacheHint(CacheStability::Stable, ttl: '1h'),
+        (new AssistantMessage('Understood.'))->withCacheHint(CacheStability::Stable),
+        (new UserMessage('Question'))->withCacheHint(CacheStability::Volatile),
+    ];
+    $send = fn () => Prism::text()->using('vertex', 'gemini-2.5-flash')
         ->withSystemPrompt('Only rule.')
-        ->withMessages([
-            (new UserMessage('The manual'))->withCacheHint(CacheStability::Stable, ttl: '1h'),
-            (new AssistantMessage('Understood.'))->withCacheHint(CacheStability::Stable),
-            (new UserMessage('Question'))->withCacheHint(CacheStability::Volatile),
-        ])
+        ->withMessages($messages)
         ->withProviderOptions(['cacheStablePrefix' => true])
         ->asText();
 
-    // The prefix map as it was before several system prompts were allowed.
+    $send();
+    $send();
+
+    // The prefix map the cache key is derived from, as it was before several
+    // system prompts were allowed: the system prompt is not part of it. The
+    // key itself is scoped by the credential and endpoint as well, so it is
+    // pinned by its content and by the second request reusing the resource.
     $prefix = '{"contents":[{"role":"user","parts":[{"text":"The manual"}]},{"role":"model","parts":[{"text":"Understood."}]}]}';
 
-    expect(Cache::get('prism:vertex:cached-content:'.hash('sha256', 'gemini-2.5-flash|3600|'.$prefix)))
-        ->toBe('projects/test-project/locations/us-central1/cachedContents/123');
+    expect(json_encode((new MessageMap(array_slice($messages, 0, 2), []))(), JSON_THROW_ON_ERROR))->toBe($prefix)
+        ->and(Http::recorded(fn ($request): bool => str_contains($request->url(), 'cachedContents')))->toHaveCount(1)
+        ->and(Http::recorded(fn ($request): bool => ($request->data()['cachedContent'] ?? null) === 'projects/test-project/locations/us-central1/cachedContents/123'))->toHaveCount(2);
 });
