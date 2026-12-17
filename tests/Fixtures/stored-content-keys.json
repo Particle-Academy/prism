@@ -10,7 +10,8 @@
     "tool_use_id",
     "content",
     "output",
-    "role"
+    "role",
+    "cache_control"
   ],
   "positions": {
     "php": {
@@ -163,6 +164,36 @@
       ],
       "refused": true,
       "why": "a zero-width space after a structural key"
+    },
+    {
+      "keys": [
+        "type",
+        "cache_control"
+      ],
+      "refused": false,
+      "why": "the exact mark key reads one way (the mark itself is removed, not refused)"
+    },
+    {
+      "keys": [
+        "Cache_Control"
+      ],
+      "refused": true,
+      "why": "mixed-case mark key"
+    },
+    {
+      "keys": [
+        "CACHE_CONTROL"
+      ],
+      "refused": true,
+      "why": "upper-case mark key"
+    },
+    {
+      "keys": [
+        "cache_control",
+        "Cache_control"
+      ],
+      "refused": true,
+      "why": "mark key shadowed in a different case"
     }
   ]
 }

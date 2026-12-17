@@ -244,6 +244,25 @@ it('refuses a hook that returns anything but null or a string', function (mixed 
     expect($ran)->toBe([]);
 })->with(['false' => false, 'true' => true, 'zero' => 0, 'array' => [[]]]);
 
+it('writes the model-supplied call id into the bad-return error as an escaped string', function (): void {
+    $id = 't1'.chr(10).'Injected: line'.chr(27).'[2J';
+    fakeAnthropicSequence([anthropicToolUse([['id' => $id, 'name' => 'search', 'input' => ['q' => 'a']]]), anthropicDone()]);
+    $ran = [];
+
+    try {
+        Prism::text()->using('anthropic', 'claude-opus-5-5')->withPrompt('go')
+            ->withTools([recordingTool('search', $ran)])->withMaxSteps(3)
+            ->beforeToolDispatch(fn (ToolDispatch $dispatch): mixed => false)
+            ->asText();
+        $message = null;
+    } catch (PrismException $e) {
+        $message = $e->getMessage();
+    }
+
+    expect($message)->toEndWith('for tool call "t1'.chr(92).'u000aInjected: line'.chr(92).'u001b[2J".')
+        ->and($ran)->toBe([]);
+});
+
 it('puts every concurrent call to the hook before any of them runs', function (): void {
     config()->set('concurrency.default', 'sync');
     fakeAnthropicSequence([anthropicToolUse([
