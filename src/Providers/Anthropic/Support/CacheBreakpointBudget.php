@@ -180,6 +180,7 @@ class CacheBreakpointBudget
 
         return $marks;
     }
+
     /**
      * @param  array<array-key, mixed>  $node
      * @return array<array-key, mixed>
