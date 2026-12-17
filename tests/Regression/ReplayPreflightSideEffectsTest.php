@@ -4,7 +4,12 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Prism\Prism\Events\Telemetry\GenerationCompleted;
+use Prism\Prism\Events\Telemetry\StepCompleted;
+use Prism\Prism\Events\Telemetry\ToolInvoked;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Facades\Tool;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\Support\ReplayPreflight;
@@ -14,6 +19,8 @@ use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
+use Prism\Prism\ValueObjects\ToolApprovalRequest;
+use Prism\Prism\ValueObjects\ToolApprovalResponse;
 use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\ToolResult;
 
@@ -88,3 +95,62 @@ it('builds nothing for a handler outside the package', function (): void {
 
     expect(true)->toBeTrue();
 });
+
+it('runs no tool, reports no event and records no telemetry on a resume its rehearsal refuses', function (string $path): void {
+    config()->set('prism.telemetry.enabled', true);
+    config()->set('prism.telemetry.capture_content', true);
+    Http::fake();
+    Http::preventStrayRequests();
+    Event::fake();
+    $ran = 0;
+
+    $tool = Tool::as('gate_x')->for('Gate')->withStringParameter('token', 'Token')->requiresApproval()
+        ->using(function (string $token) use (&$ran): string {
+            $ran++;
+
+            return 'ran:'.$token;
+        });
+
+    // Every message passes the conversation checks on its own. Only the resume
+    // as it will be sent is refused: the approved call's result would carry an
+    // id a stored server tool result already answers, and the earlier step's
+    // open call would be closed with a denial. The rehearsal finds that first.
+    $messages = [
+        new UserMessage('go'),
+        new AssistantMessage('', [new ToolCall('toolu_D', 'gate_x', ['token' => 'd'])], [], [new ToolApprovalRequest('apr_d', 'toolu_D', ToolApprovalRequest::ARGUMENTS_AS_SENT)]),
+        new UserMessage('next'),
+        new AssistantMessage('searched', [], [
+            'provider_tool_calls' => [['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => '{"query":"q"}']],
+            'provider_tool_results' => [['type' => 'web_search_tool_result', 'tool_use_id' => 'toolu_G', 'content' => []]],
+        ]),
+        new UserMessage('again'),
+        new AssistantMessage('', [new ToolCall('toolu_G', 'gate_x', ['token' => 'n1'])], [], [new ToolApprovalRequest('apr_g', 'toolu_G', ToolApprovalRequest::ARGUMENTS_AS_SENT)]),
+        new ToolResultMessage([], [new ToolApprovalResponse('apr_g', true)]),
+    ];
+
+    $pending = Prism::text()->using('anthropic', 'm')->withTools([$tool])->withMaxSteps(3)->withMessages($messages);
+    $events = [];
+    $code = null;
+
+    try {
+        if ($path === 'stream') {
+            foreach ($pending->asStream() as $event) {
+                $events[] = $event::class;
+            }
+        } else {
+            $pending->asText();
+        }
+    } catch (PrismException $e) {
+        $code = $e->code();
+    }
+
+    expect($code)->toBe('duplicate_tool_call_id')
+        ->and($ran)->toBe(0)
+        ->and($events)->toBe([])
+        ->and(Http::recorded())->toHaveCount(0);
+
+    // Neither the approved call nor the denial of the earlier one is reported.
+    Event::assertNotDispatched(ToolInvoked::class);
+    Event::assertNotDispatched(StepCompleted::class);
+    Event::assertNotDispatched(GenerationCompleted::class);
+})->with(['text', 'stream']);

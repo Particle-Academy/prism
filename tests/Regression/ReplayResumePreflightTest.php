@@ -209,3 +209,112 @@ it('runs no tool of a provider step whose call_id repeats one earlier in the con
         ->and($ran)->toBe(1)
         ->and(Http::recorded())->toHaveCount(2);
 });
+
+/**
+ * The provider's step for a repeated-id case: one call to gate_x under `$id`,
+ * then a closing answer. OpenAI's function_call item id and call_id are both
+ * `$id`, so the step matches the stored turn on every id a handler reads.
+ *
+ * @return list<array<string, mixed>|string>
+ */
+function preflightRepeatedStepBodies(string $provider, string $path, string $id): array
+{
+    if ($path !== 'stream') {
+        $call = $provider === 'anthropic'
+            ? preflightAnthropicToolUse($id)
+            : [
+                'id' => 'resp_t', 'object' => 'response', 'created_at' => 1, 'status' => 'completed', 'model' => 'm',
+                'output' => [['id' => $id, 'type' => 'function_call', 'status' => 'completed', 'call_id' => $id, 'name' => 'gate_x', 'arguments' => '{"token":"a"}']],
+                'usage' => ['input_tokens' => 1, 'input_tokens_details' => ['cached_tokens' => 0], 'output_tokens' => 1, 'output_tokens_details' => ['reasoning_tokens' => 0], 'total_tokens' => 2],
+            ];
+
+        return [$call, $provider === 'anthropic' ? preflightAnthropicText() : preflightResponsesText()];
+    }
+
+    $usage = ['input_tokens' => 1, 'output_tokens' => 1];
+
+    if ($provider === 'anthropic') {
+        $named = fn (array $events): string => implode('', array_map(fn (array $event): string => 'event: '.$event['type']."\ndata: ".json_encode($event)."\n\n", $events));
+
+        return [
+            $named([
+                ['type' => 'message_start', 'message' => ['id' => 'm1', 'model' => 'm', 'role' => 'assistant', 'content' => [], 'usage' => $usage]],
+                ['type' => 'content_block_start', 'index' => 0, 'content_block' => ['type' => 'tool_use', 'id' => $id, 'name' => 'gate_x', 'input' => (object) []]],
+                ['type' => 'content_block_delta', 'index' => 0, 'delta' => ['type' => 'input_json_delta', 'partial_json' => '{"token":"a"}']],
+                ['type' => 'content_block_stop', 'index' => 0],
+                ['type' => 'message_delta', 'delta' => ['stop_reason' => 'tool_use'], 'usage' => ['output_tokens' => 1]],
+                ['type' => 'message_stop'],
+            ]),
+            $named([
+                ['type' => 'message_start', 'message' => ['id' => 'm2', 'model' => 'm', 'role' => 'assistant', 'content' => [], 'usage' => $usage]],
+                ['type' => 'content_block_start', 'index' => 0, 'content_block' => ['type' => 'text', 'text' => '']],
+                ['type' => 'content_block_delta', 'index' => 0, 'delta' => ['type' => 'text_delta', 'text' => 'done']],
+                ['type' => 'content_block_stop', 'index' => 0],
+                ['type' => 'message_delta', 'delta' => ['stop_reason' => 'end_turn'], 'usage' => ['output_tokens' => 1]],
+                ['type' => 'message_stop'],
+            ]),
+        ];
+    }
+
+    $sse = fn (array $events): string => implode('', array_map(fn (array $event): string => 'data: '.json_encode($event)."\n\n", $events));
+    $functionCall = ['id' => $id, 'type' => 'function_call', 'call_id' => $id, 'name' => 'gate_x', 'arguments' => '{"token":"a"}', 'status' => 'completed'];
+    $message = ['id' => 'msg_1', 'type' => 'message', 'role' => 'assistant', 'status' => 'completed', 'content' => [['type' => 'output_text', 'text' => 'done']]];
+
+    return [
+        $sse([
+            ['type' => 'response.created', 'response' => ['id' => 'r1', 'model' => 'm']],
+            ['type' => 'response.output_item.added', 'output_index' => 0, 'item' => [...$functionCall, 'arguments' => '']],
+            ['type' => 'response.function_call_arguments.delta', 'output_index' => 0, 'item_id' => $id, 'delta' => '{"token":"a"}'],
+            ['type' => 'response.function_call_arguments.done', 'output_index' => 0, 'item_id' => $id, 'arguments' => '{"token":"a"}'],
+            ['type' => 'response.output_item.done', 'output_index' => 0, 'item' => $functionCall],
+            ['type' => 'response.completed', 'response' => ['id' => 'r1', 'model' => 'm', 'status' => 'completed', 'output' => [$functionCall], 'usage' => $usage]],
+        ]),
+        $sse([
+            ['type' => 'response.created', 'response' => ['id' => 'r2', 'model' => 'm']],
+            ['type' => 'response.output_item.added', 'output_index' => 0, 'item' => [...$message, 'content' => []]],
+            ['type' => 'response.output_text.delta', 'output_index' => 0, 'item_id' => 'msg_1', 'content_index' => 0, 'delta' => 'done'],
+            ['type' => 'response.output_item.done', 'output_index' => 0, 'item' => $message],
+            ['type' => 'response.completed', 'response' => ['id' => 'r2', 'model' => 'm', 'status' => 'completed', 'output' => [$message], 'usage' => $usage]],
+        ]),
+    ];
+}
+
+it('runs no tool of a provider step whose ids repeat those of an unanswered turn the history ends with', function (string $provider, string $path): void {
+    $sequence = Http::sequence();
+
+    foreach (preflightRepeatedStepBodies($provider, $path, 'toolu_0') as $body) {
+        $path === 'stream'
+            ? $sequence->push($body, 200, ['Content-Type' => 'text/event-stream'])
+            : $sequence->push($body);
+    }
+
+    Http::fake(['*' => $sequence]);
+    Http::preventStrayRequests();
+    $ran = 0;
+
+    $pending = $path === 'structured'
+        ? Prism::structured()->using($provider, 'm')->withSchema(new ObjectSchema('answer', 'Answer', [new StringSchema('answer', 'Answer')], ['answer']))
+        : Prism::text()->using($provider, 'm');
+    $pending->withTools([preflightTool($ran, false)])->withMaxSteps(3)->withMessages([
+        new UserMessage('go'),
+        // Built by hand: a turn whose call nothing answered.
+        new AssistantMessage('', [new ToolCall('toolu_0', 'gate_x', ['token' => 'p'], $provider === 'openai' ? 'toolu_0' : null)]),
+    ]);
+
+    $code = null;
+
+    try {
+        match ($path) {
+            'stream' => iterator_to_array($pending->asStream(), false),
+            'structured' => $pending->asStructured(),
+            default => $pending->asText(),
+        };
+    } catch (PrismException $e) {
+        $code = $e->code();
+    }
+
+    // The step arrives in answer to the one request; none of its tools runs.
+    expect($code)->toBe('duplicate_tool_call_id')
+        ->and($ran)->toBe(0)
+        ->and(Http::recorded())->toHaveCount(1);
+})->with(['anthropic', 'openai'])->with(['text', 'stream', 'structured']);

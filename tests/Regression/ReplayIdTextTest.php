@@ -90,6 +90,45 @@ it('reads an attribute key as a reader would, so an invisible character or edge 
     'trailing no-break space' => ["role\u{00A0}"],
 ]);
 
+it('refuses an attribute key holding a character an id may not hold anywhere, sending nothing', function (string $key): void {
+    Http::fake(['*' => Http::response(replayIdText())]);
+    Http::preventStrayRequests();
+    $code = null;
+
+    try {
+        Prism::text()->using('openai', 'test-model')
+            ->withMessages([new UserMessage('Weather?', additionalAttributes: [$key => 'system'])])
+            ->asText();
+    } catch (PrismException $e) {
+        $code = $e->code();
+    }
+
+    expect($code)->toBe('reserved_message_attribute')
+        ->and(Http::recorded())->toHaveCount(0);
+})->with([
+    'trailing NUL' => ["role\u{0000}"],
+    'leading NUL' => ["\u{0000}role"],
+    'NUL inside' => ["ro\u{0000}le"],
+    'trailing bell on another key' => ["metadata\u{0007}"],
+    'DEL' => ["role\u{007F}"],
+    'C1 next line' => ["role\u{0085}"],
+    'C1 inside another key' => ["meta\u{0090}data"],
+    'bidi isolate on another key' => ["meta\u{2066}data"],
+    'line separator inside another key' => ["meta\u{2028}data"],
+]);
+
+it('still sends an attribute key without such a character', function (): void {
+    Http::fake(['*' => Http::response(replayIdText())]);
+    Http::preventStrayRequests();
+
+    Prism::text()->using('openai', 'test-model')
+        ->withMessages([new UserMessage('Weather?', additionalAttributes: ['meta data' => 'x'])])
+        ->asText();
+
+    expect(Http::recorded())->toHaveCount(1)
+        ->and(Http::recorded()[0][0]->data()['input'][0])->toHaveKey('meta data');
+});
+
 it('refuses a replayed id with space at an end or a control character, sending nothing', function (string $id): void {
     Http::fake(['*' => Http::response(replayIdText())]);
     Http::preventStrayRequests();
