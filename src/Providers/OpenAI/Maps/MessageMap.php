@@ -61,6 +61,17 @@ class MessageMap
 
         return $this->mappedMessages;
     }
+    /**
+     * What this map refuses for a conversation, checked without building it.
+     *
+     * @param  array<int, Message>  $messages
+     *
+     * @throws PrismException
+     */
+    public static function refuseUnsendable(array $messages): void
+    {
+        (new self(ReplayGuards::skeleton($messages), []))();
+    }
 
     protected function mapMessage(Message $message): void
     {

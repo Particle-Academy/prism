@@ -32,6 +32,18 @@ class MessageMap
     use NormalizesCacheControl;
 
     /**
+     * What map() refuses for this conversation, checked without building it.
+     *
+     * @param  array<int, Message>  $messages
+     *
+     * @throws PrismException
+     */
+    public static function refuseUnsendable(array $messages): void
+    {
+        self::map(ReplayGuards::skeleton($messages));
+    }
+
+    /**
      * @param  array<int, Message>  $messages
      * @param  array<string, mixed>  $requestProviderOptions
      * @return array<int, mixed>

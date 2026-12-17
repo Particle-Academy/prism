@@ -28,8 +28,12 @@ final class WireOracle
 {
     public const RESERVED = ['id', 'call_id', 'type', 'input', 'arguments', 'name', 'tool_use_id', 'content', 'output', 'role', 'tool_calls', 'tool_call_id', 'function'];
 
-    /** Keys a user-role wire message must never carry. */
-    public const USER_FORBIDDEN = ['type', 'tool_calls', 'tool_call_id', 'tool_use_id', 'call_id', 'function', 'arguments', 'input', 'output', 'name'];
+    /**
+     * Keys a user-role wire message must never carry. `name` is not one: it
+     * labels a participant on the chat wires and cannot change the role the
+     * message is sent with.
+     */
+    public const USER_FORBIDDEN = ['type', 'tool_calls', 'tool_call_id', 'tool_use_id', 'call_id', 'function', 'arguments', 'input', 'output'];
 
     public const ANTHROPIC_BLOCK_TYPES = [
         'text', 'image', 'document', 'thinking', 'redacted_thinking', 'tool_use', 'tool_result',

@@ -15,6 +15,7 @@ use Prism\Prism\Exceptions\PrismStreamDecodeException;
 use Prism\Prism\Providers\Anthropic\Concerns\ExtractsAdditionalContent;
 use Prism\Prism\Providers\Anthropic\Maps\CitationsMapper;
 use Prism\Prism\Providers\Anthropic\Maps\FinishReasonMap;
+use Prism\Prism\Providers\Anthropic\Maps\MessageMap;
 use Prism\Prism\Providers\Anthropic\Maps\RequestPayloadMap;
 use Prism\Prism\Providers\Anthropic\Support\ContentBlocks;
 use Prism\Prism\Providers\Anthropic\ValueObjects\AnthropicStreamState;
@@ -982,5 +983,15 @@ class Stream
             ->post('messages', RequestPayloadMap::stream($request));
 
         return $response;
+    }
+
+    /**
+     * Anthropic refuses an id repeated anywhere in the request, and stored content
+     * that holds a call the message does not: checked before an approved tool
+     * of a resume runs.
+     */
+    protected function refuseUnsendableResume(\Prism\Prism\Structured\Request|Request $request): void
+    {
+        MessageMap::refuseUnsendable($request->messages());
     }
 }

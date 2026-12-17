@@ -19,7 +19,9 @@ use Prism\Prism\Providers\Anthropic\Concerns\ResolvesThinking;
 use Prism\Prism\Providers\Anthropic\Handlers\StructuredStrategies\AnthropicStructuredStrategy;
 use Prism\Prism\Providers\Anthropic\Handlers\StructuredStrategies\ToolStructuredStrategy;
 use Prism\Prism\Providers\Anthropic\Maps\FinishReasonMap;
+use Prism\Prism\Providers\Anthropic\Maps\MessageMap;
 use Prism\Prism\Providers\Anthropic\Maps\RequestPayloadMap;
+use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response;
 use Prism\Prism\Structured\ResponseBuilder;
@@ -361,5 +363,15 @@ class Structured
         );
 
         return $this->strategy->mutateResponse($this->httpResponse, $baseResponse);
+    }
+
+    /**
+     * Anthropic refuses an id repeated anywhere in the request, and stored content
+     * that holds a call the message does not: checked before an approved tool
+     * of a resume runs.
+     */
+    protected function refuseUnsendableResume(Request|\Prism\Prism\Text\Request $request): void
+    {
+        MessageMap::refuseUnsendable($request->messages());
     }
 }

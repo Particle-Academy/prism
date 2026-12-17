@@ -106,12 +106,30 @@ class ReplayGuards
     }
 
     /**
+     * Whitespace an id may not start or end with: Unicode White_Space, plus
+     * the invisible format characters a reader cannot see either. Spelled as
+     * codepoints so every port refuses the same set.
+     */
+    public const ID_EDGE_SPACE = '\x{0009}-\x{000D}\x{0020}\x{0085}\x{00A0}\x{1680}\x{180E}\x{2000}-\x{200D}\x{2028}\x{2029}\x{202F}\x{205F}\x{2060}\x{3000}\x{FEFF}';
+
+    /**
+     * Control characters an id may not hold anywhere: C0, DEL and C1.
+     */
+    public const ID_CONTROL = '\x{0000}-\x{001F}\x{007F}-\x{009F}';
+
+    /**
      * Whether a value is an id that can be sent and paired: a non-empty string
-     * of well-formed UTF-8 (no lone surrogate, no stray byte).
+     * of well-formed UTF-8 (no lone surrogate, no stray byte), with no control
+     * character and no whitespace at either end. An id that differs from
+     * another only by what a reader cannot see is not one to pair on.
      */
     public static function isWellFormedId(mixed $value): bool
     {
-        return is_string($value) && $value !== '' && mb_check_encoding($value, 'UTF-8');
+        return is_string($value)
+            && $value !== ''
+            && mb_check_encoding($value, 'UTF-8')
+            && preg_match('/['.self::ID_CONTROL.']/u', $value) === 0
+            && preg_match('/\A['.self::ID_EDGE_SPACE.']|['.self::ID_EDGE_SPACE.']\z/u', $value) === 0;
     }
 
     /**
@@ -281,6 +299,30 @@ class ReplayGuards
 
         /** @var array<int, array<string, true>> $answered */
         return $answered;
+    }
+
+    /**
+     * The conversation as a provider pairs it, with nothing a map could
+     * fetch or spend: system prompts dropped, each user message reduced to
+     * one word in its place. A provider map run over it refuses what it would
+     * refuse in the real request, for ids, pairing and stored content.
+     *
+     * @param  array<int, Message>  $messages
+     * @return array<int, Message>
+     */
+    public static function skeleton(array $messages): array
+    {
+        $skeleton = [];
+
+        foreach ($messages as $message) {
+            if ($message instanceof SystemMessage) {
+                continue;
+            }
+
+            $skeleton[] = $message instanceof UserMessage ? new UserMessage('.') : $message;
+        }
+
+        return $skeleton;
     }
 
     /**

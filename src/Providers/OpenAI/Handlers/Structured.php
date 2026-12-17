@@ -18,6 +18,7 @@ use Prism\Prism\Providers\OpenAI\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\OpenAI\Concerns\MapsUsage;
 use Prism\Prism\Providers\OpenAI\Concerns\ProcessRateLimits;
 use Prism\Prism\Providers\OpenAI\Concerns\ValidatesResponse;
+use Prism\Prism\Providers\OpenAI\Maps\MessageMap;
 use Prism\Prism\Providers\OpenAI\Maps\RequestPayloadMap;
 use Prism\Prism\Providers\OpenAI\Maps\ToolCallMap;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
@@ -259,5 +260,15 @@ class Structured
     protected function buildTools(Request $request): array
     {
         return RequestPayloadMap::buildTools($request);
+    }
+
+    /**
+     * The Responses API refuses an id repeated anywhere in the request, and stored content
+     * that holds a call the message does not: checked before an approved tool
+     * of a resume runs.
+     */
+    protected function refuseUnsendableResume(Request|\Prism\Prism\Text\Request $request): void
+    {
+        MessageMap::refuseUnsendable($request->messages());
     }
 }

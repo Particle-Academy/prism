@@ -380,10 +380,40 @@ trait CallsTools
     }
 
     /**
+     * The provider's own checks over the whole request (an id repeated
+     * anywhere in it, stored content), for a provider whose request is
+     * refused for more than the conversation checks refuse. None by default.
+     *
+     * @throws PrismException
+     */
+    protected function refuseUnsendableResume(StructuredRequest|TextRequest $request): void {}
+
+    /**
+     * @param  array<int, mixed>  $messages
+     */
+    protected static function carriesApprovalResponses(array $messages): bool
+    {
+        foreach ($messages as $message) {
+            if ($message instanceof ToolResultMessage && $message->toolApprovalResponses !== []) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @return Generator<ToolResultEvent|ArtifactEvent>
      */
     protected function resolveToolApprovalsAndYieldEvents(StructuredRequest|TextRequest $request, string $messageId): Generator
     {
+        // A resume the provider would refuse runs nothing: its checks over
+        // the whole request run before any approved tool executes, so the
+        // refusal cannot follow a side effect, and a retry cannot repeat one.
+        if (self::carriesApprovalResponses($request->messages())) {
+            $this->refuseUnsendableResume($request);
+        }
+
         // Decisions apply to ONE step: the newest with tool calls. Every
         // earlier step's open gated calls are closed first, as denied.
         yield from $this->denyReplacedSteps($request, $messageId);

@@ -18,7 +18,9 @@ use Prism\Prism\Providers\Anthropic\Concerns\HandlesHttpRequests;
 use Prism\Prism\Providers\Anthropic\Concerns\ProcessesRateLimits;
 use Prism\Prism\Providers\Anthropic\Concerns\ResolvesThinking;
 use Prism\Prism\Providers\Anthropic\Maps\FinishReasonMap;
+use Prism\Prism\Providers\Anthropic\Maps\MessageMap;
 use Prism\Prism\Providers\Anthropic\Maps\RequestPayloadMap;
+use Prism\Prism\Structured\Request;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response;
 use Prism\Prism\Text\ResponseBuilder;
@@ -199,5 +201,15 @@ class Text
     protected static function buildTools(TextRequest $request): array
     {
         return RequestPayloadMap::buildTools($request);
+    }
+
+    /**
+     * Anthropic refuses an id repeated anywhere in the request, and stored content
+     * that holds a call the message does not: checked before an approved tool
+     * of a resume runs.
+     */
+    protected function refuseUnsendableResume(Request|TextRequest $request): void
+    {
+        MessageMap::refuseUnsendable($request->messages());
     }
 }
