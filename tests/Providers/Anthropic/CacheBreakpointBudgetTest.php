@@ -1108,3 +1108,83 @@ it('reports a stored turn\'s replayed server tool marks once when the turn is re
     Http::assertSentCount(3);
     expect($lines)->toBe(1);
 });
+
+/** An automatic mark given as $container, one container type per case. */
+function automaticMarkAs(string $container, ?string $ttl = null): mixed
+{
+    $control = array_filter(['type' => 'ephemeral', 'ttl' => $ttl]);
+
+    return match ($container) {
+        'stdClass' => (object) $control,
+        'ArrayObject' => new ArrayObject($control),
+        'JsonSerializable' => new class($control) implements \JsonSerializable
+        {
+            /** @param array<string, string> $control */
+            public function __construct(protected array $control) {}
+
+            /** @return array<string, string> */
+            public function jsonSerialize(): array
+            {
+                return $this->control;
+            }
+        },
+    };
+}
+
+/** Sends four explicit marks plus an automatic mark given as $container, in $mode. */
+function sendWithObjectAutomaticMark(string $mode, mixed $control, bool $fourExplicit = true): void
+{
+    $mode === 'stream' ? fakeAnthropicStream() : fakeAnthropicOk();
+    $messages = $fourExplicit
+        ? [explicit('a'), new AssistantMessage('1'), explicit('b'), new AssistantMessage('2'), explicit('c'), new AssistantMessage('3'), explicit('d')]
+        : [new UserMessage('a')];
+    $system = $fourExplicit ? [] : [(new SystemMessage('core'))->withProviderOptions(['cacheType' => 'ephemeral'])];
+
+    if ($mode === 'structured') {
+        Prism::structured()->using('anthropic', BUDGET_MODEL)
+            ->withSchema(new ObjectSchema('result', 'Result', [new StringSchema('value', 'Value')], ['value']))
+            ->withSystemPrompts($system)->withMessages($messages)
+            ->withProviderOptions(['cache_control' => $control])->asStructured();
+
+        return;
+    }
+
+    $pending = Prism::text()->using('anthropic', BUDGET_MODEL)->withSystemPrompts($system)->withMessages($messages)
+        ->withProviderOptions(['cache_control' => $control]);
+
+    if ($mode === 'stream') {
+        foreach ($pending->asStream() as $ignored) {
+            // Drain.
+        }
+
+        return;
+    }
+
+    $pending->asText();
+}
+
+it('counts an automatic mark of any container type toward the four, and gives it up first', function (string $mode, string $container): void {
+    sendWithObjectAutomaticMark($mode, automaticMarkAs($container));
+
+    $body = sentBody();
+    expectAcceptableToAnthropic($body);
+    expect($body)->not->toHaveKey('cache_control')
+        ->and(array_column(wireMarks($body), 0))->toBe([
+            'messages.0.content.0', 'messages.2.content.0', 'messages.4.content.0', 'messages.6.content.0',
+        ]);
+})->with(['text', 'structured', 'stream'])->with(['stdClass', 'ArrayObject', 'JsonSerializable']);
+
+it('reads the TTL of an automatic mark of any container type', function (string $mode, string $container): void {
+    sendWithObjectAutomaticMark($mode, automaticMarkAs($container, '1h'), fourExplicit: false);
+
+    $body = sentBody();
+    expectAcceptableToAnthropic($body);
+    // A 1h automatic mark may not follow the explicit 5m system mark: given up.
+    expect($body)->not->toHaveKey('cache_control');
+})->with(['text', 'structured', 'stream'])->with(['stdClass', 'ArrayObject', 'JsonSerializable']);
+
+it('keeps an automatic mark of any container type that breaks no rule, as sent', function (string $container): void {
+    sendWithObjectAutomaticMark('text', automaticMarkAs($container), fourExplicit: false);
+
+    expect(json_decode(Http::recorded()[0][0]->body(), true)['cache_control'] ?? null)->toBe(['type' => 'ephemeral']);
+})->with(['stdClass', 'ArrayObject', 'JsonSerializable']);
