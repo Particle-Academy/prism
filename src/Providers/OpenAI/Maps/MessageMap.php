@@ -29,6 +29,21 @@ class MessageMap
     /** @var array<string, string> each call's call_id, by the call's id */
     protected array $callIds = [];
 
+    /** @var array<string, array<string, true>> every call_id a call id was sent with */
+    protected array $callIdSets = [];
+
+    /** @var array<int, int> each call item's place in message order, by item index */
+    protected array $ranks = [];
+
+    /** How many calls the messages mapped so far hold. */
+    protected int $callCount = 0;
+
+    /** @var array<int, ToolCall> the calls of the latest assistant message that has any */
+    protected array $answering = [];
+
+    /** @var array<array-key, int> how many results named each call_id since */
+    protected array $answered = [];
+
     /**
      * @param  array<int, Message>  $messages
      * @param  SystemMessage[]  $systemPrompts
@@ -53,7 +68,7 @@ class MessageMap
             $this->messages
         );
 
-        $this->mappedMessages = ToolCallWireIds::responses($this->mappedMessages);
+        $this->mappedMessages = ToolCallWireIds::responses($this->mappedMessages, $this->ranks);
         ToolCallIds::refuseDuplicatesInItems($this->mappedMessages);
 
         return $this->mappedMessages;
@@ -80,6 +95,8 @@ class MessageMap
 
     protected function mapToolResultMessage(ToolResultMessage $message): void
     {
+        ToolCallWireIds::assertResultsAnswer($this->answering, $message->toolResults, $this->answered, self::callIdOf(...), $this->resultCallId(...));
+
         foreach ($message->toolResults as $toolResult) {
             $output = $toolResult->wireResult();
             if (! is_string($output)) {
@@ -140,7 +157,15 @@ class MessageMap
             throw PrismException::coded('invalid_tool_call_id', ToolCallIds::MESSAGE);
         }
 
+        $this->callIdSets[$toolCall->id][$callId] = true;
+
         return $this->callIds[$toolCall->id] = $callId;
+    }
+
+    /** A call's call_id as callId() gives it, without recording it. */
+    protected static function callIdOf(ToolCall $toolCall): string
+    {
+        return $toolCall->resultId !== null && $toolCall->resultId !== '' ? $toolCall->resultId : $toolCall->id;
     }
 
     /**
@@ -160,6 +185,12 @@ class MessageMap
             throw PrismException::coded('invalid_tool_call_id', ToolCallIds::MESSAGE);
         }
 
+        // A result that names a call of the request under a call_id that
+        // call was never sent with answers nothing that was sent.
+        if (isset($this->callIdSets[$toolResult->toolCallId]) && ! isset($this->callIdSets[$toolResult->toolCallId][$callId])) {
+            throw PrismException::coded('unresolved_tool_result', ToolCallIds::UNRESOLVED_MESSAGE);
+        }
+
         return $callId;
     }
 
@@ -171,13 +202,23 @@ class MessageMap
 
             if ($toolCall->id !== '' && $resultId !== '') {
                 $this->callIds[$toolCall->id] = $resultId;
+                $this->callIdSets[$toolCall->id][$resultId] = true;
             }
+        }
+
+        // Calls are named and answered in message order, wherever they sit.
+        $base = $this->callCount;
+        $this->callCount += count($message->toolCalls);
+
+        if ($message->toolCalls !== []) {
+            $this->answering = array_values($message->toolCalls);
+            $this->answered = [];
         }
 
         $outputItems = $message->additionalContent['output_items'] ?? null;
 
         if (is_array($outputItems) && $outputItems !== []) {
-            $this->mapOutputItems($outputItems, $message->toolCalls);
+            $this->mapOutputItems($outputItems, array_values($message->toolCalls), $base);
 
             return;
         }
@@ -200,15 +241,8 @@ class MessageMap
                 }
 
                 foreach ($toolCalls as $toolCall) {
-                    ToolCallIds::assertSendable($toolCall->id);
-
-                    $this->mappedMessages[] = [
-                        'id' => $toolCall->id,
-                        'call_id' => $this->callId($toolCall),
-                        'type' => 'function_call',
-                        'name' => $toolCall->name,
-                        'arguments' => $toolCall->argumentsAsJson(),
-                    ];
+                    $this->ranks[count($this->mappedMessages)] = $base + (int) array_search($toolCall, array_values($message->toolCalls), true);
+                    $this->mappedMessages[] = $this->functionCallItem($toolCall);
                 }
             }
         }
@@ -236,8 +270,10 @@ class MessageMap
      * @param  array<array-key, mixed>  $outputItems
      * @param  array<array-key, ToolCall>  $toolCalls  the message's calls, whose arguments are already checked
      */
-    protected function mapOutputItems(array $outputItems, array $toolCalls = []): void
+    protected function mapOutputItems(array $outputItems, array $toolCalls = [], int $base = 0): void
     {
+        $taken = [];
+
         foreach ($outputItems as $item) {
             // Read by key whether it is replayed or dropped.
             StoredContentTypes::assertUnambiguousKeys($item);
@@ -253,10 +289,46 @@ class MessageMap
                     $call = collect($toolCalls)->first(fn (ToolCall $toolCall): bool => $toolCall->arguments === $text)
                         ?? new ToolCall('', '', $text);
                     $item['arguments'] = $call->replayableArgumentsText();
+
+                    // The call this item records, by call_id and arguments.
+                    $held = is_string($item['call_id'] ?? null)
+                        ? ToolCallWireIds::storedCallOf($toolCalls, $taken, $item['call_id'], $text, self::callIdOf(...))
+                        : null;
+
+                    if ($held !== null) {
+                        $taken[$held] = true;
+                        $this->ranks[count($this->mappedMessages)] = $base + $held;
+                    }
                 }
 
                 $this->mappedMessages[] = $item;
             }
         }
+
+        // A call the stored items do not hold is sent after them, and named
+        // after them: the stored items keep the provider's ids.
+        foreach ($toolCalls as $index => $toolCall) {
+            if (! isset($taken[$index])) {
+                $this->mappedMessages[] = $this->functionCallItem($toolCall);
+            }
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     *
+     * @throws PrismException with code invalid_tool_call_id
+     */
+    protected function functionCallItem(ToolCall $toolCall): array
+    {
+        ToolCallIds::assertSendable($toolCall->id);
+
+        return [
+            'id' => $toolCall->id,
+            'call_id' => $this->callId($toolCall),
+            'type' => 'function_call',
+            'name' => $toolCall->name,
+            'arguments' => $toolCall->argumentsAsJson(),
+        ];
     }
 }

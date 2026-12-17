@@ -6,6 +6,8 @@ namespace Prism\Prism\Support;
 
 use Closure;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\ToolResult;
 
 /**
  * The ids tool calls and results are sent with, one rule for every map that
@@ -133,12 +135,17 @@ class ToolCallWireIds
      * built from the request's calls or replayed from stored content. A
      * server tool's result in the same assistant message pairs there.
      *
+     * $ranks gives, by `<message>.<block>` path, the place of a call's
+     * ToolCall in its message. Those calls are named and paired in that
+     * order (see inMessageOrder()); the blocks stay where they are.
+     *
      * @param  array<array-key, mixed>  $messages
+     * @param  array<string, int>  $ranks
      * @return array<array-key, mixed>
      *
      * @throws PrismException with code duplicate_tool_call_id
      */
-    public static function anthropic(array $messages): array
+    public static function anthropic(array $messages, array $ranks = []): array
     {
         $state = new ToolCallWireState(self::wireId(...));
 
@@ -154,8 +161,10 @@ class ToolCallWireIds
             if ($calls !== []) {
                 $state->startMessage();
 
-                foreach ($calls as $index => $block) {
-                    $messages[$at]['content'][$index]['id'] = $state->call($block['id']);
+                $order = self::inMessageOrder(array_keys($calls), fn (int|string $index): ?int => $ranks[$at.'.'.$index] ?? null);
+
+                foreach ($order as $index) {
+                    $messages[$at]['content'][$index]['id'] = $state->call($calls[$index]['id']);
                 }
             }
 
@@ -193,37 +202,29 @@ class ToolCallWireIds
      * prefix, since both forms keep the start of the id. An item id equal to
      * its `call_id` is sent equal to the call's wire id instead.
      *
+     * $ranks gives, by item index, the place of a call's ToolCall in the
+     * request's messages. A turn's calls are named and paired in that order
+     * (see inMessageOrder()); the items stay where they are.
+     *
      * @param  array<array-key, mixed>  $items
+     * @param  array<array-key, int>  $ranks
      * @return array<array-key, mixed>
      *
      * @throws PrismException with code duplicate_tool_call_id
      */
-    public static function responses(array $items): array
+    public static function responses(array $items, array $ranks = []): array
     {
         $state = new ToolCallWireState(self::wireId(...));
-        $inCalls = false;
+        $turn = [];
 
         foreach ($items as $at => $item) {
             $type = is_array($item) ? ($item['type'] ?? null) : null;
 
             if ($type === 'function_call') {
-                if (! $inCalls) {
-                    $state->startMessage();
-                    $inCalls = true;
-                }
-
-                $callId = is_string($item['call_id'] ?? null) && $item['call_id'] !== '' ? $item['call_id'] : null;
-
-                if ($callId !== null) {
-                    $items[$at]['call_id'] = $state->call($callId);
-                }
-
-                if (is_string($item['id'] ?? null) && $item['id'] !== '') {
-                    // An item id equal to its call_id stays equal to it.
-                    $items[$at]['id'] = $item['id'] === $callId ? $items[$at]['call_id'] : $state->name($item['id']);
-                }
+                $turn[] = $at;
             } elseif ($type === 'function_call_output') {
-                $inCalls = false;
+                $items = self::nameTurn($items, $turn, $state, $ranks);
+                $turn = [];
 
                 if (is_string($item['call_id'] ?? null)) {
                     $items[$at]['call_id'] = $state->result($item['call_id']);
@@ -231,8 +232,189 @@ class ToolCallWireIds
             }
         }
 
+        $items = self::nameTurn($items, $turn, $state, $ranks);
         $state->startMessage();
 
         return $items;
+    }
+
+    /**
+     * $positions (wire order) in the order their calls are named: a call with
+     * a rank (its ToolCall's place in message order) takes the next ranked
+     * slot in rank order; a call with none (a stored item or block no
+     * ToolCall holds) keeps its own slot. With no ranks, or ranks already in
+     * wire order, this is wire order.
+     *
+     * @param  list<int|string>  $positions
+     * @param  Closure(int|string): ?int  $rank
+     * @return list<int|string>
+     */
+    public static function inMessageOrder(array $positions, Closure $rank): array
+    {
+        $ranked = array_values(array_filter($positions, fn (int|string $at): bool => $rank($at) !== null));
+        usort($ranked, fn (int|string $a, int|string $b): int => $rank($a) <=> $rank($b));
+
+        $order = [];
+
+        foreach ($positions as $at) {
+            $order[] = $rank($at) === null ? $at : (array_shift($ranked) ?? $at);
+        }
+
+        return $order;
+    }
+
+    /**
+     * Which of $toolCalls (not yet in $taken) a stored call block or item
+     * records: the first with its id and the same arguments, else the first
+     * with its id. Null when none has its id.
+     *
+     * @param  array<int, ToolCall>  $toolCalls
+     * @param  array<int, true>  $taken
+     */
+    public static function storedCallOf(array $toolCalls, array $taken, string $id, mixed $arguments, ?Closure $idOf = null): ?int
+    {
+        $idOf ??= fn (ToolCall $toolCall): string => $toolCall->id;
+        $first = null;
+        $wanted = self::canonicalArguments($arguments);
+
+        foreach ($toolCalls as $index => $toolCall) {
+            if (isset($taken[$index])) {
+                continue;
+            }
+            if ($idOf($toolCall) !== $id) {
+                continue;
+            }
+            if ($wanted !== null && $wanted === self::canonicalArguments($toolCall->hasMalformedArguments() ? null : $toolCall->arguments())) {
+                return $index;
+            }
+
+            $first ??= $index;
+        }
+
+        return $first;
+    }
+
+    /**
+     * Refuses results that do not plainly answer the calls they pair with.
+     * Results pair in message order, the k-th result naming an id with the
+     * k-th call holding it; where a message holds an id more than once, a
+     * result whose tool name, or whose arguments (when it carries any),
+     * differ from its call's is ambiguous.
+     *
+     * @param  array<int, ToolCall>  $toolCalls  the calls of the message the results answer
+     * @param  array<int, ToolResult>  $toolResults
+     * @param  array<array-key, int>  $answered  how many results named each id so far; updated
+     *
+     * @param-out array<array-key, int> $answered
+     *
+     * @throws PrismException with code duplicate_tool_call_id
+     */
+    public static function assertResultsAnswer(array $toolCalls, array $toolResults, array &$answered, ?Closure $idOfCall = null, ?Closure $idOfResult = null): void
+    {
+        $idOfCall ??= fn (ToolCall $toolCall): string => $toolCall->id;
+        $idOfResult ??= fn (ToolResult $toolResult): string => $toolResult->toolCallId;
+        $byId = [];
+
+        foreach ($toolCalls as $toolCall) {
+            $byId[$idOfCall($toolCall)][] = $toolCall;
+        }
+
+        foreach ($toolResults as $toolResult) {
+            $id = $idOfResult($toolResult);
+            $calls = $byId[$id] ?? [];
+            $k = $answered[$id] ?? 0;
+            $answered[$id] = $k + 1;
+            if (count($calls) < 2) {
+                continue;
+            }
+            if (! isset($calls[$k])) {
+                continue;
+            }
+
+            $call = $calls[$k];
+            $args = self::canonicalArguments($toolResult->args === [] ? null : $toolResult->args);
+
+            if ($toolResult->toolName !== $call->name
+                || ($args !== null && $args !== self::canonicalArguments($call->hasMalformedArguments() ? null : $call->arguments()))) {
+                throw PrismException::coded('duplicate_tool_call_id', ToolCallIds::DUPLICATE_MESSAGE);
+            }
+        }
+    }
+    /**
+     * One Responses turn's calls, named in message order.
+     *
+     * @param  array<array-key, mixed>  $items
+     * @param  list<int|string>  $turn  the turn's call items, in wire order
+     * @param  array<array-key, int>  $ranks
+     * @return array<array-key, mixed>
+     *
+     * @throws PrismException with code duplicate_tool_call_id
+     */
+    protected static function nameTurn(array $items, array $turn, ToolCallWireState $state, array $ranks): array
+    {
+        if ($turn === []) {
+            return $items;
+        }
+
+        $state->startMessage();
+
+        foreach (self::inMessageOrder($turn, fn (int|string $at): ?int => $ranks[$at] ?? null) as $at) {
+            /** @var array<string, mixed> $item */
+            $item = $items[$at];
+            $callId = is_string($item['call_id'] ?? null) && $item['call_id'] !== '' ? $item['call_id'] : null;
+
+            if ($callId !== null) {
+                $items[$at]['call_id'] = $state->call($callId);
+            }
+
+            if (is_string($item['id'] ?? null) && $item['id'] !== '') {
+                // An item id equal to its call_id stays equal to it.
+                $items[$at]['id'] = $item['id'] === $callId ? $items[$at]['call_id'] : $state->name($item['id']);
+            }
+        }
+
+        return $items;
+    }
+
+    /** Arguments as one JSON text, keys sorted at every level; null for none. */
+    protected static function canonicalArguments(mixed $arguments): ?string
+    {
+        if (is_string($arguments)) {
+            try {
+                $arguments = Json::decode($arguments, preservingContainerTypes: true);
+            } catch (\JsonException) {
+                return null;
+            }
+        }
+
+        if ($arguments === null) {
+            return null;
+        }
+
+        $sort = function (mixed $value) use (&$sort): mixed {
+            if (is_object($value)) {
+                $value = get_object_vars($value);
+
+                if ($value === []) {
+                    return new \stdClass;
+                }
+            }
+
+            if (! is_array($value)) {
+                return $value;
+            }
+
+            if (! array_is_list($value)) {
+                ksort($value);
+            }
+
+            return array_map($sort, $value);
+        };
+
+        try {
+            return json_encode($sort($arguments), JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return null;
+        }
     }
 }

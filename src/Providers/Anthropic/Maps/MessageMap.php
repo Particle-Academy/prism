@@ -71,8 +71,8 @@ class MessageMap
         static::$dropped = [];
 
         try {
-            [$mapped, $derived] = self::mapAndDerive($messages, $requestProviderOptions, $model);
-            $mapped = ToolCallWireIds::anthropic($mapped);
+            [$mapped, $derived, $ranks] = self::mapAndDerive($messages, $requestProviderOptions, $model);
+            $mapped = ToolCallWireIds::anthropic($mapped, $ranks);
             ToolCallIds::refuseDuplicatesInBlocks($mapped);
 
             return [$mapped, $derived, static::$dropped];
@@ -133,7 +133,7 @@ class MessageMap
     /**
      * @param  array<int, Message>  $messages
      * @param  array<string, mixed>  $requestProviderOptions
-     * @return array{0: array<int, mixed>, 1: list<string>}
+     * @return array{0: array<int, mixed>, 1: list<string>, 2: array<string, int>}
      */
     protected static function mapAndDerive(array $messages, array $requestProviderOptions, ?string $model): array
     {
@@ -152,6 +152,7 @@ class MessageMap
         // pass for a mark Prism placed, and nothing in the payload is rewritten.
         $derivedPath = $breakpoint === null ? null : self::derivedMarkPath($hinted, $breakpoint);
         $mappedMessages = self::withoutEmptyAssistantMessages($hinted);
+        $ranks = self::callRanks($messages, $hinted);
 
         if (isset($requestProviderOptions['tool_result_cache_type'])) {
             $lastToolResultIndex = null;
@@ -184,7 +185,68 @@ class MessageMap
         // what a system message follows.
         self::assertSystemMessagePlacement($mappedMessages);
 
-        return [$mappedMessages, $derivedPath === null ? [] : [$derivedPath]];
+        return [$mappedMessages, $derivedPath === null ? [] : [$derivedPath], $ranks];
+    }
+
+    /**
+     * Each `tool_use` block's place among its message's tool calls, by
+     * `<message>.<block>` path in the list withoutEmptyAssistantMessages()
+     * returns: a block records the call with its id and input. Calls sharing
+     * an id are then named and answered in message order. Results are
+     * checked against the calls they answer in that order.
+     *
+     * @param  array<int, Message>  $messages
+     * @param  array<int, array<string, mixed>>  $hinted  one mapped message per message
+     * @return array<string, int>
+     *
+     * @throws PrismException with code duplicate_tool_call_id
+     */
+    protected static function callRanks(array $messages, array $hinted): array
+    {
+        $ranks = [];
+        $answering = [];
+        $answered = [];
+        $at = 0;
+
+        foreach ($hinted as $index => $mapped) {
+            if ($mapped['role'] === 'assistant' && $mapped['content'] === []) {
+                continue;
+            }
+
+            $message = $messages[$index];
+
+            if ($message instanceof AssistantMessage && $message->toolCalls !== []) {
+                $answering = array_values($message->toolCalls);
+                $answered = [];
+                $taken = [];
+
+                foreach (is_array($mapped['content']) ? $mapped['content'] : [] as $block => $content) {
+                    if (! is_array($content)) {
+                        continue;
+                    }
+                    if (($content['type'] ?? null) !== 'tool_use') {
+                        continue;
+                    }
+                    if (! is_string($content['id'] ?? null)) {
+                        continue;
+                    }
+                    $held = ToolCallWireIds::storedCallOf($answering, $taken, $content['id'], $content['input'] ?? null);
+
+                    if ($held !== null) {
+                        $taken[$held] = true;
+                        $ranks[$at.'.'.$block] = $held;
+                    }
+                }
+            }
+
+            if ($message instanceof ToolResultMessage) {
+                ToolCallWireIds::assertResultsAnswer($answering, $message->toolResults, $answered);
+            }
+
+            $at++;
+        }
+
+        return $ranks;
     }
 
     /**

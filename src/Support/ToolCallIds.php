@@ -19,6 +19,8 @@ class ToolCallIds
 
     public const DUPLICATE_MESSAGE = 'Two tool calls or two tool results in this request would be sent with the same id, so they could not be told apart.';
 
+    public const UNRESOLVED_MESSAGE = 'A tool result in this request names a tool call under a call id that call was not sent with, so it could not be paired.';
+
     /**
      * Anthropic messages: two tool_use blocks sharing an id, or two
      * tool_result blocks sharing a tool_use_id, leave calls and results
