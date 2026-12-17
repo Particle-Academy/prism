@@ -190,7 +190,8 @@ class ToolCallWireIds
      * `function_call` items not broken by a `function_call_output`. A call's
      * `call_id` is remapped and its results follow it. Its item id (optional
      * on input) is renamed separately by the same rule, which keeps the `fc_`
-     * prefix, since both forms keep the start of the id.
+     * prefix, since both forms keep the start of the id. An item id equal to
+     * its `call_id` is sent equal to the call's wire id instead.
      *
      * @param  array<array-key, mixed>  $items
      * @return array<array-key, mixed>
