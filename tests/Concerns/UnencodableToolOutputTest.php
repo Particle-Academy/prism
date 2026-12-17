@@ -81,8 +81,8 @@ it('fails the call, tells the model, and goes on when a tool returns output JSON
 
     expect(unencodableSentResults())->toBe(['t1' => UNENCODABLE_TEXT])
         ->and($response->text)->toBe('ok')
-        ->and($response->toolResults)->toHaveCount(1)
-        ->and($response->toolResults[0]->result)->toBe(UNENCODABLE_TEXT);
+        ->and($response->steps[0]->toolResults)->toHaveCount(1)
+        ->and($response->steps[0]->toolResults[0]->result)->toBe(UNENCODABLE_TEXT);
 })->with([
     'sequential' => false,
     'concurrent' => true,

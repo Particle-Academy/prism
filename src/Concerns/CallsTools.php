@@ -10,6 +10,7 @@ use Illuminate\Concurrency\ProcessDriver;
 use Illuminate\Support\Facades\Concurrency;
 use Illuminate\Support\ItemNotFoundException;
 use Illuminate\Support\MultipleItemsFoundException;
+use JsonException;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Streaming\EventID;
@@ -28,6 +29,7 @@ use Prism\Prism\Telemetry\Telemetry;
 use Prism\Prism\Telemetry\TelemetryContext;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Tool;
+use Prism\Prism\ValueObjects\Artifact;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\ToolApprovalRequest;
@@ -1188,6 +1190,8 @@ trait CallsTools
      */
     private static function classifyToolExecution(ToolCall $call, array $result): array
     {
+        $result = self::withSendableOutput($result);
+
         if ($result['failed']) {
             return $result;
         }
@@ -1204,6 +1208,66 @@ trait CallsTools
         }
 
         return $result;
+    }
+
+    /**
+     * Tool output JSON cannot send (invalid UTF-8 in the result, in a tool
+     * error's message, or in an artifact) fails the call like any other tool
+     * failure, so the model is told and the run goes on. Left as it was, it
+     * would fail to encode in the next request and end the run. Checked
+     * where every result, sequential or concurrent, is classified.
+     *
+     * @param  array{toolResult: ToolResult, events: array<int, ToolResultEvent|ArtifactEvent>, durationMs: float, failed: bool, failure: ?string}  $result
+     * @return array{toolResult: ToolResult, events: array<int, ToolResultEvent|ArtifactEvent>, durationMs: float, failed: bool, failure: ?string}
+     */
+    protected static function withSendableOutput(array $result): array
+    {
+        $toolResult = $result['toolResult'];
+
+        try {
+            json_encode([
+                $toolResult->result,
+                array_map(fn (Artifact $artifact): array => $artifact->toArray(), $toolResult->artifacts),
+            ], JSON_THROW_ON_ERROR);
+
+            return $result;
+        } catch (JsonException) {
+            // Replaced below with a result that can be sent.
+        }
+
+        $message = "The tool's result could not be serialised, so it was not recorded.";
+        $messageId = '';
+
+        foreach ($result['events'] as $event) {
+            if ($event instanceof ToolResultEvent) {
+                $messageId = $event->messageId;
+
+                break;
+            }
+        }
+
+        $failed = new ToolResult(
+            toolCallId: $toolResult->toolCallId,
+            toolName: $toolResult->toolName,
+            args: $toolResult->args,
+            result: $message,
+            toolCallResultId: $toolResult->toolCallResultId,
+        );
+
+        return [
+            'toolResult' => $failed,
+            'events' => [new ToolResultEvent(
+                id: EventID::generate(),
+                timestamp: time(),
+                toolResult: $failed,
+                messageId: $messageId,
+                success: false,
+                error: $message,
+            )],
+            'durationMs' => $result['durationMs'],
+            'failed' => true,
+            'failure' => 'tool_error',
+        ];
     }
 
     private static function toolExceptionKind(Throwable $failure): string
