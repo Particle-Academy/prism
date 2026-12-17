@@ -16,14 +16,15 @@ use Prism\Prism\ValueObjects\ToolResult;
  *
  * Results that share a call id answer their calls in order, so a step that
  * repeats an id has its results put in call order before ids are assigned:
- * a call that ran first can have its result recorded after another's. Each
- * result is placed at the step's only call with its id, or, where that id
- * repeats, at the only such call with the result's tool name. Arguments
- * never decide an order. When any result cannot be placed that way (no name
- * where its id repeats, a name several of those calls share, no call of the
- * step, or a call another result took), the order given is kept, and a step
- * whose call ids are all distinct is never reordered. A result never moves
- * to another message.
+ * a call that ran first can have its result recorded after another's. A
+ * result goes to the step's only call with its id, or, where that id
+ * repeats, to the calls with that id and the result's tool name, which the
+ * results naming them fill in the order they were recorded. Arguments never
+ * decide an order. When any result cannot be placed that way (no name where
+ * its id repeats, no call of the step with its id, or more results than
+ * calls for its id and name), the order given is kept, and a step whose
+ * call ids are all distinct is never reordered. A result never moves to
+ * another message.
  */
 class StepResultOrder
 {
@@ -43,23 +44,28 @@ class StepResultOrder
         }
 
         $placed = [];
-        $taken = [];
+        $filled = [];
 
         foreach ($results as $at => $result) {
             $candidates = array_keys(array_filter($calls, fn (ToolCall $toolCall): bool => $toolCall->id === $result->toolCallId));
 
-            if (count($candidates) > 1) {
+            $repeats = count($candidates) > 1;
+
+            if ($repeats) {
                 $candidates = $result->toolName === ''
                     ? []
                     : array_values(array_filter($candidates, fn (int $index): bool => $calls[$index]->name === $result->toolName));
             }
 
-            if (count($candidates) !== 1 || isset($taken[$candidates[0]])) {
+            $group = $result->toolCallId."\0".($repeats ? $result->toolName : '');
+            $next = $filled[$group] ?? 0;
+
+            if (! isset($candidates[$next])) {
                 return $toolResults;
             }
 
-            $taken[$candidates[0]] = true;
-            $placed[$at] = $candidates[0];
+            $filled[$group] = $next + 1;
+            $placed[$at] = $candidates[$next];
         }
 
         asort($placed);
