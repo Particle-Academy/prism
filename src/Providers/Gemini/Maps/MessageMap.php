@@ -7,7 +7,6 @@ namespace Prism\Prism\Providers\Gemini\Maps;
 use Exception;
 use Illuminate\Support\Arr;
 use Prism\Prism\Contracts\Message;
-use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Support\ToolOutputMarks;
 use Prism\Prism\ValueObjects\Media\Audio;
 use Prism\Prism\ValueObjects\Media\Document;
@@ -61,18 +60,14 @@ class MessageMap
         };
     }
 
+    /**
+     * The API takes one system instruction with any number of parts: each
+     * system prompt is one part, in the order given.
+     */
     protected function mapSystemMessage(SystemMessage $message): void
     {
-        if (isset($this->contents['system_instruction'])) {
-            throw new PrismException('Gemini only supports one system instruction.');
-        }
-
-        $this->contents['system_instruction'] = [
-            'parts' => [
-                [
-                    'text' => $message->content,
-                ],
-            ],
+        $this->contents['system_instruction']['parts'][] = [
+            'text' => $message->content,
         ];
     }
 
