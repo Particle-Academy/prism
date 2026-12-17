@@ -1,0 +1,1087 @@
+{
+  "format": "harness-wire-ids-v1",
+  "note": "The request wire-id form and pairing rule the harness request view and core share, as vectors. Messages are abstract: an assistant message with tool_calls (id, and call_id for a Responses call whose item id is id; content_blocks for provider tool_use blocks replayed from stored content), then a tool-result message whose results name a call by id (by call_id for a Responses call). expected.sent gives the wire ids in order, each result with its call's ids and each replayed block with its call's wire id; expected.refused names the typed refusal. A result pairs only with the LATEST assistant message with tool calls before it; a text-only assistant message does not change which. For an id that message calls k times with r results naming it, 0 < r < k or r > k is refused and r = 0 is sent. Same-id results answer that id's calls in the order they appear. A result naming no call of its message is refused when its id is already in USED (a late result), otherwise sent under its own id, which joins USED. The rule applies to the FINAL body, replayed provider blocks included.",
+  "rule": "And (0.10.0, G-540) the request view sends every call under a wire id no earlier row of the request used. One USED set per request, filled oldest row first with every id the request emits: call ids, result ids, Responses item ids and call ids. The first occurrence of an id is sent as stored. A later call whose id is in USED is sent under the first candidate not in USED, for n = 1, 2, 3 (decimal, no leading zeros): <id>_<n> when <id> is entirely in [A-Za-z0-9_-] and <id>_<n> is at most 64 characters; otherwise <p>_<h>, where <h> is the first 16 lowercase hex characters of SHA-256 over the UTF-8 bytes of <id>, U+000A and decimal <n>, and <p> is <id> with every character outside [A-Za-z0-9_-] removed, cut to its first 47 characters, or the text id when nothing is left. The chosen id joins USED. A call whose result id equals its id keeps the two equal; a Responses item id and call id are each renamed by the same rule, so the item id keeps its fc_ prefix. Each result is sent with its call's wire ids. Calls that share an id in one assistant message are answered by that id's results in their tool-result message IN ORDER: the first result answers the first call, the next the next. An approval request in the view names its call's wire id; the approval request as stored keeps naming the call's original id, and the decision stays bound to the stored call (thr-0079, thr-0080). The rows as stored are unchanged, and a wire id depends only on earlier rows, so request k is sent again unchanged inside request k+1 (thr-0076, thr-0077). thr-0070..thr-0075 pin the forms; thr-0018, thr-0024, thr-0049, thr-0050, thr-0052, thr-0054 and thr-0055 changed deliberately to carry them; thr-0078 (`in_run`) pins the run's next request, built from its own messages, to the same wire ids as the history replay of the same rows.",
+  "vectors": [
+    {
+      "id": "same-message-pair",
+      "title": "two calls with one id in one assistant message; their results answer them in order",
+      "messages": [
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "weather",
+              "arguments": {
+                "city": "Paris"
+              }
+            },
+            {
+              "id": "c1",
+              "name": "weather",
+              "arguments": {
+                "city": "Rome"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool_results",
+          "results": [
+            {
+              "id": "c1",
+              "content": "Sunny in Paris"
+            },
+            {
+              "id": "c1",
+              "content": "Rainy in Rome"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "sent": [
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "c1"
+              },
+              {
+                "id": "c1_1"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "c1",
+                "content": "Sunny in Paris"
+              },
+              {
+                "id": "c1_1",
+                "content": "Rainy in Rome"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "repeat-across-messages",
+      "title": "a later assistant message repeats an answered id",
+      "messages": [
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "weather",
+              "arguments": {
+                "city": "Paris"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool_results",
+          "results": [
+            {
+              "id": "c1",
+              "content": "Sunny in Paris"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "weather",
+              "arguments": {
+                "city": "Rome"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool_results",
+          "results": [
+            {
+              "id": "c1",
+              "content": "Rainy in Rome"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "sent": [
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "c1"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "c1",
+                "content": "Sunny in Paris"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "c1_1"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "c1_1",
+                "content": "Rainy in Rome"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "moves-past-a-lookalike",
+      "title": "an original c1_1 beside two c1",
+      "messages": [
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "c1_1",
+              "name": "weather",
+              "arguments": {
+                "city": "Oslo"
+              }
+            },
+            {
+              "id": "c1",
+              "name": "weather",
+              "arguments": {
+                "city": "Paris"
+              }
+            },
+            {
+              "id": "c1",
+              "name": "weather",
+              "arguments": {
+                "city": "Rome"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool_results",
+          "results": [
+            {
+              "id": "c1_1",
+              "content": "Snow in Oslo"
+            },
+            {
+              "id": "c1",
+              "content": "Sunny in Paris"
+            },
+            {
+              "id": "c1",
+              "content": "Rainy in Rome"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "sent": [
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "c1_1"
+              },
+              {
+                "id": "c1"
+              },
+              {
+                "id": "c1_2"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "c1_1",
+                "content": "Snow in Oslo"
+              },
+              {
+                "id": "c1",
+                "content": "Sunny in Paris"
+              },
+              {
+                "id": "c1_2",
+                "content": "Rainy in Rome"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "sixty-four-characters",
+      "title": "a 64-character id repeated takes the hash form",
+      "messages": [
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "call_a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e",
+              "name": "weather",
+              "arguments": {
+                "city": "Paris"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool_results",
+          "results": [
+            {
+              "id": "call_a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e",
+              "content": "Sunny in Paris"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "call_a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e",
+              "name": "weather",
+              "arguments": {
+                "city": "Rome"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool_results",
+          "results": [
+            {
+              "id": "call_a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e",
+              "content": "Rainy in Rome"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "sent": [
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "call_a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "call_a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e",
+                "content": "Sunny in Paris"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "call_a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1_355dc03a8f39ec78"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "call_a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1_355dc03a8f39ec78",
+                "content": "Rainy in Rome"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "outside-the-alphabet",
+      "title": "call.x repeated takes the hash form",
+      "messages": [
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "call.x",
+              "name": "weather",
+              "arguments": {
+                "city": "Paris"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool_results",
+          "results": [
+            {
+              "id": "call.x",
+              "content": "Sunny in Paris"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "call.x",
+              "name": "weather",
+              "arguments": {
+                "city": "Rome"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool_results",
+          "results": [
+            {
+              "id": "call.x",
+              "content": "Rainy in Rome"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "sent": [
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "call.x"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "call.x",
+                "content": "Sunny in Paris"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "callx_83b2efcd8daa9c1a"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "callx_83b2efcd8daa9c1a",
+                "content": "Rainy in Rome"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "shared-47-prefix",
+      "title": "two 63-character ids sharing 47 characters, each repeated: four distinct wire ids",
+      "messages": [
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "toolu_x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x_first_tail_abcd",
+              "name": "weather",
+              "arguments": {
+                "city": "Paris"
+              }
+            },
+            {
+              "id": "toolu_x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x_other_tail_hijk",
+              "name": "weather",
+              "arguments": {
+                "city": "Oslo"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool_results",
+          "results": [
+            {
+              "id": "toolu_x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x_first_tail_abcd",
+              "content": "Sunny in Paris"
+            },
+            {
+              "id": "toolu_x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x_other_tail_hijk",
+              "content": "Snow in Oslo"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "toolu_x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x_first_tail_abcd",
+              "name": "weather",
+              "arguments": {
+                "city": "Rome"
+              }
+            },
+            {
+              "id": "toolu_x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x_other_tail_hijk",
+              "name": "weather",
+              "arguments": {
+                "city": "Oslo again"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool_results",
+          "results": [
+            {
+              "id": "toolu_x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x_first_tail_abcd",
+              "content": "Rainy in Rome"
+            },
+            {
+              "id": "toolu_x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x_other_tail_hijk",
+              "content": "Snow in Oslo"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "sent": [
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "toolu_x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x_first_tail_abcd"
+              },
+              {
+                "id": "toolu_x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x_other_tail_hijk"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "toolu_x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x_first_tail_abcd",
+                "content": "Sunny in Paris"
+              },
+              {
+                "id": "toolu_x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x_other_tail_hijk",
+                "content": "Snow in Oslo"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "toolu_x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x_08b4c23d80307b37"
+              },
+              {
+                "id": "toolu_x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x_527e4466260df0a5"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "toolu_x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x_08b4c23d80307b37",
+                "content": "Rainy in Rome"
+              },
+              {
+                "id": "toolu_x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x9y8z7w6v5x_527e4466260df0a5",
+                "content": "Snow in Oslo"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "responses-item-and-call-id",
+      "title": "a Responses item id and call id repeated by a later message; results name the call by call_id",
+      "messages": [
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "fc_1",
+              "name": "weather",
+              "arguments": {
+                "city": "Paris"
+              },
+              "call_id": "call_1"
+            }
+          ]
+        },
+        {
+          "role": "tool_results",
+          "results": [
+            {
+              "id": "call_1",
+              "content": "Sunny in Paris"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "fc_1",
+              "name": "weather",
+              "arguments": {
+                "city": "Rome"
+              },
+              "call_id": "call_1"
+            }
+          ]
+        },
+        {
+          "role": "tool_results",
+          "results": [
+            {
+              "id": "call_1",
+              "content": "Rainy in Rome"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "sent": [
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "fc_1",
+                "call_id": "call_1"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_1",
+                "call_id": "call_1",
+                "content": "Sunny in Paris"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "fc_1_1",
+                "call_id": "call_1_1"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_1_1",
+                "call_id": "call_1_1",
+                "content": "Rainy in Rome"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "no-results-yet",
+      "title": "two calls with one id and no results for them: not a mismatch, sent with two wire ids",
+      "messages": [
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "weather",
+              "arguments": {
+                "city": "Paris"
+              }
+            },
+            {
+              "id": "c1",
+              "name": "weather",
+              "arguments": {
+                "city": "Rome"
+              }
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "sent": [
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "c1"
+              },
+              {
+                "id": "c1_1"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "text-only-message-between",
+      "title": "a text-only assistant message between a call and its result does not change which message the result answers",
+      "messages": [
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "weather",
+              "arguments": {
+                "city": "Paris"
+              }
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "tool_calls": []
+        },
+        {
+          "role": "tool_results",
+          "results": [
+            {
+              "id": "c1",
+              "content": "Sunny in Paris"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "sent": [
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "c1"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "tool_calls": []
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "c1",
+                "content": "Sunny in Paris"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "result-for-an-unseen-id",
+      "title": "a result naming an id no row sent is sent under its own id",
+      "messages": [
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "weather",
+              "arguments": {
+                "city": "Paris"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool_results",
+          "results": [
+            {
+              "id": "c1",
+              "content": "Sunny in Paris"
+            },
+            {
+              "id": "c9",
+              "content": "Snow in Oslo"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "sent": [
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "c1"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "c1",
+                "content": "Sunny in Paris"
+              },
+              {
+                "id": "c9",
+                "content": "Snow in Oslo"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "replayed-tool-use-block",
+      "title": "a replayed provider tool_use block reusing an earlier id is sent under its call's wire id, so the final body has no duplicate",
+      "messages": [
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "weather",
+              "arguments": {
+                "city": "Paris"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool_results",
+          "results": [
+            {
+              "id": "c1",
+              "content": "Sunny in Paris"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "weather",
+              "arguments": {
+                "city": "Rome"
+              }
+            }
+          ],
+          "content_blocks": [
+            {
+              "type": "tool_use",
+              "id": "c1",
+              "name": "weather",
+              "input": {
+                "city": "Rome"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool_results",
+          "results": [
+            {
+              "id": "c1",
+              "content": "Rainy in Rome"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "sent": [
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "c1"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "c1",
+                "content": "Sunny in Paris"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "c1_1"
+              }
+            ],
+            "content_blocks": [
+              {
+                "id": "c1_1"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "c1_1",
+                "content": "Rainy in Rome"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "fewer-results-than-calls",
+      "title": "two calls with one id, one result for it: which call it answers is ambiguous",
+      "messages": [
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "weather",
+              "arguments": {
+                "city": "Paris"
+              }
+            },
+            {
+              "id": "c1",
+              "name": "weather",
+              "arguments": {
+                "city": "Rome"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool_results",
+          "results": [
+            {
+              "id": "c1",
+              "content": "Sunny in Paris"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "refused": "duplicate_tool_call_id"
+      }
+    },
+    {
+      "id": "more-results-than-calls",
+      "title": "one call, two results with its id: ambiguous",
+      "messages": [
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "weather",
+              "arguments": {
+                "city": "Paris"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool_results",
+          "results": [
+            {
+              "id": "c1",
+              "content": "Sunny in Paris"
+            },
+            {
+              "id": "c1",
+              "content": "Rainy in Rome"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "refused": "duplicate_tool_call_id"
+      }
+    },
+    {
+      "id": "late-result",
+      "title": "a result names a call of an earlier assistant message, not of the message it answers: ambiguous",
+      "messages": [
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "c1",
+              "name": "weather",
+              "arguments": {
+                "city": "Paris"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool_results",
+          "results": [
+            {
+              "id": "c1",
+              "content": "Sunny in Paris"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "c2",
+              "name": "weather",
+              "arguments": {
+                "city": "Rome"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool_results",
+          "results": [
+            {
+              "id": "c2",
+              "content": "Rainy in Rome"
+            },
+            {
+              "id": "c1",
+              "content": "Sunny in Paris"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "refused": "duplicate_tool_call_id"
+      }
+    }
+  ],
+  "mistral": {
+    "note": "Core only, not the harness view: Mistral accepts 9 characters of [a-zA-Z0-9], so a RENAMED id there takes this candidate in place of <id>_<n> / <p>_<h>. First occurrences, USED and n are as in the rule. H = SHA-256 over the UTF-8 bytes of <id>, U+000A and decimal <n>; the candidate is D[H[i] mod 62] for i = 0..8, D = digits, then lowercase, then uppercase.",
+    "alphabet": "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "candidates": [
+      {
+        "id": "c1",
+        "n": 1,
+        "candidate": "DoITu53LA"
+      },
+      {
+        "id": "c1",
+        "n": 2,
+        "candidate": "W9CblLicv"
+      },
+      {
+        "id": "0",
+        "n": 1,
+        "candidate": "utbLqBbFY"
+      },
+      {
+        "id": "0",
+        "n": 2,
+        "candidate": "W2VmybhF4"
+      },
+      {
+        "id": "call.x",
+        "n": 1,
+        "candidate": "7SRjhKwqp"
+      }
+    ],
+    "bump": {
+      "messages": [
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "DoITu53LA",
+              "name": "weather",
+              "arguments": {
+                "city": "Oslo"
+              }
+            },
+            {
+              "id": "c1",
+              "name": "weather",
+              "arguments": {
+                "city": "Paris"
+              }
+            },
+            {
+              "id": "c1",
+              "name": "weather",
+              "arguments": {
+                "city": "Rome"
+              }
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "sent": [
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "DoITu53LA"
+              },
+              {
+                "id": "c1"
+              },
+              {
+                "id": "W9CblLicv"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}
