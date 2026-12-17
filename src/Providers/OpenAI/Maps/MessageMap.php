@@ -167,8 +167,10 @@ class MessageMap
     {
         // Every call's call_id, whichever path sends it, for its results.
         foreach ($message->toolCalls as $toolCall) {
-            if ($toolCall->id !== '' && ($toolCall->resultId ?? '') !== '') {
-                $this->callIds[$toolCall->id] = $toolCall->resultId;
+            $resultId = $toolCall->resultId ?? '';
+
+            if ($toolCall->id !== '' && $resultId !== '') {
+                $this->callIds[$toolCall->id] = $resultId;
             }
         }
 

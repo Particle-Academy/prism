@@ -45,7 +45,7 @@ function sendResponsesThread(array $messages): array
 
     $recorded = Http::recorded();
 
-    return [$recorded->isEmpty() ? null : json_decode($recorded->first()[0]->body(), true), $error];
+    return [$recorded->isEmpty() ? null : json_decode((string) $recorded->first()[0]->body(), true), $error];
 }
 
 /**

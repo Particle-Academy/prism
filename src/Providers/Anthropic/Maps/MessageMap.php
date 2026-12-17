@@ -29,6 +29,7 @@ use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
+use Prism\Prism\ValueObjects\ProviderToolCall;
 use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\ToolResult;
 
@@ -510,24 +511,50 @@ class MessageMap
     /**
      * A provider tool's input for replay. The API requires an object, so input
      * that is not one is sent empty rather than failing the whole request.
+     * Input may be stored as JSON text, an array or an object.
      */
     protected static function providerToolInput(mixed $input): mixed
     {
-        if ($input === null || $input === '') {
+        if (is_array($input) || is_object($input)) {
+            try {
+                $input = json_encode($input, JSON_THROW_ON_ERROR);
+            } catch (JsonException) {
+                return new \stdClass;
+            }
+        }
+
+        if (! is_string($input) || $input === '') {
             return new \stdClass;
         }
 
-        $call = new ToolCall('', '', (string) $input);
+        $call = new ToolCall('', '', $input);
 
         if ($call->hasMalformedArguments()) {
             return new \stdClass;
         }
 
         try {
-            return Json::decode((string) $input, preservingContainerTypes: true);
+            $decoded = Json::decode($input, preservingContainerTypes: true);
         } catch (JsonException) {
-            return $call->argumentsAsObject();
+            $decoded = $call->argumentsAsObject();
         }
+
+        return $decoded === [] ? new \stdClass : $decoded;
+    }
+
+    /**
+     * A stored provider tool entry as the block it records: an array as
+     * stored, or a ProviderToolCall's data. Null for anything else.
+     *
+     * @return array<array-key, mixed>|null
+     */
+    protected static function storedProviderToolEntry(mixed $entry): ?array
+    {
+        if ($entry instanceof ProviderToolCall) {
+            return $entry->data;
+        }
+
+        return is_array($entry) ? $entry : null;
     }
 
     /**
@@ -544,7 +571,9 @@ class MessageMap
         // have keys that read one way only.
         foreach (['content_blocks', 'thinking_blocks', 'provider_tool_calls', 'provider_tool_results'] as $stored) {
             if (is_array($message->additionalContent[$stored] ?? null)) {
-                array_map(StoredContentTypes::assertUnambiguousKeys(...), $message->additionalContent[$stored]);
+                foreach ($message->additionalContent[$stored] as $entry) {
+                    StoredContentTypes::assertUnambiguousKeys(self::storedProviderToolEntry($entry) ?? $entry);
+                }
             }
         }
 
@@ -574,8 +603,43 @@ class MessageMap
             ], $message->toolCalls)
             : [];
 
-        if (isset($message->additionalContent['provider_tool_calls'])) {
-            foreach ($message->additionalContent['provider_tool_calls'] as $toolCall) {
+        // A ProviderToolCall entry records the block it came from, a call or a
+        // result; a result recorded there is replayed with the results below,
+        // unless a stored result row already carries it.
+        $storedResults = is_array($message->additionalContent['provider_tool_results'] ?? null)
+            ? $message->additionalContent['provider_tool_results']
+            : [];
+        $resultIds = array_filter(array_map(
+            fn (mixed $result): mixed => is_array($result) ? ($result['tool_use_id'] ?? null) : null,
+            $storedResults,
+        ), is_string(...));
+
+        if (is_array($message->additionalContent['provider_tool_calls'] ?? null)) {
+            foreach ($message->additionalContent['provider_tool_calls'] as $entry) {
+                $toolCall = self::storedProviderToolEntry($entry);
+
+                if ($toolCall === null) {
+                    continue;
+                }
+
+                if ($entry instanceof ProviderToolCall) {
+                    $type = $toolCall['type'] ?? null;
+                    StoredContentTypes::assertUnambiguous($type);
+
+                    if (str_ends_with((string) $type, '_tool_result')) {
+                        if (! in_array($toolCall['tool_use_id'] ?? null, $resultIds, true)) {
+                            $storedResults[] = $toolCall;
+                            $resultIds[] = $toolCall['tool_use_id'] ?? null;
+                        }
+
+                        continue;
+                    }
+
+                    if ($type !== 'server_tool_use' && ! str_ends_with((string) $type, '_tool_use')) {
+                        continue;
+                    }
+                }
+
                 $content[] = Payload::compact([
                     'type' => $toolCall['type'] ?? 'server_tool_use',
                     'id' => $toolCall['id'] ?? null,
@@ -586,18 +650,26 @@ class MessageMap
         }
 
         // Every stored provider tool result is tool output by where it was
-        // stored, whatever its type says.
+        // stored, whatever its type says. Its content is kept when it is an
+        // empty list: the API reads an empty result list, not a missing one.
         $results = [];
 
-        if (isset($message->additionalContent['provider_tool_results'])) {
-            foreach ($message->additionalContent['provider_tool_results'] as $toolResult) {
-                $results[count($content)] = true;
-                $content[] = Payload::compact([
+        foreach ($storedResults as $stored) {
+            $toolResult = self::storedProviderToolEntry($stored);
+
+            if ($toolResult === null) {
+                continue;
+            }
+
+            $results[count($content)] = true;
+            $resultContent = $toolResult['content'] ?? null;
+            $content[] = [
+                ...Payload::compact([
                     'type' => $toolResult['type'],
                     'tool_use_id' => $toolResult['tool_use_id'] ?? null,
-                    'content' => $toolResult['content'] ?? null,
-                ]);
-            }
+                ]),
+                ...(is_array($resultContent) || is_object($resultContent) || ! in_array($resultContent, [null, '', false], true) ? ['content' => $resultContent] : []),
+            ];
         }
 
         return [
