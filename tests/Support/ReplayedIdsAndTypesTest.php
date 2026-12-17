@@ -217,7 +217,7 @@ function g521IdPaths(string $id): array
         'openai call result id' => ['openai', [
             new UserMessage('q'),
             new AssistantMessage('', [new ToolCall('fc_1', 'search', ['q' => 'x'], $id)]),
-            new ToolResultMessage([new ToolResult('fc_1', 'search', ['q' => 'x'], 'ok', 'call_ok')]),
+            new ToolResultMessage([new ToolResult('fc_1', 'search', ['q' => 'x'], 'ok', $id)]),
         ]],
         'openai reasoning id' => ['openai', [
             new UserMessage('q'),
