@@ -50,6 +50,12 @@ class LegacyArrayFormProvider extends Provider
     /** A provider that clones its tools before dispatching them. */
     public static bool $clone = false;
 
+    /** A provider that rebuilds its tools into a hookless request of its own. */
+    public static bool $rebuild = false;
+
+    /** @var list<TextRequest> */
+    public static array $ownRequests = [];
+
     public function structured(StructuredRequest $request): StructuredResponse
     {
         self::$results = $this->callTools($request->tools(), [new ToolCall('call_1', 'delete_files', ['path' => '/srv'])]);
@@ -78,7 +84,10 @@ class LegacyArrayFormProvider extends Provider
 
             self::$results = $results;
         } else {
-            $tools = self::$clone ? array_map(fn (Tool $tool): Tool => clone $tool, $request->tools()) : $request->tools();
+            $tools = self::$clone || self::$rebuild ? array_map(fn (Tool $tool): Tool => clone $tool, $request->tools()) : $request->tools();
+            if (self::$rebuild) {
+                self::$ownRequests[] = new TextRequest(model: 'own', tools: $tools);
+            }
             self::$results = $this->callTools($tools, $calls);
         }
 
@@ -115,6 +124,8 @@ beforeEach(function (): void {
     LegacyArrayFormProvider::$results = [];
     LegacyArrayFormProvider::$stream = false;
     LegacyArrayFormProvider::$clone = false;
+    LegacyArrayFormProvider::$rebuild = false;
+    LegacyArrayFormProvider::$ownRequests = [];
     resetArrayShimDeprecation();
     app(PrismManager::class)->extend('legacy-array-form', fn (): LegacyArrayFormProvider => new LegacyArrayFormProvider, replace: true);
 });
@@ -433,4 +444,36 @@ it('counts a hooked request that holds no tools as a live hook', function (): vo
         ->toThrow(fn (PrismException $e): bool => $e->errorCode() === 'unattributed_tool_dispatch_hook');
     expect($ran)->toBe(0);
     unset($hookedWithoutTools);
+});
+
+it('refuses when a provider rebuilds the tools into a hookless request of its own while a hook is live', function (): void {
+    LegacyArrayFormProvider::$rebuild = true;
+    $ran = 0;
+    $asked = 0;
+
+    expect(fn (): mixed => @Prism::text()->using('legacy-array-form', 'model')
+        ->withTools([arrayShimTool($ran)])
+        ->beforeToolDispatch(function () use (&$asked): string {
+            $asked++;
+
+            return 'Vetoed.';
+        })
+        ->withPrompt('clean up')
+        ->asText())
+        ->toThrow(fn (PrismException $e): bool => $e->errorCode() === 'unattributed_tool_dispatch_hook');
+
+    expect($ran)->toBe(0)
+        ->and($asked)->toBe(0);
+});
+
+it('runs a rebuilt-tools call as before when no hook is live anywhere', function (): void {
+    LegacyArrayFormProvider::$rebuild = true;
+    $ran = 0;
+
+    @Prism::text()->using('legacy-array-form', 'model')
+        ->withTools([arrayShimTool($ran)])
+        ->withPrompt('clean up')
+        ->asText();
+
+    expect($ran)->toBe(1);
 });

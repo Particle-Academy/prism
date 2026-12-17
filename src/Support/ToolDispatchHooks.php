@@ -119,7 +119,12 @@ class ToolDispatchHooks
         // A tool no live request holds (cloned or rebuilt by the provider)
         // cannot be traced to its request. While any live request carries a
         // hook, that call may be one the hook must see, so it is refused.
-        if ($unattributed && static::hookIsLive()) {
+        // Held only by hookless requests, while a hook is live elsewhere: a
+        // provider may have rebuilt the tools into a request of its own, so
+        // the hook that should see this call cannot be ruled out either.
+        $hooklessOnly = $agreed !== [] && array_keys($agreed) === ['none'];
+
+        if (($unattributed || $hooklessOnly) && static::hookIsLive()) {
             throw PrismException::coded(
                 'unattributed_tool_dispatch_hook',
                 'A beforeToolDispatch hook is registered, and these tools are not the instances any live request holds (a provider that clones or rebuilds its tools), so the deprecated tools-array form of CallsTools cannot apply it. Pass the request instead: callTools($request, $toolCalls).',
