@@ -177,3 +177,41 @@ it('sends same-id results in order when they carry no arguments and name their c
     expect($error)->toBeNull()
         ->and(array_column($body['messages'][2]['content'], 'tool_use_id'))->toBe(['toolu_t', 'toolu_t_1']);
 });
+
+it('fills each same-id, same-name group of calls with its results in row order', function (string $provider): void {
+    [$body, $error] = cmoSend($provider, [
+        new UserMessage('go'),
+        new AssistantMessage('', [new ToolCall('call_b', 'free', ['q' => 'a']), new ToolCall('call_b', 'echo', ['q' => 'b']), new ToolCall('call_b', 'free', ['q' => 'c'])]),
+        new ToolResultMessage([new ToolResult('call_b', 'free', [], 'ran a'), new ToolResult('call_b', 'free', [], 'ran c'), new ToolResult('call_b', 'echo', [], 'denied b')]),
+    ]);
+
+    expect($error)->toBeNull();
+
+    $sent = $provider === 'anthropic'
+        ? array_column($body['messages'][2]['content'], 'content')
+        : array_column(array_values(array_filter($body['input'], fn (array $item): bool => ($item['type'] ?? null) === 'function_call_output')), 'output');
+
+    expect($sent)->toBe(['ran a', 'denied b', 'ran c']);
+})->with(['anthropic', 'openai']);
+
+it('refuses same-id, same-name results whose row order contradicts their calls arguments', function (string $provider): void {
+    [$body, $error] = cmoSend($provider, [
+        new UserMessage('go'),
+        new AssistantMessage('', [new ToolCall('call_x', 'echo', ['r' => '1']), new ToolCall('call_x', 'echo', ['r' => '9'])]),
+        new ToolResultMessage([new ToolResult('call_x', 'echo', ['r' => '9'], 'nine'), new ToolResult('call_x', 'echo', ['r' => '1'], 'one')]),
+    ]);
+
+    expect($body)->toBeNull()
+        ->and($error?->errorCode())->toBe('duplicate_tool_call_id');
+})->with(['anthropic', 'openai']);
+
+it('keeps the row order of a step when a same-id, same-name group has more results than calls', function (string $provider): void {
+    [$body, $error] = cmoSend($provider, [
+        new UserMessage('go'),
+        new AssistantMessage('', [new ToolCall('call_b', 'free', ['q' => 'a']), new ToolCall('call_b', 'echo', ['q' => 'b'])]),
+        new ToolResultMessage([new ToolResult('call_b', 'free', [], 'ran a'), new ToolResult('call_b', 'free', [], 'ran again')]),
+    ]);
+
+    expect($body)->toBeNull()
+        ->and($error?->errorCode())->toBe('duplicate_tool_call_id');
+})->with(['anthropic', 'openai']);
