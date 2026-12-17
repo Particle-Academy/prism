@@ -58,9 +58,9 @@ function answeredWith(mixed $output): array
     ];
 }
 
-function toolOutputDrops(int $count, string $type = 'tool_result', string $id = 'call_1'): array
+function toolOutputDrops(int $count, string $type = 'tool_result', string $id = 'call_1', int $step = 0): array
 {
-    return array_fill(0, $count, ['origin' => 'tool_output', 'reason' => 'tool_output', 'type' => $type, 'id' => $id]);
+    return array_fill(0, $count, ['origin' => 'tool_output', 'reason' => 'tool_output', 'type' => $type, 'id' => $id, 'step' => $step]);
 }
 
 /** @param  list<list<DroppedCacheMark>>  $reports */
@@ -205,8 +205,8 @@ it('reports a replayed Anthropic server tool result\'s marks and the breakpoints
         ->toBe(toolOutputDrops(2, 'web_search_tool_result', 'srvtoolu_1'));
     expect(array_values(array_filter($all, fn (array $mark): bool => $mark['origin'] !== 'tool_output')))
         ->toBe([
-            ['origin' => 'automatic', 'location' => 'cache_control', 'reason' => 'breakpoint_limit'],
-            ['origin' => 'derived', 'location' => 'messages.8.content.0', 'reason' => 'breakpoint_limit'],
+            ['origin' => 'automatic', 'location' => 'cache_control', 'reason' => 'breakpoint_limit', 'step' => 0],
+            ['origin' => 'derived', 'location' => 'messages.8.content.0', 'reason' => 'breakpoint_limit', 'step' => 0],
         ]);
     expect(Http::recorded())->toHaveCount(1);
 });
@@ -227,7 +227,7 @@ it('calls no hook when a payload is only projected, never sent', function (): vo
 
 it('writes each entry in the shape prism-ts and prism-py use', function (): void {
     expect(DroppedCacheMark::toolOutput('tool_result', 'call_1')->toArray())
-        ->toBe(['origin' => 'tool_output', 'reason' => 'tool_output', 'type' => 'tool_result', 'id' => 'call_1'])
-        ->and(DroppedCacheMark::breakpoint('derived', 'messages.3.content.0', 'ttl_order')->toArray())
-        ->toBe(['origin' => 'derived', 'location' => 'messages.3.content.0', 'reason' => 'ttl_order']);
+        ->toBe(['origin' => 'tool_output', 'reason' => 'tool_output', 'type' => 'tool_result', 'id' => 'call_1', 'step' => 0])
+        ->and(DroppedCacheMark::breakpoint('derived', 'messages.3.content.0', 'ttl_order')->atStep(2)->toArray())
+        ->toBe(['origin' => 'derived', 'location' => 'messages.3.content.0', 'reason' => 'ttl_order', 'step' => 2]);
 });
