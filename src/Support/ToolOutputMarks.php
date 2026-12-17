@@ -39,14 +39,14 @@ class ToolOutputMarks
     /**
      * Tool results already reported, so a conversation read many times logs once.
      *
-     * @var WeakMap<ToolResult, true>|null
+     * @var WeakMap<object, array<string, true>>|null
      */
     protected static ?WeakMap $reported = null;
 
     /**
      * The tool result as every provider reads it, from Request::messages():
-     * the same object when its output holds no mark, otherwise a copy with
-     * the marks removed and reported. The caller's object is never changed.
+     * the same object when its output is plain data with no mark, otherwise a
+     * resolved copy with the marks removed and reported. The caller's object is never changed.
      * The top level is a PHP array, so it is sent the way PHP sends an array.
      *
      * @throws PrismException with code invalid_tool_output
@@ -58,13 +58,18 @@ class ToolOutputMarks
         }
 
         $removed = 0;
-        $output = self::strip($toolResult->result, $removed);
+        $sawObject = false;
+        $output = self::strip($toolResult->result, $removed, $sawObject);
 
-        if ($removed === 0) {
+        // Plain arrays and scalars run no code when encoded, so they are
+        // returned as they are. Output holding an object is always the
+        // resolved copy: an object read again later (jsonSerialize, an
+        // ArrayAccess) could answer differently from what was checked here.
+        if ($removed === 0 && ! $sawObject) {
             return $toolResult;
         }
 
-        self::reportOnce($toolResult, $removed);
+        self::reportOnce($toolResult, 'tool_result', $toolResult->toolCallId, $removed);
 
         return new ToolResult(
             toolCallId: $toolResult->toolCallId,
@@ -93,7 +98,7 @@ class ToolOutputMarks
 
         $removed = 0;
         $output = self::strip($toolResult->result, $removed);
-        self::reportOnce($toolResult, $removed);
+        self::reportOnce($toolResult, 'tool_result', $toolResult->toolCallId, $removed);
 
         return self::topLevel($output);
     }
@@ -112,8 +117,9 @@ class ToolOutputMarks
      *
      * @throws PrismException with code invalid_tool_output
      */
-    public static function strip(mixed $value, int &$removed): mixed
+    public static function strip(mixed $value, int &$removed, bool &$sawObject = false): mixed
     {
+        $sawObject = $sawObject || is_object($value);
         [$kind, $payload] = self::jsonNode($value);
 
         if ($kind === 'scalar') {
@@ -138,6 +144,7 @@ class ToolOutputMarks
                     continue;
                 }
 
+                $sawObject = $sawObject || is_object($frame['items'][$key]);
                 [$childKind, $childPayload] = self::jsonNode($frame['items'][$key]);
 
                 if ($childKind === 'scalar') {
@@ -198,31 +205,40 @@ class ToolOutputMarks
     }
 
     /**
-     * @return array<array-key, mixed>
+     * Reports marks removed from tool output once per owner and place: a
+     * ToolResult, or a stored assistant turn whose server tool results are
+     * replayed on every step of a tool loop.
      */
-    protected static function topLevel(mixed $output): array
-    {
-        return is_object($output) ? get_object_vars($output) : (array) $output;
-    }
-
-    protected static function reportOnce(ToolResult $toolResult, int $removed): void
+    public static function reportOnce(object $owner, string $type, string $toolUseId, int $removed): void
     {
         if ($removed === 0) {
             return;
         }
 
         if (! static::$reported instanceof WeakMap) {
-            /** @var WeakMap<ToolResult, true> $fresh */
+            /** @var WeakMap<object, array<string, true>> $fresh */
             $fresh = new WeakMap;
             static::$reported = $fresh;
         }
 
-        if (isset(static::$reported[$toolResult])) {
+        $place = $type."\0".$toolUseId;
+        $seen = static::$reported[$owner] ?? [];
+
+        if (isset($seen[$place])) {
             return;
         }
 
-        static::$reported[$toolResult] = true;
-        self::report('tool_result', $toolResult->toolCallId, $removed);
+        $seen[$place] = true;
+        static::$reported[$owner] = $seen;
+        self::report($type, $toolUseId, $removed);
+    }
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    protected static function topLevel(mixed $output): array
+    {
+        return is_object($output) ? get_object_vars($output) : (array) $output;
     }
 
     /**

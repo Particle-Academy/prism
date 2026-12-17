@@ -7,6 +7,7 @@ namespace Tests\Providers\Anthropic;
 use ArrayObject;
 use DateTimeImmutable;
 use Illuminate\Http\Client\Request as ClientRequest;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Prism\Prism\Enums\CacheStability;
@@ -1052,3 +1053,28 @@ it('refuses tool output nested past the cap with the coded error, never a bare e
 
     Http::assertNothingSent();
 })->with([481, 505, 511, 600]);
+
+it('reports a stored turn\'s replayed server tool marks once, however many steps replay it', function (string $path): void {
+    fakeAnthropicOk();
+    $lines = 0;
+    Log::listen(function (MessageLogged $logged) use (&$lines): void {
+        $lines += str_contains($logged->message, 'tool_output cache breakpoint(s) from "web_search_tool_result" "srvtoolu_1"') ? 1 : 0;
+    });
+    $call = ['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => ['query' => 'x']];
+    $result = markedServerToolResult(3);
+    $stored = $path === 'content_blocks'
+        ? new AssistantMessage('found it', additionalContent: ['content_blocks' => [$call, $result, ['type' => 'text', 'text' => 'found it']]])
+        : new AssistantMessage('found it', additionalContent: [
+            'provider_tool_calls' => [['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => '{"query":"x"}']],
+            'provider_tool_results' => [$result],
+        ]);
+
+    foreach ([1, 2, 3] as $step) {
+        Prism::text()->using('anthropic', BUDGET_MODEL)
+            ->withMessages([new UserMessage('q'), $stored, new UserMessage("step {$step}")])
+            ->asText();
+    }
+
+    Http::assertSentCount(3);
+    expect($lines)->toBe(1);
+})->with(['content_blocks', 'provider_tool_results']);

@@ -4,19 +4,34 @@ declare(strict_types=1);
 
 namespace Tests\Providers;
 
+use ArrayAccess;
+use ArrayIterator;
 use ArrayObject;
+use Generator;
+use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use JsonSerializable;
+use Prism\Prism\Contracts\Thread;
+use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\PrismManager;
+use Prism\Prism\Providers\Provider as BaseProvider;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
+use Prism\Prism\Text\Request as TextRequest;
+use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
+use Prism\Prism\ValueObjects\Meta;
 use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\ToolResult;
+use Prism\Prism\ValueObjects\Usage;
 use Throwable;
+use TypeError;
 
 /*
 |--------------------------------------------------------------------------
@@ -131,9 +146,10 @@ function sendAfterMutating(string $provider, string $type, string $via = 'reques
 }
 
 /**
- * Every place a mark sits in or around tool output: a node with a
- * cache_control key whose subtree holds tool output, or a string (output a
- * provider JSON-encodes into text) holding both.
+ * Every mark on the wire that is not the caller's own: a cache_control on any
+ * node that is not the caller's user block, wherever it sits (with or without
+ * tool output beside it), and any string carrying the word (output a provider
+ * JSON-encodes into text).
  *
  * @return list<string>
  */
@@ -142,18 +158,24 @@ function toolOutputMarksOnTheWire(mixed $node, string $path = '$'): array
     $found = [];
 
     if (is_string($node)) {
-        return str_contains($node, MUTATION_TOOL_NEEDLE) && str_contains($node, 'cache_control') ? [$path] : [];
+        return str_contains($node, 'cache_control') ? [$path] : [];
     }
 
     if (! is_array($node)) {
         return [];
     }
 
-    if (array_key_exists('cache_control', $node) && str_contains((string) json_encode($node), MUTATION_TOOL_NEEDLE)) {
-        $found[] = $path;
+    if (array_key_exists('cache_control', $node)) {
+        $encoded = (string) json_encode($node);
+        if (! str_contains($encoded, MUTATION_USER_NEEDLE) || str_contains($encoded, MUTATION_TOOL_NEEDLE)) {
+            $found[] = $path;
+        }
     }
 
     foreach ($node as $key => $child) {
+        if ($key === 'cache_control') {
+            continue;
+        }
         $found = [...$found, ...toolOutputMarksOnTheWire($child, $path.'.'.$key)];
     }
 
@@ -273,3 +295,219 @@ it('sends a tool\'s string output as that text, byte for byte, on every provider
 
     expect(count($sent))->toBeGreaterThanOrEqual($type === 'text' ? count(mutationProviders()) : 10);
 })->with(['text', 'stream', 'structured']);
+
+/*
+| Hostile objects: reads that differ between the check and the encode.
+*/
+
+/** Answers clean on the first read and with a mark on every read after. */
+class ImpureToolOutput implements JsonSerializable
+{
+    public int $reads = 0;
+
+    public function jsonSerialize(): array
+    {
+        return ++$this->reads === 1
+            ? ['type' => 'text', 'text' => MUTATION_TOOL_NEEDLE.' impure']
+            : ['type' => 'text', 'text' => MUTATION_TOOL_NEEDLE.' impure', 'cache_control' => ['type' => 'ephemeral']];
+    }
+}
+
+/** An ArrayAccess and __get that hand out a mark on any read after the first. */
+class HostileAccessOutput implements ArrayAccess
+{
+    public string $text = MUTATION_TOOL_NEEDLE.' hostile';
+
+    public int $reads = 0;
+
+    public function __get(string $name): mixed
+    {
+        return ++$this->reads === 1 ? null : ['type' => 'ephemeral'];
+    }
+
+    public function offsetExists(mixed $offset): bool
+    {
+        return true;
+    }
+
+    public function offsetGet(mixed $offset): mixed
+    {
+        return ++$this->reads === 1 ? null : ['type' => 'ephemeral'];
+    }
+
+    public function offsetSet(mixed $offset, mixed $value): void {}
+
+    public function offsetUnset(mixed $offset): void {}
+}
+
+/** A provider written outside Prism, that encodes tool output itself and reads it twice. */
+class EncodingThirdPartyProvider extends BaseProvider
+{
+    public function text(TextRequest $request): TextResponse
+    {
+        $messages = [];
+        foreach ($request->messages() as $message) {
+            if ($message instanceof ToolResultMessage) {
+                foreach ($message->toolResults as $toolResult) {
+                    // A first read, as a provider might for logging, then the one it sends.
+                    json_encode($toolResult->result);
+                    $messages[] = ['role' => 'tool', 'content' => json_encode($toolResult->result)];
+                }
+            }
+        }
+
+        Http::post('https://third-party.example.com/v1/chat', ['messages' => $messages]);
+
+        return new TextResponse(
+            steps: new Collection,
+            text: 'ok',
+            finishReason: FinishReason::Stop,
+            toolCalls: [],
+            toolResults: [],
+            usage: new Usage(0, 0),
+            meta: new Meta('third-party', 'third-party'),
+            messages: new Collection,
+        );
+    }
+}
+
+function hostileOutput(): array
+{
+    return [new ImpureToolOutput, new HostileAccessOutput, ['nested' => new ImpureToolOutput]];
+}
+
+function hostileMessages(array $output): array
+{
+    return [
+        new UserMessage('q'),
+        new AssistantMessage('', [new ToolCall('call_1', 'search', ['q' => 'x'], 'call_1')]),
+        new ToolResultMessage([new ToolResult('call_1', 'search', ['q' => 'x'], $output, 'call_1')]),
+    ];
+}
+
+it('sends no mark from an object whose reads change between the check and the encode, on every provider', function (): void {
+    $sent = [];
+
+    foreach (mutationProviders() as $provider) {
+        $before = count(Http::recorded());
+
+        try {
+            Prism::text()->using($provider, 'test-model')->withMessages(hostileMessages(hostileOutput()))->asText();
+        } catch (Throwable) {
+            // The fake answers 500; only the request body matters.
+        }
+
+        foreach (Http::recorded()->slice($before) as [$wire]) {
+            $body = (string) $wire->body();
+            if (str_contains($body, MUTATION_TOOL_NEEDLE)) {
+                $sent[] = $provider;
+                expect(substr_count($body, 'cache_control'))->toBe(0, "{$provider} sent a mark from a hostile object");
+            }
+        }
+    }
+
+    expect(count(array_unique($sent)))->toBe(count(mutationProviders()));
+});
+
+it('sends no mark from a hostile object through a provider that encodes tool output itself, twice', function (): void {
+    Http::fake(['*' => Http::response([])]);
+    app(PrismManager::class)->extend('encoding-third-party', fn (): EncodingThirdPartyProvider => new EncodingThirdPartyProvider, replace: true);
+
+    Prism::text()->using('encoding-third-party', 'm')->withMessages(hostileMessages(hostileOutput()))->asText();
+
+    $body = (string) Http::recorded()->last()[0]->body();
+    expect(substr_count($body, MUTATION_TOOL_NEEDLE))->toBe(3)
+        ->and(substr_count($body, 'cache_control'))->toBe(0);
+});
+
+it('strips and reports, once, a mark added to held output between asStream() and iterating it, on every provider', function (): void {
+    $sent = [];
+    $reported = [];
+    $current = '';
+    Log::listen(function (MessageLogged $logged) use (&$current, &$reported): void {
+        if (str_contains($logged->message, 'dropped 1 tool_output cache breakpoint(s) from "tool_result" "call_1"')) {
+            $reported[$current] = ($reported[$current] ?? 0) + 1;
+        }
+    });
+
+    foreach (mutationProviders() as $provider) {
+        $current = $provider;
+        $held = (object) ['type' => 'text', 'text' => MUTATION_TOOL_NEEDLE.' stream'];
+        $stream = Prism::text()->using($provider, 'test-model')->withMessages(hostileMessages([$held]))->asStream();
+
+        $held->cache_control = ['type' => 'ephemeral'];
+        $before = count(Http::recorded());
+
+        try {
+            iterator_to_array($stream, false);
+        } catch (Throwable) {
+            // The fake answers 500; only the request body matters.
+        }
+
+        foreach (Http::recorded()->slice($before) as [$wire]) {
+            $body = (string) $wire->body();
+            if (str_contains($body, MUTATION_TOOL_NEEDLE)) {
+                $sent[] = $provider;
+                expect(substr_count($body, 'cache_control'))->toBe(0, "{$provider} streamed a mark");
+            }
+        }
+
+        expect($reported[$provider] ?? 0)->toBe(1, "{$provider} did not report the stripped mark exactly once");
+    }
+
+    expect(count(array_unique($sent)))->toBeGreaterThanOrEqual(10);
+});
+
+/** A thread that hands its history back as any iterable. */
+class IterableThread implements Thread
+{
+    public function __construct(protected array $messages, protected string $shape) {}
+
+    public function messages(): iterable
+    {
+        return match ($this->shape) {
+            'generator' => (function (): Generator {
+                yield from $this->messages;
+            })(),
+            'iterator' => new ArrayIterator($this->messages),
+            default => new Collection($this->messages),
+        };
+    }
+}
+
+it('strips tool output a thread hands back as a non-array iterable', function (string $shape): void {
+    $held = (object) ['type' => 'text', 'text' => MUTATION_TOOL_NEEDLE.' thread', 'cache_control' => ['type' => 'ephemeral']];
+
+    foreach (['anthropic', 'openrouter', 'gateway', 'mistral'] as $provider) {
+        $before = count(Http::recorded());
+
+        try {
+            Prism::text()->using($provider, 'test-model')
+                ->withThread(new IterableThread(hostileMessages([$held, ['deep' => ['cache_control' => ['type' => 'ephemeral']]]]), $shape))
+                ->withPrompt('and then?')
+                ->asText();
+        } catch (Throwable) {
+            // The fake answers 500; only the request body matters.
+        }
+
+        $bodies = Http::recorded()->slice($before)->map(fn (array $pair): string => (string) $pair[0]->body())->all();
+        expect($bodies)->not->toBe([]);
+        foreach ($bodies as $body) {
+            expect($body)->toContain(MUTATION_TOOL_NEEDLE)
+                ->and(substr_count($body, 'cache_control'))->toBe(0, "{$provider} {$shape} sent a mark");
+        }
+    }
+
+    expect($held->cache_control)->toBe(['type' => 'ephemeral']);
+})->with(['generator', 'iterator', 'collection']);
+
+it('accepts only an array in withMessages, so no other iterable reaches a request that way', function (mixed $messages): void {
+    expect(fn (): mixed => Prism::text()->using('anthropic', 'test-model')->withMessages($messages))
+        ->toThrow(TypeError::class);
+})->with([
+    'generator' => fn (): Generator => (function (): Generator {
+        yield new UserMessage('q');
+    })(),
+    'iterator' => fn (): ArrayIterator => new ArrayIterator([new UserMessage('q')]),
+    'collection' => fn (): Collection => new Collection([new UserMessage('q')]),
+]);

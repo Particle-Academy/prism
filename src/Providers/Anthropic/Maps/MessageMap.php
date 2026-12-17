@@ -375,7 +375,7 @@ class MessageMap
      * @param  array<int, mixed>  $blocks
      * @return array<int, mixed>
      */
-    protected static function replayedToolOutputWithoutMarks(array $blocks): array
+    protected static function replayedToolOutputWithoutMarks(array $blocks, AssistantMessage $owner): array
     {
         // Stored blocks are arrays (an object block is refused earlier, by
         // ContentBlocks); what they hold may be objects, and the walk reads those.
@@ -391,7 +391,7 @@ class MessageMap
             $removed = 0;
             $blocks[$index] = ToolOutputMarks::strip($block, $removed);
             $id = $block['tool_use_id'] ?? null;
-            ToolOutputMarks::report($type, is_scalar($id) ? (string) $id : '', $removed);
+            ToolOutputMarks::reportOnce($owner, $type, is_scalar($id) ? (string) $id : '', $removed);
         }
 
         return $blocks;
@@ -452,7 +452,7 @@ class MessageMap
         $cacheControl = self::normalizeCacheControl($message);
 
         if (is_array($message->additionalContent['content_blocks'] ?? null)) {
-            return self::mapAssistantContentBlocks($message->additionalContent['content_blocks'], $cacheControl);
+            return self::mapAssistantContentBlocks($message->additionalContent['content_blocks'], $cacheControl, $message);
         }
 
         $content = self::mapAssistantThinking($message);
@@ -500,7 +500,7 @@ class MessageMap
 
         return [
             'role' => 'assistant',
-            'content' => self::cacheFinalContentBlock(self::replayedToolOutputWithoutMarks(array_merge($content, $toolCalls)), $cacheControl),
+            'content' => self::cacheFinalContentBlock(self::replayedToolOutputWithoutMarks(array_merge($content, $toolCalls), $message), $cacheControl),
         ];
     }
 
@@ -591,9 +591,9 @@ class MessageMap
      * @param  array<string, mixed>|null  $cacheControl
      * @return array<string, mixed>
      */
-    protected static function mapAssistantContentBlocks(array $contentBlocks, ?array $cacheControl): array
+    protected static function mapAssistantContentBlocks(array $contentBlocks, ?array $cacheControl, AssistantMessage $owner): array
     {
-        $content = self::replayedToolOutputWithoutMarks(ContentBlocks::forReplay($contentBlocks));
+        $content = self::replayedToolOutputWithoutMarks(ContentBlocks::forReplay($contentBlocks), $owner);
 
         return [
             'role' => 'assistant',
