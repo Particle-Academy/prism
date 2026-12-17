@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Http;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
 use Prism\Prism\Schema\ObjectSchema;
@@ -714,6 +715,21 @@ final class G392PropertyFake
      * @var array<string, true>
      */
     public static array $seen = [];
+
+    /**
+     * How many `may` threads each path sent, by class. A change that refused
+     * every such thread would pass the per-example check, so some must send.
+     *
+     * @var array<string, array<string, int>>
+     */
+    public static array $maySent = [];
+
+    /**
+     * How many threads each path refused, by class.
+     *
+     * @var array<string, array<string, int>>
+     */
+    public static array $mayRefused = [];
 
     /**
      * @return array<string, mixed>
@@ -1731,14 +1747,111 @@ function g392pCheckDirect(array $case, string $path): ?string
     G392PropertyFake::$queue = [];
     $ran = [];
     $history = g392pHistory($case);
-    $first = g392pModelResume($path, $history, $ran, $case['provider'], 'first resume');
+    $class = g392pWireClass($case, $history);
+    $requests = Http::recorded()->count();
+
+    try {
+        $first = g392pModelResume($path, $history, $ran, $case['provider'], 'first resume');
+    } catch (PrismException $e) {
+        // The generator's shapes are counted for every thread it produced,
+        // sent or refused: coverage guards the generator, not the outcome.
+        g392pRecordShapes($case, g392pPredict($history));
+        G392PropertyFake::$mayRefused[$path][$class] = (G392PropertyFake::$mayRefused[$path][$class] ?? 0) + 1;
+
+        return g392pRefusalViolation($class, $e, $ran, Http::recorded()->count() - $requests);
+    }
+
+    if ($class !== 'must') {
+        G392PropertyFake::$maySent[$path][$class] = (G392PropertyFake::$maySent[$path][$class] ?? 0) + 1;
+    }
+
     g392pRecordShapes($case, $first['predicted']);
 
     if ($first['violation'] !== null) {
         return $first['violation'];
     }
 
-    return g392pCheckRepeat($case, $first['history'], $ran, $case['provider']);
+    // A `may` thread can be sent once and refused on the repeat: a streaming
+    // caller that stored a result after a later message has split the step's
+    // results across messages, and a result is never moved across messages.
+    // That refusal is held to the same terms as a first one.
+    $requests = Http::recorded()->count();
+
+    try {
+        return g392pCheckRepeat($case, $first['history'], $ran, $case['provider']);
+    } catch (PrismException $e) {
+        return g392pRefusalViolation($class, $e, $ran, Http::recorded()->count() - $requests);
+    }
+}
+
+/**
+ * The wire class of a thread, decided up front from the thread as generated,
+ * never from the outcome. `must`: the request has to be sent, and every
+ * invariant holds. `may`: an OpenAI (Responses) thread holding an empty call
+ * or result id, a tool call recorded after the step (an `assistant_call`
+ * insert), or a step whose calls repeat an id; the class names the first of
+ * those that applies (`may-empty`, `may-late`, `may-repeat`). Such a thread is
+ * either sent with every invariant holding, or refused before anything is
+ * sent with `invalid_tool_call_id` or `duplicate_tool_call_id`. Gemini, whose
+ * call ids are function names, sends every thread.
+ *
+ * @param  array<string, mixed>  $case
+ * @param  list<mixed>  $history
+ */
+function g392pWireClass(array $case, array $history): string
+{
+    if ($case['provider'] !== 'openai') {
+        return 'must';
+    }
+
+    $repeat = false;
+
+    foreach ($history as $message) {
+        $ids = match (true) {
+            $message instanceof AssistantMessage => array_map(fn (ToolCall $call): string => $call->id, $message->toolCalls),
+            $message instanceof ToolResultMessage => array_map(fn (ToolResult $result): string => $result->toolCallId, $message->toolResults),
+            default => [],
+        };
+
+        if (in_array('', $ids, true)) {
+            return 'may-empty';
+        }
+
+        $repeat = $repeat || ($message instanceof AssistantMessage && count($ids) !== count(array_unique($ids)));
+    }
+
+    if (in_array('assistant_call', array_column($case['inserts'] ?? [], 'kind'), true)) {
+        return 'may-late';
+    }
+
+    return $repeat ? 'may-repeat' : 'must';
+}
+
+/**
+ * Why a refusal breaks the property, or null when it is one a `may` thread is
+ * allowed: an id refusal, made before any request, with nothing run twice.
+ *
+ * @param  list<string>  $ran
+ */
+function g392pRefusalViolation(string $class, PrismException $e, array $ran, int $sent): ?string
+{
+    if ($class === 'must') {
+        return "a thread that must be sent was refused with {$e->errorCode()}: {$e->getMessage()}";
+    }
+
+    if (! in_array($e->errorCode(), ['invalid_tool_call_id', 'duplicate_tool_call_id'], true)) {
+        return "refused with {$e->errorCode()}, which is not an id refusal: {$e->getMessage()}";
+    }
+
+    if ($sent !== 0) {
+        return "refused with {$e->errorCode()} after {$sent} request(s) were sent";
+    }
+
+    if (count($ran) !== count(array_unique($ran))) {
+        return 'invariant 3 (refused, but a call ran twice): '.json_encode($ran);
+    }
+
+    return null;
 }
 
 /**
@@ -1749,7 +1862,7 @@ function g392pCheckDirect(array $case, string $path): ?string
  * @param  list<mixed>  $history
  * @param  list<string>  $ran
  */
-function g392pCheckRepeat(array $case, array $history, array $ran, string $provider = 'gemini'): ?string
+function g392pCheckRepeat(array $case, array $history, array &$ran, string $provider = 'gemini'): ?string
 {
     $before = $ran;
     $extra = $case['repeat'] === 'approve-all'
@@ -1971,8 +2084,47 @@ dataset('g392p resume paths', [
 ]);
 
 it('pairs every approval with its own call on resume, and nothing runs twice', function (string $path, int $salt): void {
+    G392PropertyFake::$maySent = [];
+    G392PropertyFake::$mayRefused = [];
     g392pForAll("direct history, {$path}", $salt, g392pGenerate(...), fn (array $case): ?string => g392pCheckDirect($case, $path));
+
+    // A refusal is only allowed, never required: at least one `may` thread
+    // must still be sent, or refusing every such thread would pass.
+    // Held on the same terms as shape coverage: the fixed seed set at 40+
+    // examples, or any run of 200+.
+    $fixedSeeds = getenv('PRISM_PROPERTY_SEED') === false && getenv('PRISM_PROPERTY_BASE_SEED') === false;
+
+    $examples = count(g392pSeeds($salt));
+
+    if ($examples >= 200 || ($fixedSeeds && $examples >= 40)) {
+        expect(array_sum(G392PropertyFake::$maySent[$path] ?? []))->toBeGreaterThan(0, "no `may` thread was sent on {$path}: sent ".json_encode(G392PropertyFake::$maySent).', refused '.json_encode(G392PropertyFake::$mayRefused));
+    }
 })->with('g392p resume paths');
+
+// Fixed seeds pin the refusal a `may` thread gets, so a refusal under another
+// code, or a request sent first, fails here even when the property allows
+// either code.
+it('refuses a fixed may thread with its exact code before anything is sent', function (int $seed, string $class, string $code, string $path): void {
+    $case = g392pGenerate(new G392PropertyRng($seed), $seed);
+    $history = g392pHistory($case);
+    $ran = [];
+    $error = null;
+
+    expect(g392pWireClass($case, $history))->toBe($class);
+
+    try {
+        g392pResume($path, $history, $ran, $case['provider']);
+    } catch (PrismException $e) {
+        $error = $e;
+    }
+
+    expect($error?->errorCode())->toBe($code)
+        ->and(Http::recorded())->toHaveCount(0)
+        ->and($ran)->toBe(array_values(array_unique($ran)));
+})->with([
+    'an empty call id' => [3, 'may-empty', 'invalid_tool_call_id'],
+    'a tool call recorded after the step' => [81, 'may-late', 'duplicate_tool_call_id'],
+])->with(['text', 'structured', 'stream']);
 
 it('pairs approvals for a Gemini step (ids are function names) from the provider step to a repeat resume', function (): void {
     $generate = function (G392PropertyRng $rng): array {
