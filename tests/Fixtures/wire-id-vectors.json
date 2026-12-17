@@ -1005,6 +1005,301 @@
       }
     }
   ],
+  "responses": {
+    "note": "Raw OpenAI Responses input items, as core remaps them. One assistant turn is a run of function_call items that only a function_call_output ends; an assistant message between two calls does not end it. A call_id is renamed by the rule and its outputs follow it; an item id is renamed by the same rule, except that a call whose item id equals its call_id keeps the two equal. expected.items is the item list sent; expected.refused names the typed refusal.",
+    "vectors": [
+      {
+        "id": "responses-calls-back-to-back",
+        "title": "two function_call items back to back are one assistant turn: same call_id, renamed in order, each output with its own call",
+        "items": [
+          {
+            "type": "function_call",
+            "id": "fc_1",
+            "call_id": "c1",
+            "name": "weather",
+            "arguments": "{\"city\":\"Paris\"}"
+          },
+          {
+            "type": "function_call",
+            "id": "fc_2",
+            "call_id": "c1",
+            "name": "weather",
+            "arguments": "{\"city\":\"Rome\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "c1",
+            "output": "Sunny in Paris"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "c1",
+            "output": "Rainy in Rome"
+          }
+        ],
+        "expected": {
+          "items": [
+            {
+              "type": "function_call",
+              "id": "fc_1",
+              "call_id": "c1",
+              "name": "weather",
+              "arguments": "{\"city\":\"Paris\"}"
+            },
+            {
+              "type": "function_call",
+              "id": "fc_2",
+              "call_id": "c1_1",
+              "name": "weather",
+              "arguments": "{\"city\":\"Rome\"}"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "c1",
+              "output": "Sunny in Paris"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "c1_1",
+              "output": "Rainy in Rome"
+            }
+          ]
+        }
+      },
+      {
+        "id": "responses-message-between-calls",
+        "title": "an assistant message between two function_call items does not end the turn: still one turn, paired as back to back",
+        "items": [
+          {
+            "type": "function_call",
+            "id": "fc_1",
+            "call_id": "c1",
+            "name": "weather",
+            "arguments": "{\"city\":\"Paris\"}"
+          },
+          {
+            "type": "message",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "And Rome."
+              }
+            ]
+          },
+          {
+            "type": "function_call",
+            "id": "fc_2",
+            "call_id": "c1",
+            "name": "weather",
+            "arguments": "{\"city\":\"Rome\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "c1",
+            "output": "Sunny in Paris"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "c1",
+            "output": "Rainy in Rome"
+          }
+        ],
+        "expected": {
+          "items": [
+            {
+              "type": "function_call",
+              "id": "fc_1",
+              "call_id": "c1",
+              "name": "weather",
+              "arguments": "{\"city\":\"Paris\"}"
+            },
+            {
+              "type": "message",
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": "And Rome."
+                }
+              ]
+            },
+            {
+              "type": "function_call",
+              "id": "fc_2",
+              "call_id": "c1_1",
+              "name": "weather",
+              "arguments": "{\"city\":\"Rome\"}"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "c1",
+              "output": "Sunny in Paris"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "c1_1",
+              "output": "Rainy in Rome"
+            }
+          ]
+        }
+      },
+      {
+        "id": "responses-output-between-calls",
+        "title": "a function_call_output ends the turn: the next function_call starts a new one",
+        "items": [
+          {
+            "type": "function_call",
+            "id": "fc_1",
+            "call_id": "c1",
+            "name": "weather",
+            "arguments": "{\"city\":\"Paris\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "c1",
+            "output": "Sunny in Paris"
+          },
+          {
+            "type": "function_call",
+            "id": "fc_2",
+            "call_id": "c1",
+            "name": "weather",
+            "arguments": "{\"city\":\"Rome\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "c1",
+            "output": "Rainy in Rome"
+          }
+        ],
+        "expected": {
+          "items": [
+            {
+              "type": "function_call",
+              "id": "fc_1",
+              "call_id": "c1",
+              "name": "weather",
+              "arguments": "{\"city\":\"Paris\"}"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "c1",
+              "output": "Sunny in Paris"
+            },
+            {
+              "type": "function_call",
+              "id": "fc_2",
+              "call_id": "c1_1",
+              "name": "weather",
+              "arguments": "{\"city\":\"Rome\"}"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "c1_1",
+              "output": "Rainy in Rome"
+            }
+          ]
+        }
+      },
+      {
+        "id": "responses-output-ends-the-turn",
+        "title": "an output naming a call of the previous turn, after the next turn's calls, is a late result and refused",
+        "items": [
+          {
+            "type": "function_call",
+            "id": "fc_1",
+            "call_id": "c1",
+            "name": "weather",
+            "arguments": "{\"city\":\"Paris\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "c1",
+            "output": "Sunny in Paris"
+          },
+          {
+            "type": "function_call",
+            "id": "fc_2",
+            "call_id": "c2",
+            "name": "weather",
+            "arguments": "{\"city\":\"Rome\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "c2",
+            "output": "Rainy in Rome"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "c1",
+            "output": "Sunny in Paris"
+          }
+        ],
+        "expected": {
+          "refused": "duplicate_tool_call_id"
+        }
+      },
+      {
+        "id": "responses-item-id-equals-call-id",
+        "title": "a call whose item id equals its call_id keeps the two equal: untouched on first use, one wire id for both on reuse",
+        "items": [
+          {
+            "type": "function_call",
+            "id": "c1",
+            "call_id": "c1",
+            "name": "weather",
+            "arguments": "{\"city\":\"Paris\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "c1",
+            "output": "Sunny in Paris"
+          },
+          {
+            "type": "function_call",
+            "id": "c1",
+            "call_id": "c1",
+            "name": "weather",
+            "arguments": "{\"city\":\"Rome\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "c1",
+            "output": "Rainy in Rome"
+          }
+        ],
+        "expected": {
+          "items": [
+            {
+              "type": "function_call",
+              "id": "c1",
+              "call_id": "c1",
+              "name": "weather",
+              "arguments": "{\"city\":\"Paris\"}"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "c1",
+              "output": "Sunny in Paris"
+            },
+            {
+              "type": "function_call",
+              "id": "c1_1",
+              "call_id": "c1_1",
+              "name": "weather",
+              "arguments": "{\"city\":\"Rome\"}"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "c1_1",
+              "output": "Rainy in Rome"
+            }
+          ]
+        }
+      }
+    ]
+  },
   "mistral": {
     "note": "Core only, not the harness view: Mistral accepts 9 characters of [a-zA-Z0-9], so a RENAMED id there takes this candidate in place of <id>_<n> / <p>_<h>. First occurrences, USED and n are as in the rule. H = SHA-256 over the UTF-8 bytes of <id>, U+000A and decimal <n>; the candidate is D[H[i] mod 62] for i = 0..8, D = digits, then lowercase, then uppercase.",
     "alphabet": "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",

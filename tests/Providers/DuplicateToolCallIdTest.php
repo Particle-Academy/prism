@@ -229,7 +229,7 @@ beforeEach(function (): void {
 describe('the pinned corpus vectors', function (): void {
     it('pins the vectors file', function (): void {
         expect(hash_file('sha256', __DIR__.'/../Fixtures/wire-id-vectors.json'))
-            ->toBe('fa9210962cbd0feb5deb49f3d7ead5dde01bb5cbdcdce04af903e89306b524c1');
+            ->toBe('36562994dc2387a4e9eee8327ebcc1982f43d031b5eb281183336b71ff1b3493');
     });
 
     it('sends every vector as pinned', function (string $shape, string $name): void {
@@ -327,6 +327,22 @@ describe('the pinned corpus vectors', function (): void {
             // Idempotent: a body already remapped passes through byte-identical.
             ->and(json_encode($remap($sent)))->toBe(json_encode($sent));
     })->with(['chat', 'anthropic', 'responses'])->with(array_keys(wireIdVectors()));
+
+    it('sends the pinned raw Responses items as pinned', function (string $name): void {
+        $vector = collect(json_decode((string) file_get_contents(__DIR__.'/../Fixtures/wire-id-vectors.json'), true)['responses']['vectors'])->keyBy('id')[$name];
+
+        if (isset($vector['expected']['refused'])) {
+            expect(fn (): array => ToolCallWireIds::responses($vector['items']))->toThrow(PrismException::class, DUPLICATE_ID_TEXT);
+
+            return;
+        }
+
+        $sent = ToolCallWireIds::responses($vector['items']);
+
+        expect(json_encode($sent))->toBe(json_encode($vector['expected']['items']))
+            // Idempotent: a body already remapped passes through byte-identical.
+            ->and(json_encode(ToolCallWireIds::responses($sent)))->toBe(json_encode($sent));
+    })->with(array_column(json_decode((string) file_get_contents(__DIR__.'/../Fixtures/wire-id-vectors.json'), true)['responses']['vectors'], 'id'));
 
     it('gives Mistral the pinned nine-character candidates, bumping n past a used id', function (): void {
         $mistral = json_decode((string) file_get_contents(__DIR__.'/../Fixtures/wire-id-vectors.json'), true)['mistral'];
