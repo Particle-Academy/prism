@@ -227,3 +227,16 @@ it('keeps a request that has read its tool output serialisable, and reads it aga
     expect($copy->droppedCacheMarks())->toHaveCount(1)
         ->and(json_encode($copy->messages()[2]->toolResults[0]->result))->toBe('{"o":{}}');
 });
+
+it('records nothing in the request when its payload is only projected', function (): void {
+    $request = Prism::text()->using('anthropic', 'claude-sonnet-5-5')->withMessages([
+        new UserMessage('hi'),
+        new AssistantMessage('', [new ToolCall('toolu_1', 's', [])]),
+        new ToolResultMessage([new ToolResult('toolu_1', 's', [], ['o' => ['cache_control' => BOUNDARY_MARK]])]),
+    ])->toRequest();
+    $before = serialize($request);
+
+    app(PrismManager::class)->resolve('anthropic')->projectPayload($request, 'text');
+
+    expect(serialize($request))->toBe($before);
+});
