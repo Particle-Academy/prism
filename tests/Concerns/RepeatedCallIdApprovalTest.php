@@ -976,3 +976,35 @@ it('runs no call of a copy recorded before the decision that reuses its approval
     expect($ran)->toBe([])
         ->and($results)->toBe($expected);
 })->with(['text', 'structured', 'stream'])->with('g392 copy recorded before the decision');
+
+/*
+ * A step whose calls cannot be told apart is refused before any of its tools
+ * runs, gated or not: the next request would refuse it, and a tool that ran
+ * would leave a result nothing could send.
+ */
+it('runs no tool of a provider step whose calls share an id, gated or not', function (bool $gated): void {
+    Http::fakeSequence()->push(g392ResponsesTwoCalls('call_same', 'call_same'))->whenEmpty(Http::response(g392ResponsesText('Done.')));
+    $ran = [];
+    $tool = Tool::as('weather')->for('Weather for a city')->withStringParameter('city', 'City')
+        ->using(function (string $city) use (&$ran): string {
+            $ran[] = $city;
+
+            return "Sunny in {$city}";
+        });
+
+    if ($gated) {
+        $tool->requiresApproval();
+    }
+
+    $code = null;
+
+    try {
+        Prism::text()->using('openai', 'test-model')->withTools([$tool])->withMaxSteps(3)->withPrompt('Weather in Paris and Rome')->asText();
+    } catch (PrismException $e) {
+        $code = $e->code();
+    }
+
+    expect($code)->toBe('duplicate_tool_call_id')
+        ->and($ran)->toBe([])
+        ->and(Http::recorded())->toHaveCount(1);
+})->with(['ungated' => false, 'gated' => true]);

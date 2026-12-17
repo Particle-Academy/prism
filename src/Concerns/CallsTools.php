@@ -20,6 +20,7 @@ use Prism\Prism\Streaming\Events\ToolResultEvent;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Support\ConcurrentToolFailure;
+use Prism\Prism\Support\ReplayGuards;
 use Prism\Prism\Support\ToolResultClassifier;
 use Prism\Prism\Telemetry\Telemetry;
 use Prism\Prism\Telemetry\TelemetryContext;
@@ -174,6 +175,8 @@ trait CallsTools
     protected function yieldToolEvents(array $tools, array $toolCalls, string $messageId, array &$toolResults, bool &$hasPendingToolCalls, bool $filterPending): Generator
     {
         $approvalRequiredToolCalls = [];
+
+        ReplayGuards::step($toolCalls);
 
         if ($this->malformedCallWithholdsStep($tools, $toolCalls)) {
             yield from $this->refuseStep($toolCalls, $messageId, $toolResults);

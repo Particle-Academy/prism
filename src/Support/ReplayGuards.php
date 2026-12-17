@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Support;
 
+use JsonException;
+use JsonSerializable;
 use Normalizer;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Exceptions\PrismException;
@@ -44,6 +46,9 @@ class ReplayGuards
     /**
      * Attributes a user message may not set. Matched after NFKC and lower-casing.
      */
+    /** Deeper than any request a provider accepts; json_encode stops at 512. */
+    public const MAX_DEPTH = 512;
+
     public const RESERVED_ATTRIBUTES = [
         'role', 'content', 'type', 'tool_calls', 'tool_call_id', 'tool_use_id',
         'call_id', 'function', 'arguments', 'input', 'output',
@@ -202,11 +207,19 @@ class ReplayGuards
     /**
      * A value as the request writes it, so equal values compare equal however
      * they are held (key order of objects aside, which a decoder ignores).
+     * A value that cannot be written whole (invalid text, a non-finite
+     * number, nesting deeper than a request holds) has no such form.
+     *
+     * @throws PrismException `unreplayable_stored_content`
      */
     public static function canonical(mixed $value): string
     {
-        $normalize = function (mixed $value) use (&$normalize): mixed {
-            if ($value instanceof \JsonSerializable) {
+        $normalize = function (mixed $value, int $depth) use (&$normalize): mixed {
+            if ($depth > self::MAX_DEPTH) {
+                throw PrismException::unreplayableStoredContent();
+            }
+
+            if ($value instanceof JsonSerializable) {
                 $value = $value->jsonSerialize();
             }
 
@@ -218,7 +231,7 @@ class ReplayGuards
                 return $value;
             }
 
-            $value = array_map($normalize, $value);
+            $value = array_map(fn (mixed $item): mixed => $normalize($item, $depth + 1), $value);
 
             if (! array_is_list($value)) {
                 ksort($value, SORT_STRING);
@@ -227,7 +240,11 @@ class ReplayGuards
             return $value;
         };
 
-        return (string) json_encode($normalize($value), JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
+        try {
+            return json_encode($normalize($value, 0), JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
+        } catch (JsonException) {
+            throw PrismException::unreplayableStoredContent();
+        }
     }
 
     /**
@@ -264,6 +281,23 @@ class ReplayGuards
 
         /** @var array<int, array<string, true>> $answered */
         return $answered;
+    }
+
+    /**
+     * A step's tool calls, checked before any of them runs: the next request
+     * would refuse a step whose calls cannot be told apart, so none of its
+     * tools may run first and leave a result nothing can send.
+     *
+     * @param  array<array-key, ToolCall>  $toolCalls
+     *
+     * @throws PrismException `invalid_tool_call_id`, `duplicate_tool_call_id`
+     */
+    public static function step(array $toolCalls): void
+    {
+        $step = [new AssistantMessage('', array_values($toolCalls))];
+
+        self::refuseInvalidIds($step);
+        self::refuseUnpairedResults($step);
     }
 
     /**

@@ -91,7 +91,7 @@ Do not substitute the unguarded fetch after a refusal. See [remote media](/input
 | Code | Meaning |
 |---|---|
 | `invalid_tool_call_id` | A tool call or result has an empty or malformed id |
-| `duplicate_tool_call_id` | Two calls in one assistant turn, or two results in one request, share an id |
+| `duplicate_tool_call_id` | Two calls in one assistant turn, or two results answering one turn, share an id. Anthropic and OpenAI Responses also refuse an id repeated anywhere in the request |
 | `unresolved_tool_result` | A tool result does not answer exactly one call of the assistant turn it directly follows |
 | `malformed_tool_call_arguments` | A tool call's arguments cannot be sent as the provider requires |
 | `reserved_message_attribute` | A message's additional attributes name a field the request builds itself, such as `role` or `content` |
@@ -99,6 +99,8 @@ Do not substitute the unguarded fetch after a refusal. See [remote media](/input
 | `unknown_message_type` | The provider cannot send this kind of message, such as tool history on Perplexity |
 
 Fix the conversation rather than retrying it unchanged. The messages name no ids, arguments or content.
+
+A step a provider returns with calls that cannot be told apart is refused before any of its tools run. When you resume after [tool approvals](/core-concepts/human-in-the-loop), the provider-specific checks run as the request is built, after the approved tools have run: their results are not sent, so retrying the same resume runs them again.
 
 ## Provider mappings
 
