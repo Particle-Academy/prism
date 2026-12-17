@@ -10,6 +10,7 @@ use BackedEnum;
 use DateTimeImmutable;
 use DateTimeInterface;
 use Illuminate\Support\Facades\Log;
+use JsonException;
 use JsonSerializable;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\ValueObjects\ToolResult;
@@ -274,6 +275,22 @@ class ToolOutputMarks
             $parent['height'] = max($parent['height'], $frame['height'] + 1);
             $parent['out'][$frame['key']] = $built;
             $frame = $parent;
+        }
+    }
+
+    /**
+     * Tool output already sent through forWire(), as the JSON text a provider
+     * that encodes it itself puts in the request. An encoding that fails
+     * (invalid UTF-8) is refused rather than sent as nothing.
+     *
+     * @throws PrismException with code invalid_tool_output
+     */
+    public static function encoded(mixed $wireResult): string
+    {
+        try {
+            return json_encode($wireResult, JSON_THROW_ON_ERROR);
+        } catch (JsonException $e) {
+            throw PrismException::coded('invalid_tool_output', 'Prism: tool output holds a value JSON cannot send: '.$e->getMessage());
         }
     }
 

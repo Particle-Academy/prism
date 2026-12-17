@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\Ollama\Maps;
 use Exception;
 use Prism\Prism\Concerns\FiltersEmptyValues;
 use Prism\Prism\Contracts\Message;
+use Prism\Prism\Support\ToolOutputMarks;
 use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
@@ -68,7 +69,7 @@ class MessageMap
                 'tool_name' => $toolResult->toolName,
                 'content' => is_string($toolResult->wireResult())
                     ? $toolResult->wireResult()
-                    : (string) json_encode($toolResult->wireResult()),
+                    : ToolOutputMarks::encoded($toolResult->wireResult()),
             ];
         }
     }

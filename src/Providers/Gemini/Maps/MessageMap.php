@@ -8,6 +8,7 @@ use Exception;
 use Illuminate\Support\Arr;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Support\ToolOutputMarks;
 use Prism\Prism\ValueObjects\Media\Audio;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
@@ -84,7 +85,7 @@ class MessageMap
                     'name' => $toolResult->toolName,
                     'response' => [
                         'name' => $toolResult->toolName,
-                        'content' => json_encode($toolResult->wireResult()),
+                        'content' => ToolOutputMarks::encoded($toolResult->wireResult()),
                     ],
                 ],
             ];
