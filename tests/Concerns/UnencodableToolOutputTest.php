@@ -13,6 +13,7 @@ use Prism\Prism\Facades\Prism;
 use Prism\Prism\Tool;
 use Prism\Prism\Tools\LaravelMcpTool;
 use Prism\Prism\ValueObjects\Artifact;
+use Prism\Prism\ValueObjects\ToolError;
 use Prism\Prism\ValueObjects\ToolOutput;
 use RuntimeException;
 
@@ -103,6 +104,43 @@ it('fails the call, tells the model, and goes on when a tool returns output JSON
                 return "sub \xff";
             }
         },
+        // A Tool subclass with its own state, read and changed by the call.
+        'stateful subclass' => new class extends Tool
+        {
+            public int $calls = 0;
+
+            /** @var list<string> */
+            public array $seen = [];
+
+            public function __construct(protected string $prefix = "state \xff")
+            {
+                $this->as('bad')->for('Bad')->withStringParameter('q', 'Query');
+            }
+
+            public function __invoke(string $q): string
+            {
+                $this->calls++;
+                $this->seen[] = $q;
+
+                return $this->prefix.$this->calls;
+            }
+        },
+        // A stateful Tool subclass that overrides handle() itself.
+        'stateful handle override' => new class extends Tool
+        {
+            /** @var array<string, string> */
+            protected array $cache = ['a' => "cached \xC3"];
+
+            public function __construct()
+            {
+                $this->as('bad')->for('Bad')->withStringParameter('q', 'Query');
+            }
+
+            public function handle(...$args): string|ToolOutput|ToolError
+            {
+                return new ToolOutput($this->cache[$args['q'] ?? $args[0] ?? 'a'] ?? "miss \xff");
+            }
+        },
         default => (new Tool)->as('bad')->for('Bad')->withStringParameter('q', 'Query')->using(match ($returns) {
             'string' => fn (string $q): string => "\xff",
             'tool output' => fn (string $q): ToolOutput => new ToolOutput("ok \xB1"),
@@ -120,7 +158,12 @@ it('fails the call, tells the model, and goes on when a tool returns output JSON
         ->and($response->text)->toBe('ok')
         ->and($response->steps[0]->toolResults)->toHaveCount(1)
         ->and($response->steps[0]->toolResults[0]->result)->toBe(UNENCODABLE_TEXT);
+
+    if ($returns === 'stateful subclass') {
+        // The subclass ran once, with its state intact.
+        expect($tool->calls)->toBe(1)->and($tool->seen)->toBe(['a']);
+    }
 })->with([
     'sequential' => false,
     'concurrent' => true,
-])->with(['string', 'tool output', 'tool error', 'artifact metadata', 'mcp tool', 'tool subclass']);
+])->with(['string', 'tool output', 'tool error', 'artifact metadata', 'mcp tool', 'tool subclass', 'stateful subclass', 'stateful handle override']);
