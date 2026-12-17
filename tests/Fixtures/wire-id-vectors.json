@@ -1432,5 +1432,1781 @@
         ]
       }
     }
+  },
+  "core": {
+    "note": "Core only, not the harness view: the request body core builds from messages, stored provider items replayed (output_items for OpenAI Responses, content_blocks for Anthropic). A user message is role and content. provider is openai-responses, openai-chat, mistral or anthropic. A tool call has id, name, arguments, call_id for a Responses call, and reasoning_id when it has one; a result names its call by id, carries call_id when it has one, arguments are the arguments it was run with (absent when the result carries none), and content is its text. expected.items is the Responses input list sent, expected.messages the Anthropic messages sent, expected.refused the typed refusal. The rule and the USED set are as above, and: calls that share an id pair with their results in the order of the MESSAGE, whatever order the body groups them in, never by arguments or name, and a result whose name or arguments contradict the call it pairs with in that order is refused with duplicate_tool_call_id, and an absent value contradicts nothing; a stored item or block goes with its own call, never the call at its position; a stored item or block with no call on its message is renamed as a call is; a server_tool_use id joins USED and is renamed as a call is, its result block's tool_use_id with it; a stored item keeps the id the provider gave it, and an appended call takes the next free id; a call missing from the stored items is appended; a result naming a call of its message under another call_id is refused with unresolved_tool_result, and a call or result with no id with invalid_tool_call_id, an empty id being no id, before anything is sent; a result naming no call is sent under its call_id, else its own id; an item id equal to its call_id stays equal.",
+    "vectors": [
+      {
+        "id": "core-same-call-id-in-message-order",
+        "title": "two calls share a call_id and the body groups them under their reasoning items in another order: the first call in the message keeps the call_id, and each result goes with its own call",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "fc_z",
+                "name": "probe",
+                "arguments": {
+                  "q": "z"
+                },
+                "call_id": "call_z",
+                "reasoning_id": "rs_2"
+              },
+              {
+                "id": "fc_p",
+                "name": "probe",
+                "arguments": {
+                  "q": "p"
+                },
+                "call_id": "call_x",
+                "reasoning_id": "rs_1"
+              },
+              {
+                "id": "fc_q",
+                "name": "probe",
+                "arguments": {
+                  "q": "q"
+                },
+                "call_id": "call_x",
+                "reasoning_id": "rs_2"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_z",
+                "call_id": "call_z",
+                "arguments": {
+                  "q": "z"
+                },
+                "content": "ok z"
+              },
+              {
+                "id": "fc_p",
+                "call_id": "call_x",
+                "arguments": {
+                  "q": "p"
+                },
+                "content": "ok p"
+              },
+              {
+                "id": "fc_q",
+                "call_id": "call_x",
+                "arguments": {
+                  "q": "q"
+                },
+                "content": "ok q"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "items": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "input_text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "type": "reasoning",
+              "id": "rs_2",
+              "summary": []
+            },
+            {
+              "id": "fc_z",
+              "call_id": "call_z",
+              "type": "function_call",
+              "name": "probe",
+              "arguments": "{\"q\":\"z\"}"
+            },
+            {
+              "id": "fc_q",
+              "call_id": "call_x_1",
+              "type": "function_call",
+              "name": "probe",
+              "arguments": "{\"q\":\"q\"}"
+            },
+            {
+              "type": "reasoning",
+              "id": "rs_1",
+              "summary": []
+            },
+            {
+              "id": "fc_p",
+              "call_id": "call_x",
+              "type": "function_call",
+              "name": "probe",
+              "arguments": "{\"q\":\"p\"}"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "call_z",
+              "output": "ok z"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "call_x",
+              "output": "ok p"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "call_x_1",
+              "output": "ok q"
+            }
+          ]
+        }
+      },
+      {
+        "id": "core-anthropic-stored-blocks-follow-their-calls",
+        "title": "two calls share an id and their stored tool_use blocks are in the other order: each block is sent under its own call's wire id, and each result with its own call",
+        "provider": "anthropic",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "toolu_t",
+                "name": "probe",
+                "arguments": {
+                  "q": "p"
+                }
+              },
+              {
+                "id": "toolu_t",
+                "name": "probe",
+                "arguments": {
+                  "q": "q"
+                }
+              }
+            ],
+            "content_blocks": [
+              {
+                "type": "tool_use",
+                "id": "toolu_t",
+                "name": "probe",
+                "input": {
+                  "q": "q"
+                }
+              },
+              {
+                "type": "tool_use",
+                "id": "toolu_t",
+                "name": "probe",
+                "input": {
+                  "q": "p"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "toolu_t",
+                "arguments": {
+                  "q": "p"
+                },
+                "content": "ok p"
+              },
+              {
+                "id": "toolu_t",
+                "arguments": {
+                  "q": "q"
+                },
+                "content": "ok q"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "tool_use",
+                  "id": "toolu_t_1",
+                  "name": "probe",
+                  "input": {
+                    "q": "q"
+                  }
+                },
+                {
+                  "type": "tool_use",
+                  "id": "toolu_t",
+                  "name": "probe",
+                  "input": {
+                    "q": "p"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "tool_result",
+                  "tool_use_id": "toolu_t",
+                  "content": "ok p"
+                },
+                {
+                  "type": "tool_result",
+                  "tool_use_id": "toolu_t_1",
+                  "content": "ok q"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "core-stored-item-without-call-repeated",
+        "title": "a stored function_call item with no call on its message, repeated by a later message: the repeat is renamed and its output follows it",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [],
+            "output_items": [
+              {
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_1",
+                "name": "probe",
+                "arguments": "{\"q\":\"a\"}",
+                "status": "completed"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_1",
+                "call_id": "call_1",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "again"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [],
+            "output_items": [
+              {
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_1",
+                "name": "probe",
+                "arguments": "{\"q\":\"b\"}",
+                "status": "completed"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_1",
+                "call_id": "call_1",
+                "arguments": {
+                  "q": "b"
+                },
+                "content": "ok b"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "items": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "input_text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "type": "function_call",
+              "id": "fc_1",
+              "call_id": "call_1",
+              "name": "probe",
+              "arguments": "{\"q\":\"a\"}",
+              "status": "completed"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "call_1",
+              "output": "ok a"
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "input_text",
+                  "text": "again"
+                }
+              ]
+            },
+            {
+              "type": "function_call",
+              "id": "fc_1_1",
+              "call_id": "call_1_1",
+              "name": "probe",
+              "arguments": "{\"q\":\"b\"}",
+              "status": "completed"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "call_1_1",
+              "output": "ok b"
+            }
+          ]
+        }
+      },
+      {
+        "id": "core-anthropic-stored-block-without-call-repeated",
+        "title": "a stored tool_use block with no call on its message, repeated by a later message: the repeat is renamed and its result follows it",
+        "provider": "anthropic",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [],
+            "content_blocks": [
+              {
+                "type": "tool_use",
+                "id": "toolu_1",
+                "name": "probe",
+                "input": {
+                  "q": "a"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "toolu_1",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "again"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [],
+            "content_blocks": [
+              {
+                "type": "tool_use",
+                "id": "toolu_1",
+                "name": "probe",
+                "input": {
+                  "q": "b"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "toolu_1",
+                "arguments": {
+                  "q": "b"
+                },
+                "content": "ok b"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "tool_use",
+                  "id": "toolu_1",
+                  "name": "probe",
+                  "input": {
+                    "q": "a"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "tool_result",
+                  "tool_use_id": "toolu_1",
+                  "content": "ok a"
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "again"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "tool_use",
+                  "id": "toolu_1_1",
+                  "name": "probe",
+                  "input": {
+                    "q": "b"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "tool_result",
+                  "tool_use_id": "toolu_1_1",
+                  "content": "ok b"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "core-anthropic-server-tool-repeated",
+        "title": "a server_tool_use id repeated by a later message: the repeat and its result block are renamed together",
+        "provider": "anthropic",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [],
+            "content_blocks": [
+              {
+                "type": "server_tool_use",
+                "id": "srvtoolu_1",
+                "name": "web_search",
+                "input": {
+                  "query": "a"
+                }
+              },
+              {
+                "type": "web_search_tool_result",
+                "tool_use_id": "srvtoolu_1",
+                "content": []
+              },
+              {
+                "type": "text",
+                "text": "found a"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "again"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [],
+            "content_blocks": [
+              {
+                "type": "server_tool_use",
+                "id": "srvtoolu_1",
+                "name": "web_search",
+                "input": {
+                  "query": "b"
+                }
+              },
+              {
+                "type": "web_search_tool_result",
+                "tool_use_id": "srvtoolu_1",
+                "content": []
+              },
+              {
+                "type": "text",
+                "text": "found b"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "thanks"
+          }
+        ],
+        "expected": {
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "server_tool_use",
+                  "id": "srvtoolu_1",
+                  "name": "web_search",
+                  "input": {
+                    "query": "a"
+                  }
+                },
+                {
+                  "type": "web_search_tool_result",
+                  "tool_use_id": "srvtoolu_1",
+                  "content": []
+                },
+                {
+                  "type": "text",
+                  "text": "found a"
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "again"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "server_tool_use",
+                  "id": "srvtoolu_1_1",
+                  "name": "web_search",
+                  "input": {
+                    "query": "b"
+                  }
+                },
+                {
+                  "type": "web_search_tool_result",
+                  "tool_use_id": "srvtoolu_1_1",
+                  "content": []
+                },
+                {
+                  "type": "text",
+                  "text": "found b"
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "thanks"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "core-anthropic-server-tool-after-client-call",
+        "title": "a server_tool_use reuses the id of an earlier client tool call: it and its result block are renamed together",
+        "provider": "anthropic",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "srvtoolu_1",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "srvtoolu_1",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [],
+            "content_blocks": [
+              {
+                "type": "server_tool_use",
+                "id": "srvtoolu_1",
+                "name": "web_search",
+                "input": {
+                  "query": "b"
+                }
+              },
+              {
+                "type": "web_search_tool_result",
+                "tool_use_id": "srvtoolu_1",
+                "content": []
+              },
+              {
+                "type": "text",
+                "text": "found b"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "thanks"
+          }
+        ],
+        "expected": {
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "tool_use",
+                  "id": "srvtoolu_1",
+                  "name": "probe",
+                  "input": {
+                    "q": "a"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "tool_result",
+                  "tool_use_id": "srvtoolu_1",
+                  "content": "ok a"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "server_tool_use",
+                  "id": "srvtoolu_1_1",
+                  "name": "web_search",
+                  "input": {
+                    "query": "b"
+                  }
+                },
+                {
+                  "type": "web_search_tool_result",
+                  "tool_use_id": "srvtoolu_1_1",
+                  "content": []
+                },
+                {
+                  "type": "text",
+                  "text": "found b"
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "thanks"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "core-stored-item-keeps-its-id-appended-call-first",
+        "title": "a stored item's id equals the call_id of a call that is appended, the appended call first in the message: the stored item keeps its id and the appended call is renamed",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "fc_a",
+                "name": "other",
+                "arguments": {
+                  "q": "a"
+                },
+                "call_id": "x"
+              },
+              {
+                "id": "fc_0",
+                "name": "probe",
+                "arguments": {
+                  "q": "0"
+                },
+                "call_id": "call_0"
+              }
+            ],
+            "output_items": [
+              {
+                "type": "function_call",
+                "id": "x",
+                "call_id": "call_0",
+                "name": "probe",
+                "arguments": "{\"q\":\"0\"}",
+                "status": "completed"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_a",
+                "call_id": "x",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              },
+              {
+                "id": "fc_0",
+                "call_id": "call_0",
+                "arguments": {
+                  "q": "0"
+                },
+                "content": "ok 0"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "items": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "input_text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "type": "function_call",
+              "id": "x",
+              "call_id": "call_0",
+              "name": "probe",
+              "arguments": "{\"q\":\"0\"}",
+              "status": "completed"
+            },
+            {
+              "id": "fc_a",
+              "call_id": "x_1",
+              "type": "function_call",
+              "name": "other",
+              "arguments": "{\"q\":\"a\"}"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "x_1",
+              "output": "ok a"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "call_0",
+              "output": "ok 0"
+            }
+          ]
+        }
+      },
+      {
+        "id": "core-stored-item-keeps-its-id-stored-call-first",
+        "title": "a stored item's id equals the call_id of a call that is appended, the stored call first in the message: the stored item keeps its id and the appended call is renamed",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "fc_0",
+                "name": "probe",
+                "arguments": {
+                  "q": "0"
+                },
+                "call_id": "call_0"
+              },
+              {
+                "id": "fc_a",
+                "name": "other",
+                "arguments": {
+                  "q": "a"
+                },
+                "call_id": "x"
+              }
+            ],
+            "output_items": [
+              {
+                "type": "function_call",
+                "id": "x",
+                "call_id": "call_0",
+                "name": "probe",
+                "arguments": "{\"q\":\"0\"}",
+                "status": "completed"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_0",
+                "call_id": "call_0",
+                "arguments": {
+                  "q": "0"
+                },
+                "content": "ok 0"
+              },
+              {
+                "id": "fc_a",
+                "call_id": "x",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "items": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "input_text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "type": "function_call",
+              "id": "x",
+              "call_id": "call_0",
+              "name": "probe",
+              "arguments": "{\"q\":\"0\"}",
+              "status": "completed"
+            },
+            {
+              "id": "fc_a",
+              "call_id": "x_1",
+              "type": "function_call",
+              "name": "other",
+              "arguments": "{\"q\":\"a\"}"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "call_0",
+              "output": "ok 0"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "x_1",
+              "output": "ok a"
+            }
+          ]
+        }
+      },
+      {
+        "id": "core-call-missing-from-stored-items-is-sent",
+        "title": "a call missing from the stored items, with no results yet: it is appended after the stored item, and renamed where its call_id equals the stored item's id",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "fc_a",
+                "name": "other",
+                "arguments": {
+                  "q": "a"
+                },
+                "call_id": "x"
+              },
+              {
+                "id": "fc_0",
+                "name": "probe",
+                "arguments": {
+                  "q": "0"
+                },
+                "call_id": "call_0"
+              }
+            ],
+            "output_items": [
+              {
+                "type": "function_call",
+                "id": "x",
+                "call_id": "call_0",
+                "name": "probe",
+                "arguments": "{\"q\":\"0\"}",
+                "status": "completed"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "items": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "input_text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "type": "function_call",
+              "id": "x",
+              "call_id": "call_0",
+              "name": "probe",
+              "arguments": "{\"q\":\"0\"}",
+              "status": "completed"
+            },
+            {
+              "id": "fc_a",
+              "call_id": "x_1",
+              "type": "function_call",
+              "name": "other",
+              "arguments": "{\"q\":\"a\"}"
+            }
+          ]
+        }
+      },
+      {
+        "id": "core-result-for-no-call-with-call-id",
+        "title": "a result naming no call, with a call_id: sent under its call_id",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_9",
+                "call_id": "call_9",
+                "arguments": {},
+                "content": "ok 9"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "items": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "input_text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "call_9",
+              "output": "ok 9"
+            }
+          ]
+        }
+      },
+      {
+        "id": "core-result-for-no-call-without-call-id",
+        "title": "a result naming no call, with no call_id: sent under its own id",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_9",
+                "arguments": {},
+                "content": "ok 9"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "items": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "input_text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "fc_9",
+              "output": "ok 9"
+            }
+          ]
+        }
+      },
+      {
+        "id": "core-result-names-call-under-other-call-id",
+        "title": "a result names a call of its message by id but carries another call_id: refused",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "fc_1",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                },
+                "call_id": "call_1"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_1",
+                "call_id": "call_other",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "refused": "unresolved_tool_result"
+        }
+      },
+      {
+        "id": "core-same-id-results-contradict-their-calls",
+        "title": "two calls share an id and their results are listed in the other order, each result's arguments naming the other call: refused, nothing sent",
+        "provider": "anthropic",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                }
+              },
+              {
+                "id": "c1",
+                "name": "probe",
+                "arguments": {
+                  "q": "b"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "c1",
+                "arguments": {
+                  "q": "b"
+                },
+                "content": "ok b"
+              },
+              {
+                "id": "c1",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "refused": "duplicate_tool_call_id"
+        }
+      },
+      {
+        "id": "core-item-id-equals-call-id-first-use",
+        "title": "a call whose item id equals its call_id, on first use: both sent as stored, still equal",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                },
+                "call_id": "c1"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "c1",
+                "call_id": "c1",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "items": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "input_text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "id": "c1",
+              "call_id": "c1",
+              "type": "function_call",
+              "name": "probe",
+              "arguments": "{\"q\":\"a\"}"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "c1",
+              "output": "ok a"
+            }
+          ]
+        }
+      },
+      {
+        "id": "core-empty-id-once-openai-responses",
+        "title": "an OpenAI Responses request with one call and its result under the empty id: an empty id is no id, refused before anything is sent",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                },
+                "call_id": ""
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "",
+                "call_id": "",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "refused": "invalid_tool_call_id"
+        }
+      },
+      {
+        "id": "core-empty-id-repeated-openai-responses",
+        "title": "an OpenAI Responses request where two steps each call under the empty id: an empty id is no id, refused before anything is sent",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                },
+                "call_id": ""
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "",
+                "call_id": "",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "",
+                "name": "probe",
+                "arguments": {
+                  "q": "b"
+                },
+                "call_id": ""
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "",
+                "call_id": "",
+                "arguments": {
+                  "q": "b"
+                },
+                "content": "ok b"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "refused": "invalid_tool_call_id"
+        }
+      },
+      {
+        "id": "core-empty-id-once-openai-chat",
+        "title": "an OpenAI Chat Completions request with one call and its result under the empty id: an empty id is no id, refused before anything is sent",
+        "provider": "openai-chat",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "refused": "invalid_tool_call_id"
+        }
+      },
+      {
+        "id": "core-empty-id-repeated-openai-chat",
+        "title": "an OpenAI Chat Completions request where two steps each call under the empty id: an empty id is no id, refused before anything is sent",
+        "provider": "openai-chat",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "",
+                "name": "probe",
+                "arguments": {
+                  "q": "b"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "",
+                "arguments": {
+                  "q": "b"
+                },
+                "content": "ok b"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "refused": "invalid_tool_call_id"
+        }
+      },
+      {
+        "id": "core-empty-id-once-mistral",
+        "title": "a Mistral request with one call and its result under the empty id: an empty id is no id, refused before anything is sent",
+        "provider": "mistral",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "refused": "invalid_tool_call_id"
+        }
+      },
+      {
+        "id": "core-empty-id-repeated-mistral",
+        "title": "a Mistral request where two steps each call under the empty id: an empty id is no id, refused before anything is sent",
+        "provider": "mistral",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "",
+                "name": "probe",
+                "arguments": {
+                  "q": "b"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "",
+                "arguments": {
+                  "q": "b"
+                },
+                "content": "ok b"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "refused": "invalid_tool_call_id"
+        }
+      },
+      {
+        "id": "core-empty-id-once-anthropic",
+        "title": "an Anthropic request with one call and its result under the empty id: an empty id is no id, refused before anything is sent",
+        "provider": "anthropic",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "refused": "invalid_tool_call_id"
+        }
+      },
+      {
+        "id": "core-empty-id-repeated-anthropic",
+        "title": "an Anthropic request where two steps each call under the empty id: an empty id is no id, refused before anything is sent",
+        "provider": "anthropic",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "",
+                "name": "probe",
+                "arguments": {
+                  "q": "b"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "",
+                "arguments": {
+                  "q": "b"
+                },
+                "content": "ok b"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "refused": "invalid_tool_call_id"
+        }
+      },
+      {
+        "id": "core-same-id-results-without-arguments",
+        "title": "two calls share an id and their results carry no arguments: nothing contradicts, so they pair in message order and are sent",
+        "provider": "anthropic",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                }
+              },
+              {
+                "id": "c1",
+                "name": "probe",
+                "arguments": {
+                  "q": "b"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "c1",
+                "content": "ok a"
+              },
+              {
+                "id": "c1",
+                "content": "ok b"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "tool_use",
+                  "id": "c1",
+                  "name": "probe",
+                  "input": {
+                    "q": "a"
+                  }
+                },
+                {
+                  "type": "tool_use",
+                  "id": "c1_1",
+                  "name": "probe",
+                  "input": {
+                    "q": "b"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "tool_result",
+                  "tool_use_id": "c1",
+                  "content": "ok a"
+                },
+                {
+                  "type": "tool_result",
+                  "tool_use_id": "c1_1",
+                  "content": "ok b"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
   }
 }

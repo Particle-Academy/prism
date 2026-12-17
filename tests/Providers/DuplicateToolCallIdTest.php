@@ -230,7 +230,7 @@ beforeEach(function (): void {
 describe('the pinned corpus vectors', function (): void {
     it('pins the vectors file', function (): void {
         expect(hash_file('sha256', __DIR__.'/../Fixtures/wire-id-vectors.json'))
-            ->toBe('4ecc5fcf3601390ee861aa8867a52908121af8c93a48ae0256ca4645ce38699c');
+            ->toBe('d6e85c60d2a22d969fabb6fb5bb8283852d4f5bc07d0f722efb498e4aaa89273');
     });
 
     it('sends every vector as pinned', function (string $shape, string $name): void {
@@ -367,6 +367,56 @@ describe('the pinned corpus vectors', function (): void {
 
         expect(json_encode($sent['input']))->toBe(json_encode($vector['expected']['items']));
     })->with(array_column(json_decode((string) file_get_contents(__DIR__.'/../Fixtures/wire-id-vectors.json'), true)['responses']['built']['vectors'], 'id'));
+
+    it('sends every core vector as pinned, or refuses it with the pinned code', function (string $name): void {
+        $vector = collect(json_decode((string) file_get_contents(__DIR__.'/../Fixtures/wire-id-vectors.json'), true)['core']['vectors'])->keyBy('id')[$name];
+        $provider = $vector['provider'];
+
+        config()->set('prism.providers.openai.api_format', $provider === 'openai-chat' ? 'chat_completions' : 'responses');
+        Http::fake(['*' => Http::response(['error' => ['message' => 'stop']], 400)]);
+
+        $messages = array_map(function (array $message): Message {
+            if ($message['role'] === 'user') {
+                return new UserMessage($message['content']);
+            }
+
+            if ($message['role'] === 'assistant') {
+                $calls = array_map(fn (array $call): ToolCall => new ToolCall(
+                    $call['id'], $call['name'], $call['arguments'], $call['call_id'] ?? null,
+                    $call['reasoning_id'] ?? null, isset($call['reasoning_id']) ? [] : null,
+                ), $message['tool_calls'] ?? []);
+
+                return new AssistantMessage($message['content'] ?? '', $calls, array_filter([
+                    'content_blocks' => $message['content_blocks'] ?? null,
+                    'output_items' => $message['output_items'] ?? null,
+                ], fn (mixed $value): bool => $value !== null));
+            }
+
+            return new ToolResultMessage(array_map(fn (array $result): ToolResult => new ToolResult(
+                $result['id'], $result['name'] ?? '', $result['arguments'] ?? [], $result['content'], $result['call_id'] ?? null,
+            ), $message['results']));
+        }, $vector['messages']);
+
+        $error = null;
+
+        try {
+            Prism::text()->using($provider === 'openai-chat' || $provider === 'openai-responses' ? 'openai' : $provider, 'm')->withMessages($messages)->asText();
+        } catch (PrismException $e) {
+            $error = $e;
+        }
+
+        if (isset($vector['expected']['refused'])) {
+            expect(Http::recorded())->toHaveCount(0)
+                ->and($error?->errorCode())->toBe($vector['expected']['refused']);
+
+            return;
+        }
+
+        $sent = json_decode((string) Http::recorded()->values()[0][0]->body(), false);
+
+        expect(json_encode($provider === 'anthropic' ? $sent->messages : $sent->input, JSON_UNESCAPED_SLASHES))
+            ->toBe(json_encode($vector['expected'][$provider === 'anthropic' ? 'messages' : 'items'], JSON_UNESCAPED_SLASHES));
+    })->with(array_column(json_decode((string) file_get_contents(__DIR__.'/../Fixtures/wire-id-vectors.json'), true)['core']['vectors'], 'id'));
 
     it('gives Mistral the pinned nine-character candidates, bumping n past a used id', function (): void {
         $mistral = json_decode((string) file_get_contents(__DIR__.'/../Fixtures/wire-id-vectors.json'), true)['mistral'];
