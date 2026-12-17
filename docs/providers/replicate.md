@@ -92,6 +92,8 @@ $response = Prism::text()
 echo $response->text;
 ```
 
+System prompts set with `withSystemPrompt()` or `withSystemPrompts()` are sent as the model's `system_prompt` input, one paragraph each, in text, structured and stream requests.
+
 **Popular text models:**
 - `meta/meta-llama-3.1-405b-instruct` - Meta's flagship LLM
 - `meta/meta-llama-3-70b-instruct` - Balanced performance/cost

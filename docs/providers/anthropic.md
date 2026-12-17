@@ -57,6 +57,8 @@ Prism::text()
     ->asText();
 ```
 
+The `cache_control` option can be an array or an object, such as a `stdClass` from decoded JSON, an `ArrayObject` or a `JsonSerializable` value. Prism reads it as it is sent, counts it toward the four breakpoints and checks its TTL order the same way in every case.
+
 We support Anthropic explicit cache breakpoints on:
 
 - System Messages (text only)
