@@ -16,7 +16,6 @@ use Prism\Prism\Providers\OpenAI\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\OpenAI\Concerns\MapsUsage;
 use Prism\Prism\Providers\OpenAI\Concerns\ProcessRateLimits;
 use Prism\Prism\Providers\OpenAI\Concerns\ValidatesResponse;
-use Prism\Prism\Providers\OpenAI\Maps\MessageMap;
 use Prism\Prism\Providers\OpenAI\Maps\ProviderToolCallMap;
 use Prism\Prism\Providers\OpenAI\Maps\ToolCallMap;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
@@ -91,6 +90,7 @@ class Text
 
         $hasPendingToolCalls = false;
         $approvalRequests = [];
+        $this->refuseUnsendableStep($request, $toolCalls);
         $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
 
         $this->addStep($data, $request, $clientResponse, $toolResults, $approvalRequests);
@@ -272,15 +272,5 @@ class Text
                 ->values()
                 ->toArray() ?: null,
         ]);
-    }
-
-    /**
-     * The Responses API refuses an id repeated anywhere in the request, and stored content
-     * that holds a call the message does not: checked before an approved tool
-     * of a resume runs.
-     */
-    protected function refuseUnsendableResume(\Prism\Prism\Structured\Request|Request $request): void
-    {
-        MessageMap::refuseUnsendable($request->messages());
     }
 }

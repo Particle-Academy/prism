@@ -14,6 +14,7 @@ use Prism\Prism\ValueObjects\Messages\SystemMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
 use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\ToolResult;
 
 /**
  * Checks on a conversation before any provider maps it, so every provider
@@ -106,35 +107,52 @@ class ReplayGuards
     }
 
     /**
-     * Whitespace an id may not start or end with: Unicode White_Space, plus
-     * the invisible format characters a reader cannot see either. Spelled as
-     * codepoints so every port refuses the same set.
+     * Unicode White_Space, spelled as codepoints so every port uses the same
+     * set rather than its own trim().
      */
-    public const ID_EDGE_SPACE = '\x{0009}-\x{000D}\x{0020}\x{0085}\x{00A0}\x{1680}\x{180E}\x{2000}-\x{200D}\x{2028}\x{2029}\x{202F}\x{205F}\x{2060}\x{3000}\x{FEFF}';
+    public const WHITE_SPACE = '\x{0009}-\x{000D}\x{0020}\x{0085}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}';
 
     /**
-     * Control characters an id may not hold anywhere: C0, DEL and C1.
+     * Unicode Default_Ignorable_Code_Point: characters a renderer shows as
+     * nothing (soft hyphen, combining grapheme joiner, Hangul fillers,
+     * zero-width and bidi format characters, variation selectors, tags).
      */
-    public const ID_CONTROL = '\x{0000}-\x{001F}\x{007F}-\x{009F}';
+    public const DEFAULT_IGNORABLE = '\x{00AD}\x{034F}\x{061C}\x{115F}\x{1160}\x{17B4}\x{17B5}\x{180B}-\x{180F}\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{206F}\x{3164}\x{FE00}-\x{FE0F}\x{FEFF}\x{FFA0}\x{FFF0}-\x{FFF8}\x{1BCA0}-\x{1BCA3}\x{1D173}-\x{1D17A}\x{E0000}-\x{E0FFF}';
+
+    /**
+     * What an id may not start or end with: White_Space and
+     * Default_Ignorable_Code_Point.
+     */
+    public const ID_EDGE = self::WHITE_SPACE.self::DEFAULT_IGNORABLE;
+
+    /**
+     * What an id may not hold anywhere: C0, DEL and C1 controls; the bidi
+     * controls (U+061C, U+200E, U+200F, U+202A-202E, U+2066-2069), which
+     * reorder what a reader sees; and the line and paragraph separators.
+     */
+    public const ID_ANYWHERE = '\x{0000}-\x{001F}\x{007F}-\x{009F}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{2028}\x{2029}';
 
     /**
      * Whether a value is an id that can be sent and paired: a non-empty string
-     * of well-formed UTF-8 (no lone surrogate, no stray byte), with no control
-     * character and no whitespace at either end. An id that differs from
-     * another only by what a reader cannot see is not one to pair on.
+     * of well-formed UTF-8 (no lone surrogate, no stray byte) that holds none
+     * of ID_ANYWHERE and neither starts nor ends with one of ID_EDGE. An id
+     * that differs from another only by what a reader cannot see is not one
+     * to pair on.
      */
     public static function isWellFormedId(mixed $value): bool
     {
         return is_string($value)
             && $value !== ''
             && mb_check_encoding($value, 'UTF-8')
-            && preg_match('/['.self::ID_CONTROL.']/u', $value) === 0
-            && preg_match('/\A['.self::ID_EDGE_SPACE.']|['.self::ID_EDGE_SPACE.']\z/u', $value) === 0;
+            && preg_match('/['.self::ID_ANYWHERE.']/u', $value) === 0
+            && preg_match('/\A['.self::ID_EDGE.']|['.self::ID_EDGE.']\z/u', $value) === 0;
     }
 
     /**
-     * A key as a lenient decoder may read it: NFKC, then lower case. Null when
-     * the key is not well-formed text, which no reading can be trusted for.
+     * A key as a lenient reader may read it: without the characters it does
+     * not show (Default_Ignorable_Code_Point) or the whitespace at its ends,
+     * then NFKC, then lower case. Null when the key is not well-formed text,
+     * which no reading can be trusted for.
      */
     public static function fold(int|string $key): ?string
     {
@@ -143,6 +161,9 @@ class ReplayGuards
         if (! mb_check_encoding($key, 'UTF-8')) {
             return null;
         }
+
+        $key = (string) preg_replace('/['.self::DEFAULT_IGNORABLE.']/u', '', $key);
+        $key = (string) preg_replace('/\A['.self::WHITE_SPACE.']+|['.self::WHITE_SPACE.']+\z/u', '', $key);
 
         if (preg_match('/\A[\x00-\x7F]*\z/', $key) === 1) {
             return strtolower($key);
@@ -302,27 +323,33 @@ class ReplayGuards
     }
 
     /**
-     * The conversation as a provider pairs it, with nothing a map could
-     * fetch or spend: system prompts dropped, each user message reduced to
-     * one word in its place. A provider map run over it refuses what it would
-     * refuse in the real request, for ids, pairing and stored content.
+     * The conversation as a provider pairs it, with nothing a request builder
+     * could fetch or spend: every message keeps its place and kind, a system
+     * or user message is reduced to one word, and a tool result keeps its ids
+     * and arguments but neither its output nor its artifacts. A builder run
+     * over it refuses what it would refuse for the real conversation, for
+     * ids, pairing, message kinds and stored content.
      *
      * @param  array<int, Message>  $messages
      * @return array<int, Message>
      */
     public static function skeleton(array $messages): array
     {
-        $skeleton = [];
-
-        foreach ($messages as $message) {
-            if ($message instanceof SystemMessage) {
-                continue;
-            }
-
-            $skeleton[] = $message instanceof UserMessage ? new UserMessage('.') : $message;
-        }
-
-        return $skeleton;
+        return array_map(fn (Message $message): Message => match (true) {
+            $message instanceof SystemMessage => new SystemMessage('.'),
+            $message instanceof UserMessage => new UserMessage('.'),
+            $message instanceof ToolResultMessage => new ToolResultMessage(
+                array_map(fn (ToolResult $result): ToolResult => new ToolResult(
+                    $result->toolCallId,
+                    $result->toolName,
+                    $result->args,
+                    '',
+                    $result->toolCallResultId,
+                ), $message->toolResults),
+                $message->toolApprovalResponses,
+            ),
+            default => $message,
+        }, $messages);
     }
 
     /**

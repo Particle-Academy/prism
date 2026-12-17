@@ -21,6 +21,7 @@ use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Support\ConcurrentToolFailure;
 use Prism\Prism\Support\ReplayGuards;
+use Prism\Prism\Support\ReplayPreflight;
 use Prism\Prism\Support\ToolResultClassifier;
 use Prism\Prism\Telemetry\Telemetry;
 use Prism\Prism\Telemetry\TelemetryContext;
@@ -380,13 +381,42 @@ trait CallsTools
     }
 
     /**
-     * The provider's own checks over the whole request (an id repeated
-     * anywhere in it, stored content), for a provider whose request is
-     * refused for more than the conversation checks refuse. None by default.
+     * A new step's tool calls, checked against the request they will be sent
+     * in before any of them runs: the step and a result for each call are
+     * added to a copy of the request, and the provider's request is built
+     * from it (see ReplayPreflight). Nothing runs and nothing is sent.
+     *
+     * @param  array<array-key, ToolCall>  $toolCalls
      *
      * @throws PrismException
      */
-    protected function refuseUnsendableResume(StructuredRequest|TextRequest $request): void {}
+    protected function refuseUnsendableStep(StructuredRequest|TextRequest $request, array $toolCalls): void
+    {
+        $future = clone $request;
+        $messages = $future->messages();
+        $last = end($messages);
+        $stepIds = array_map(fn (ToolCall $call): string => $call->id, $toolCalls);
+
+        // Some handlers append the step before its tools run; it is not added twice.
+        $appended = $last instanceof AssistantMessage
+            && array_diff($stepIds, array_map(fn (ToolCall $call): string => $call->id, $last->toolCalls)) === [];
+
+        if (! $appended) {
+            $future->addMessage(new AssistantMessage('', array_values($toolCalls)));
+        }
+
+        $future->addMessage(new ToolResultMessage(array_values(array_map(
+            self::placeholderResult(...),
+            $toolCalls,
+        ))));
+
+        ReplayPreflight::check(static::class, $future);
+    }
+
+    protected static function placeholderResult(ToolCall $call): ToolResult
+    {
+        return new ToolResult($call->id, $call->name, $call->argumentsForResult(), '', $call->resultId);
+    }
 
     /**
      * @param  array<int, mixed>  $messages
@@ -405,13 +435,21 @@ trait CallsTools
     /**
      * @return Generator<ToolResultEvent|ArtifactEvent>
      */
-    protected function resolveToolApprovalsAndYieldEvents(StructuredRequest|TextRequest $request, string $messageId): Generator
+    protected function resolveToolApprovalsAndYieldEvents(StructuredRequest|TextRequest $request, string $messageId, bool $execute = true): Generator
     {
-        // A resume the provider would refuse runs nothing: its checks over
-        // the whole request run before any approved tool executes, so the
-        // refusal cannot follow a side effect, and a retry cannot repeat one.
-        if (self::carriesApprovalResponses($request->messages())) {
-            $this->refuseUnsendableResume($request);
+        // A resume the provider would refuse runs nothing. It is rehearsed
+        // first on a copy: every call that will get a result gets an empty one,
+        // placed where the resume puts it, and the provider's request is built
+        // from that copy. A refusal comes before any approved tool executes,
+        // so it never follows a side effect and a retry cannot repeat one.
+        if ($execute && self::carriesApprovalResponses($request->messages())) {
+            $future = clone $request;
+
+            foreach ($this->resolveToolApprovalsAndYieldEvents($future, $messageId, false) as $rehearsed) {
+                // A rehearsal reports nothing.
+            }
+
+            ReplayPreflight::check(static::class, $future);
         }
 
         // Decisions apply to ONE step: the newest with tool calls. Every
@@ -523,6 +561,12 @@ trait CallsTools
 
                 // Deny by default when no approval response was provided.
                 $approval = new ToolApprovalResponse($approvalId ?? EventID::generate('apr'), false, 'No approval response provided');
+            }
+
+            if ($approval->approved && ! $execute) {
+                $approvalResolvedToolResults[] = self::placeholderResult($toolCall);
+
+                continue;
             }
 
             if ($approval->approved) {

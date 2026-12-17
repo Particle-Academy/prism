@@ -90,7 +90,7 @@ Do not substitute the unguarded fetch after a refusal. See [remote media](/input
 
 | Code | Meaning |
 |---|---|
-| `invalid_tool_call_id` | A tool call or result id is empty, is not valid UTF-8, holds a control character, or starts or ends with whitespace |
+| `invalid_tool_call_id` | A tool call or result id is empty, is not valid UTF-8, holds a control character, a bidirectional control or a line or paragraph separator, or starts or ends with whitespace or an invisible character |
 | `duplicate_tool_call_id` | Two calls in one assistant turn, or two results answering one turn, share an id. Anthropic and OpenAI Responses also refuse an id repeated anywhere in the request |
 | `unresolved_tool_result` | A tool result does not answer exactly one call of the assistant turn it directly follows |
 | `malformed_tool_call_arguments` | A tool call's arguments cannot be sent as the provider requires |
@@ -100,7 +100,12 @@ Do not substitute the unguarded fetch after a refusal. See [remote media](/input
 
 Fix the conversation rather than retrying it unchanged. The messages name no ids, arguments or content.
 
-A step a provider returns with calls that cannot be told apart is refused before any of its tools run. When you resume after [tool approvals](/core-concepts/human-in-the-loop), every check, including the provider-specific ones, runs before an approved tool executes, so a refused resume runs nothing.
+A step a provider returns with calls that cannot be told apart is refused before any of its tools run. On Anthropic and the OpenAI Responses API, a step whose ids repeat ones earlier in the conversation is refused before its tools run too.
+
+When you resume after [tool approvals](/core-concepts/human-in-the-loop), Prism first works out the conversation as it will be once the decisions are applied, without running anything, and checks it:
+
+- On Anthropic and OpenAI (Responses and Chat Completions), the whole request is built from it, so any refusal the request would raise comes before an approved tool runs.
+- On the other providers, the conversation checks run and the provider builds its messages and system prompts from it. A refusal from the rest of the request, such as its options, can still come after an approved tool has run.
 
 ## Provider mappings
 

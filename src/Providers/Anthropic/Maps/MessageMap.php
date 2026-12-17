@@ -32,18 +32,6 @@ class MessageMap
     use NormalizesCacheControl;
 
     /**
-     * What map() refuses for this conversation, checked without building it.
-     *
-     * @param  array<int, Message>  $messages
-     *
-     * @throws PrismException
-     */
-    public static function refuseUnsendable(array $messages): void
-    {
-        self::map(ReplayGuards::skeleton($messages));
-    }
-
-    /**
      * @param  array<int, Message>  $messages
      * @param  array<string, mixed>  $requestProviderOptions
      * @return array<int, mixed>
@@ -196,14 +184,23 @@ class MessageMap
             return new \stdClass;
         }
 
-        $call = new ToolCall('', '', (string) $input);
+        // Input stored decoded: an object stays one; anything else is not.
+        if (is_array($input)) {
+            return $input === [] || ! array_is_list($input) ? (object) $input : new \stdClass;
+        }
+
+        if (! is_string($input)) {
+            return new \stdClass;
+        }
+
+        $call = new ToolCall('', '', $input);
 
         if ($call->hasMalformedArguments()) {
             return new \stdClass;
         }
 
         try {
-            return Json::decode((string) $input, preservingContainerTypes: true);
+            return Json::decode($input, preservingContainerTypes: true);
         } catch (JsonException) {
             return $call->argumentsAsObject();
         }
