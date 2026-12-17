@@ -1218,3 +1218,25 @@ it('counts an automatic mark of any container type next to three tool marks', fu
             ->and($wire)->not->toHaveKey('cache_control');
     }
 })->with(['array', 'stdClass', 'ArrayObject', 'JsonSerializable'])->with(['5m' => [null], '1h' => ['1h']]);
+
+it('keeps four marks when three tool marks, a message mark and an automatic mark object compete', function (string $container): void {
+    fakeAnthropicOk();
+
+    $tools = array_map(
+        fn (string $name): Tool => (new Tool)->as($name)->for('Search')->withStringParameter('q', 'Query')->using(fn (): string => 'r')
+            ->withProviderOptions(['cacheType' => 'ephemeral']),
+        ['one', 'two', 'three'],
+    );
+    $control = $container === 'array' ? ['type' => 'ephemeral', 'ttl' => '1h'] : automaticMarkAs($container, '1h');
+
+    Prism::text()->using('anthropic', BUDGET_MODEL)
+        ->withTools($tools)
+        ->withMessages([explicit('a')])
+        ->withProviderOptions(['cache_control' => $control])
+        ->asText();
+
+    $wire = json_decode((string) Http::recorded()[0][0]->body(), true);
+    expectAcceptableToAnthropic($wire);
+    expect(wireMarks($wire))->toBe([['tools.0', '5m'], ['tools.1', '5m'], ['tools.2', '5m'], ['messages.0.content.0', '5m']])
+        ->and($wire)->not->toHaveKey('cache_control');
+})->with(['array', 'stdClass', 'ArrayObject', 'JsonSerializable']);
