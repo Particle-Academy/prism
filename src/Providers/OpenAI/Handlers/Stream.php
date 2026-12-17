@@ -180,7 +180,7 @@ class Stream
                         toolType: $itemType,
                         status: 'completed',
                         itemId: data_get($item, 'id', ''),
-                        data: $item
+                        data: is_array($replayed = $this->replayedFromEvent('item')) ? $replayed : $item
                     );
 
                     continue;
@@ -239,7 +239,7 @@ class Stream
                         toolType: $toolType,
                         status: $status,
                         itemId: data_get($data, 'item_id', ''),
-                        data: $data
+                        data: is_array($replayed = $this->replayedEvent()) ? $replayed : $data
                     );
 
                     continue;
@@ -440,6 +440,18 @@ class Stream
     {
         return $this->state->finishReason() === FinishReason::ToolCalls
             && $this->state->completedToolCalls() !== [];
+    }
+
+    /**
+     * The event being handled, decoded with its empty objects kept.
+     */
+    protected function replayedEvent(): mixed
+    {
+        try {
+            return Json::decodeReply($this->eventJson);
+        } catch (\JsonException) {
+            return null;
+        }
     }
 
     /**

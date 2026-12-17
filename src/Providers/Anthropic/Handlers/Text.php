@@ -146,7 +146,7 @@ class Text
             finishReason: $this->tempResponse->finishReason,
             toolCalls: $this->tempResponse->toolCalls,
             toolResults: $toolResults,
-            providerToolCalls: $this->extractProviderToolCalls($data),
+            providerToolCalls: $this->extractProviderToolCalls($data, $this->replayContent()),
             usage: $this->tempResponse->usage,
             meta: $this->tempResponse->meta,
             messages: $this->request->messages(),

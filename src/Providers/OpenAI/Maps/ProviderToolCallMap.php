@@ -14,7 +14,7 @@ class ProviderToolCallMap
      */
     public static function map(array $output): array
     {
-        $providerTools = array_filter($output, self::isProviderToolCall(...));
+        $providerTools = array_filter($output, fn (mixed $item): bool => is_array($item) && self::isProviderToolCall($item));
 
         return array_map(
             fn (array $item): ProviderToolCall => new ProviderToolCall(

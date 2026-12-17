@@ -9,13 +9,17 @@ use Prism\Prism\ValueObjects\ProviderToolCall;
 trait ExtractsProviderToolCalls
 {
     /**
+     * $replayContent is the reply's `content` decoded with its empty objects
+     * kept (Json::replyBody()). When given, each call's data is read from it,
+     * so an empty object in the reply stays an object.
+     *
      * @param  array<string, mixed>  $data
      * @return array<int, ProviderToolCall>
      */
-    protected function extractProviderToolCalls(array $data): array
+    protected function extractProviderToolCalls(array $data, mixed $replayContent = null): array
     {
         $providerToolCalls = [];
-        $contents = data_get($data, 'content', []);
+        $contents = is_array($replayContent) ? $replayContent : data_get($data, 'content', []);
 
         foreach ($contents as $content) {
             $type = data_get($content, 'type', '');

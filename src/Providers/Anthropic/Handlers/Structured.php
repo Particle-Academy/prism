@@ -287,7 +287,7 @@ class Structured
             additionalContent: $tempResponse->additionalContent,
             structured: $isStructuredStep ? ($tempResponse->structured ?? []) : [],
             toolCalls: $toolCalls,
-            providerToolCalls: $this->extractProviderToolCalls($data),
+            providerToolCalls: $this->extractProviderToolCalls($data, $this->replayContent()),
             toolResults: $toolResults,
             raw: $data,
             toolApprovalRequests: $toolApprovalRequests,

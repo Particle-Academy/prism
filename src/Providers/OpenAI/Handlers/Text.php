@@ -94,7 +94,7 @@ class Text
 
         $this->addStep($data, $request, $clientResponse, $toolResults, $approvalRequests);
 
-        $providerToolCalls = ProviderToolCallMap::map(data_get($data, 'output', []));
+        $providerToolCalls = ProviderToolCallMap::map(OutputItems::replayedOutput($clientResponse, data_get($data, 'output', [])));
 
         $request->addMessage(new AssistantMessage(
             content: OutputItems::text(data_get($data, 'output', [])),
@@ -167,7 +167,7 @@ class Text
                 ? ToolCallMap::map(array_filter($output, fn (array $output): bool => $output['type'] === 'function_call'))
                 : [],
             toolResults: $toolResults,
-            providerToolCalls: ProviderToolCallMap::map($output),
+            providerToolCalls: ProviderToolCallMap::map(OutputItems::replayedOutput($clientResponse, $output)),
             usage: $this->mapUsage($data),
             meta: new Meta(
                 id: data_get($data, 'id'),

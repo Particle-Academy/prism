@@ -818,7 +818,7 @@ class Stream
             toolType: $contentBlock['name'] ?? 'unknown',
             status: 'started',
             itemId: $contentBlock['id'],
-            data: $contentBlock,
+            data: $this->replayedContentBlock($contentBlock),
         );
     }
 
@@ -869,8 +869,22 @@ class Stream
             toolType: $contentBlock['type'],
             status: 'result_received',
             itemId: $contentBlock['tool_use_id'] ?? EventID::generate(),
-            data: $contentBlock,
+            data: $this->replayedContentBlock($contentBlock),
         );
+    }
+
+    /**
+     * The event's content block with its empty objects kept, or $contentBlock
+     * when the event cannot be read that way.
+     *
+     * @param  array<string, mixed>  $contentBlock
+     * @return array<string, mixed>
+     */
+    protected function replayedContentBlock(array $contentBlock): array
+    {
+        $replayed = $this->replayedFromEvent('content_block');
+
+        return is_array($replayed) ? $replayed : $contentBlock;
     }
 
     /**
