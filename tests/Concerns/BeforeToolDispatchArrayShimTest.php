@@ -7,6 +7,7 @@ namespace Tests\Concerns;
 use Illuminate\Support\Collection;
 use Prism\Prism\Concerns\CallsTools;
 use Prism\Prism\Enums\FinishReason;
+use Prism\Prism\Enums\StructuredMode;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\PrismManager;
@@ -362,4 +363,74 @@ it('runs a cloned-tools call once the hooked request is gone', function (): void
         ->asText();
 
     expect($ran)->toBe(1);
+});
+
+it('still asks the hook when a hooked request was cloned and the original is gone', function (): void {
+    $ran = 0;
+    $asked = 0;
+    $original = new TextRequest(model: 'm', tools: [arrayShimTool($ran)], toolDispatchHook: function () use (&$asked): string {
+        $asked++;
+
+        return 'Vetoed.';
+    });
+    $clone = clone $original;
+    unset($original);
+    gc_collect_cycles();
+
+    @(new LegacyArrayFormProvider)->text($clone);
+
+    expect($ran)->toBe(0)
+        ->and($asked)->toBe(1)
+        ->and(LegacyArrayFormProvider::$results[0]->result)->toBe('Vetoed.');
+});
+
+it('still asks the hook when a hooked structured request was cloned and the original is gone', function (): void {
+    $ran = 0;
+    $asked = 0;
+    $original = new StructuredRequest(
+        systemPrompts: [], model: 'm', providerKey: 'legacy-array-form', prompt: 'p', messages: [],
+        maxTokens: null, temperature: null, topP: null, topK: null, clientOptions: [], clientRetry: [0],
+        schema: new ObjectSchema('result', 'Result', [new StringSchema('value', 'Value')], ['value']),
+        mode: StructuredMode::Auto, tools: [arrayShimTool($ran)], toolChoice: null, maxSteps: 1,
+        toolDispatchHook: function () use (&$asked): string {
+            $asked++;
+
+            return 'Vetoed.';
+        },
+    );
+    $clone = clone $original;
+    unset($original);
+    gc_collect_cycles();
+
+    @(new LegacyArrayFormProvider)->structured($clone);
+
+    expect($ran)->toBe(0)
+        ->and($asked)->toBe(1);
+});
+
+it('refuses a cloned-tools call while the only live hook is on a cloned request', function (): void {
+    LegacyArrayFormProvider::$clone = true;
+    $ran = 0;
+    $original = new TextRequest(model: 'm', tools: [arrayShimTool($ran)], toolDispatchHook: fn (): string => 'Vetoed.');
+    $clone = clone $original;
+    unset($original);
+    gc_collect_cycles();
+
+    expect(fn (): mixed => @(new LegacyArrayFormProvider)->text($clone))
+        ->toThrow(fn (PrismException $e): bool => $e->errorCode() === 'unattributed_tool_dispatch_hook');
+    expect($ran)->toBe(0);
+});
+
+it('counts a hooked request that holds no tools as a live hook', function (): void {
+    LegacyArrayFormProvider::$clone = true;
+    $hookedWithoutTools = new TextRequest(model: 'm', toolDispatchHook: fn (): string => 'Vetoed.');
+    $ran = 0;
+
+    expect(fn (): mixed => @Prism::text()->using('legacy-array-form', 'model')
+        ->withTools([arrayShimTool($ran)])
+        ->withPrompt('clean up')
+        ->asText())
+        ->toThrow(fn (PrismException $e): bool => $e->errorCode() === 'unattributed_tool_dispatch_hook');
+    expect($ran)->toBe(0);
+    unset($hookedWithoutTools);
 });

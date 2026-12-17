@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Providers\Anthropic\Support;
 
-use JsonSerializable;
-use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\ValueObjects\ToolCall;
 use stdClass;
 
@@ -32,9 +30,6 @@ class ContentBlocks
      * Server-executed tool use, answered by a `*_tool_result` block in the same turn.
      */
     public const SERVER_TOOL_USE_TYPES = ['server_tool_use', 'mcp_tool_use'];
-
-    /** How deep tool output may nest; deeper (or cyclic) output is refused. */
-    public const MAX_TOOL_OUTPUT_DEPTH = 512;
 
     /**
      * @param  array<int, array<string, mixed>>  $blocks
@@ -147,78 +142,6 @@ class ContentBlocks
     }
 
     /**
-     * $value as JSON would send it, with every `cache_control` key removed at
-     * any depth, and the number removed added to $removed.
-     *
-     * Objects are read the way json_encode reads them (JsonSerializable first,
-     * otherwise public properties) and rebuilt as plain objects, so a mark
-     * inside one is found too and `{}` stays `{}`. The result is rebuilt by
-     * value: nothing the caller holds is changed, even through a PHP
-     * reference. The walk is iterative and stops at MAX_TOOL_OUTPUT_DEPTH,
-     * which also ends any cycle, with a refusal before anything is sent.
-     *
-     * @throws PrismException with code invalid_tool_output
-     */
-    public static function withoutMarks(mixed $value, int &$removed): mixed
-    {
-        [$kind, $payload] = self::jsonNode($value);
-
-        if ($kind === 'scalar') {
-            return $payload;
-        }
-
-        // The frame being built is a local; $parents holds the frames above it.
-        // Every level is a fresh copy, so nothing the caller holds is written.
-        /** @var array{kind: string, items: array<array-key, mixed>, keys: list<array-key>, next: int, out: array<array-key, mixed>, key: array-key|null} $frame */
-        $frame = ['kind' => $kind, 'items' => $payload, 'keys' => array_keys($payload), 'next' => 0, 'out' => [], 'key' => null];
-        /** @var list<array{kind: string, items: array<array-key, mixed>, keys: list<array-key>, next: int, out: array<array-key, mixed>, key: array-key|null}> $parents */
-        $parents = [];
-
-        while (true) {
-            if ($frame['next'] < count($frame['keys'])) {
-                $key = $frame['keys'][$frame['next']];
-                $frame['next']++;
-
-                if ($key === 'cache_control') {
-                    $removed++;
-
-                    continue;
-                }
-
-                [$childKind, $childPayload] = self::jsonNode($frame['items'][$key]);
-
-                if ($childKind === 'scalar') {
-                    $frame['out'][$key] = $childPayload;
-
-                    continue;
-                }
-
-                if (count($parents) + 1 >= self::MAX_TOOL_OUTPUT_DEPTH) {
-                    throw PrismException::coded('invalid_tool_output', sprintf(
-                        'Anthropic: tool output nests deeper than %d levels, or refers to itself, so it cannot be sent.',
-                        self::MAX_TOOL_OUTPUT_DEPTH,
-                    ));
-                }
-
-                $parents[] = $frame;
-                $frame = ['kind' => $childKind, 'items' => $childPayload, 'keys' => array_keys($childPayload), 'next' => 0, 'out' => [], 'key' => $key];
-
-                continue;
-            }
-
-            $built = $frame['kind'] === 'object' ? (object) $frame['out'] : $frame['out'];
-            $parent = array_pop($parents);
-
-            if ($parent === null) {
-                return $built;
-            }
-
-            $parent['out'][$frame['key']] = $built;
-            $frame = $parent;
-        }
-    }
-
-    /**
      * @param  array<int, array<string, mixed>>  $blocks
      * @param  array<string, mixed>  $cacheControl
      * @return array<int, array<string, mixed>>
@@ -234,32 +157,6 @@ class ContentBlocks
         }
 
         return $blocks;
-    }
-
-    /**
-     * The JSON type of $value and the data JSON would send for it.
-     *
-     * @return array{0: 'array'|'object', 1: array<array-key, mixed>}|array{0: 'scalar', 1: mixed}
-     */
-    protected static function jsonNode(mixed $value): array
-    {
-        for ($unwrap = 0; $value instanceof JsonSerializable; $unwrap++) {
-            if ($unwrap === self::MAX_TOOL_OUTPUT_DEPTH) {
-                throw PrismException::coded('invalid_tool_output', 'Anthropic: tool output serialises to itself, so it cannot be sent.');
-            }
-
-            $value = $value->jsonSerialize();
-        }
-
-        if (is_array($value)) {
-            return ['array', $value];
-        }
-
-        if (is_object($value)) {
-            return ['object', get_object_vars($value)];
-        }
-
-        return ['scalar', $value];
     }
 
     /**

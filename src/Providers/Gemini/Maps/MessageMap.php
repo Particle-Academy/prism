@@ -84,7 +84,7 @@ class MessageMap
                     'name' => $toolResult->toolName,
                     'response' => [
                         'name' => $toolResult->toolName,
-                        'content' => json_encode($toolResult->result),
+                        'content' => json_encode($toolResult->wireResult()),
                     ],
                 ],
             ];

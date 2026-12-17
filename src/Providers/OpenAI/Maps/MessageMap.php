@@ -69,7 +69,7 @@ class MessageMap
     protected function mapToolResultMessage(ToolResultMessage $message): void
     {
         foreach ($message->toolResults as $toolResult) {
-            $output = $toolResult->result;
+            $output = $toolResult->wireResult();
             if (! is_string($output)) {
                 $output = is_array($output) ? json_encode(
                     $output,

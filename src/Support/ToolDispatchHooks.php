@@ -46,16 +46,7 @@ class ToolDispatchHooks
      */
     public static function register(TextRequest|StructuredRequest $request, array $tools): void
     {
-        if ($tools === []) {
-            return;
-        }
-
-        if (! static::$holders instanceof WeakMap) {
-            /** @var WeakMap<Tool, list<WeakReference<TextRequest|StructuredRequest>>> $fresh */
-            $fresh = new WeakMap;
-            static::$holders = $fresh;
-        }
-
+        // A hook is live while its request is, whether or not it holds tools.
         if ($request->toolDispatchHook() instanceof Closure) {
             if (! static::$hooked instanceof WeakMap) {
                 /** @var WeakMap<TextRequest|StructuredRequest, true> $hooked */
@@ -64,6 +55,16 @@ class ToolDispatchHooks
             }
 
             static::$hooked[$request] = true;
+        }
+
+        if ($tools === []) {
+            return;
+        }
+
+        if (! static::$holders instanceof WeakMap) {
+            /** @var WeakMap<Tool, list<WeakReference<TextRequest|StructuredRequest>>> $fresh */
+            $fresh = new WeakMap;
+            static::$holders = $fresh;
         }
 
         foreach ($tools as $tool) {

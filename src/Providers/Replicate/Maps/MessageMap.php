@@ -54,9 +54,9 @@ class MessageMap
         $results = [];
 
         foreach ($message->toolResults as $result) {
-            $resultText = is_string($result->result)
-                ? $result->result
-                : json_encode($result->result);
+            $resultText = is_string($result->wireResult())
+                ? $result->wireResult()
+                : json_encode($result->wireResult());
 
             $results[] = sprintf(
                 'Tool: %s\nResult: %s',

@@ -66,9 +66,9 @@ class MessageMap
             $this->mappedMessages[] = [
                 'role' => 'tool',
                 'tool_name' => $toolResult->toolName,
-                'content' => is_string($toolResult->result)
-                    ? $toolResult->result
-                    : (string) json_encode($toolResult->result),
+                'content' => is_string($toolResult->wireResult())
+                    ? $toolResult->wireResult()
+                    : (string) json_encode($toolResult->wireResult()),
             ];
         }
     }

@@ -6,6 +6,7 @@ namespace Prism\Prism\ValueObjects;
 
 use Illuminate\Contracts\Support\Arrayable;
 use Prism\Prism\Support\JsonMap;
+use Prism\Prism\Support\ToolOutputMarks;
 
 /**
  * @implements Arrayable<string, mixed>
@@ -25,6 +26,18 @@ readonly class ToolResult implements Arrayable
         public ?string $toolCallResultId = null,
         public array $artifacts = [],
     ) {}
+
+    /**
+     * The output as a provider sends it: any cache_control inside it removed
+     * and reported (tool output is data). Every provider map reads this, never
+     * $result, so a new provider gets the strip by construction.
+     *
+     * @return int|float|string|array<array-key, mixed>|null
+     */
+    public function wireResult(): int|float|string|array|null
+    {
+        return ToolOutputMarks::forWire($this);
+    }
 
     public function hasArtifacts(): bool
     {

@@ -275,7 +275,7 @@ $system = (new SystemMessage('Reusable application instructions'))
     ->withProviderOptions(['cacheType' => 'ephemeral']);
 ```
 
-Supply it to `withSystemPrompt($system)` and select a compatible routed model. The Requesty mapper does not forward a per-message `cacheTtl` option. Set `withProviderOptions(['strict' => true])` on individual tools for strict function schemas. Structured requests use `json_schema` with `strict: true`; read decoded results from `$response->structured`.
+Supply it to `withSystemPrompt($system)` and select a compatible routed model. The Requesty mapper does not forward a per-message `cacheTtl` option. A `cache_control` inside tool output is removed before sending: only marks you set with `cacheType` are sent (see [Tool output and prompt caching](/core-concepts/tools-function-calling#tool-output-and-prompt-caching)). Set `withProviderOptions(['strict' => true])` on individual tools for strict function schemas. Structured requests use `json_schema` with `strict: true`; read decoded results from `$response->structured`.
 
 ### Embeddings
 

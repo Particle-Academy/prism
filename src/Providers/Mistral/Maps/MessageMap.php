@@ -73,7 +73,7 @@ class MessageMap
         foreach ($message->toolResults as $toolResult) {
             $this->mappedMessages[] = [
                 'role' => 'tool',
-                'content' => $toolResult->result,
+                'content' => $toolResult->wireResult(),
                 'tool_call_id' => $toolResult->toolCallId,
             ];
         }

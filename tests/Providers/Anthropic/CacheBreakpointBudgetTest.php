@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Providers\Anthropic;
 
+use ArrayObject;
+use DateTimeImmutable;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -966,3 +968,87 @@ it('writes no line break from a tool call id into the log', function (): void {
     Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message): bool => ! str_contains($message, "\n")
         && str_contains($message, '"call_1\nFAKE LOG LINE"'));
 });
+
+enum ToolOutputBackedProbe: string
+{
+    case Alpha = 'alpha';
+}
+
+enum ToolOutputUnitProbe
+{
+    case Beta;
+}
+
+function sentToolContent(): string
+{
+    return (string) json_encode(json_decode((string) Http::recorded()[0][0]->body())->messages[2]->content[0]->content);
+}
+
+it('sends tool output the way json_encode would, for enums, dates and built-in objects', function (array $output): void {
+    fakeAnthropicOk();
+
+    sendWithToolOutput($output);
+
+    expect(sentToolContent())->toBe(json_encode($output));
+})->with([
+    'backed enum' => fn (): array => [['v' => ToolOutputBackedProbe::Alpha]],
+    'date' => fn (): array => [['at' => new DateTimeImmutable('2026-01-02T03:04:05Z')]],
+    'ArrayObject' => fn (): array => [['bag' => new ArrayObject(['a' => 2])]],
+    'empty ArrayObject' => fn (): array => [['bag' => new ArrayObject]],
+    'float with zero fraction in a built-in object' => fn (): array => [['bag' => new ArrayObject(['f' => 1.0])]],
+]);
+
+it('still strips a mark held inside a built-in object', function (): void {
+    fakeAnthropicOk();
+
+    sendWithToolOutput([new ArrayObject(['type' => 'text', 'text' => 'r', 'cache_control' => ['type' => 'ephemeral']])]);
+
+    expect(sentToolContent())->toBe('[{"type":"text","text":"r"}]');
+});
+
+it('refuses tool output JSON cannot send, before anything is sent', function (array $output): void {
+    fakeAnthropicOk();
+
+    expect(fn (): mixed => sendWithToolOutput($output))
+        ->toThrow(fn (PrismException $e): bool => $e->errorCode() === 'invalid_tool_output');
+
+    Http::assertNothingSent();
+})->with([
+    'enum with no value' => fn (): array => [['u' => ToolOutputUnitProbe::Beta]],
+    'built-in object JSON cannot encode' => fn (): array => [['bag' => new ArrayObject(['bad' => NAN])]],
+]);
+
+it('keeps a JSON object an object when removing a mark leaves it empty or list-shaped', function (): void {
+    fakeAnthropicOk();
+
+    sendWithToolOutput([['cache_control' => ['type' => 'ephemeral']], [0 => 'a', 'cache_control' => ['type' => 'ephemeral']], ['x', 'y']]);
+
+    expect(sentToolContent())->toBe('[{},{"0":"a"},["x","y"]]');
+});
+
+function toolOutputNestedTo(int $levels): array
+{
+    $value = 'leaf';
+    for ($i = 1; $i < $levels; $i++) {
+        $value = ['n' => $value];
+    }
+
+    return [$value];
+}
+
+it('sends tool output nested just under the cap', function (): void {
+    fakeAnthropicOk();
+
+    sendWithToolOutput(toolOutputNestedTo(479));
+
+    Http::assertSentCount(1);
+});
+
+it('refuses tool output nested past the cap with the coded error, never a bare encoding failure', function (int $levels): void {
+    fakeAnthropicOk();
+
+    expect(fn (): mixed => sendWithToolOutput(toolOutputNestedTo($levels)))
+        ->toThrow(fn (PrismException $e): bool => $e->errorCode() === 'invalid_tool_output');
+
+    Http::assertNothingSent();
+})->with([481, 505, 511, 600]);

@@ -6,7 +6,6 @@ namespace Prism\Prism\Providers\Anthropic\Maps;
 
 use Exception;
 use Illuminate\Support\Arr;
-use Illuminate\Support\Facades\Log;
 use JsonException;
 use Prism\Prism\Concerns\FiltersEmptyValues;
 use Prism\Prism\Contracts\DeclaresCacheStability;
@@ -14,12 +13,12 @@ use Prism\Prism\Contracts\Message;
 use Prism\Prism\Enums\CacheStability;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\Anthropic\Concerns\NormalizesCacheControl;
-use Prism\Prism\Providers\Anthropic\Support\CacheBreakpointBudget;
 use Prism\Prism\Providers\Anthropic\Support\ContentBlocks;
 use Prism\Prism\Providers\Anthropic\Support\ConversationSystemMessages;
 use Prism\Prism\Providers\Support\Payload;
 use Prism\Prism\Support\CacheHints;
 use Prism\Prism\Support\Json;
+use Prism\Prism\Support\ToolOutputMarks;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -358,28 +357,13 @@ class MessageMap
                 return Payload::compact([
                     'type' => 'tool_result',
                     'tool_use_id' => $toolResult->toolCallId,
-                    'content' => self::toolOutputWithoutMarks($toolResult->result, $toolResult->toolCallId),
+                    'content' => $toolResult->wireResult(),
                     // The caller's own mark, set through the request's cache
                     // API, sits on the tool_result block and is kept.
                     'cache_control' => $isLastResult ? self::normalizeCacheControl($message) : null,
                 ]);
             }, $toolResults, array_keys($toolResults)),
         ];
-    }
-
-    /**
-     * Tool output is data. A cache_control inside the content a tool returned
-     * would make the tool's author, not the caller, place a breakpoint: it
-     * could spend the caller's budget of four or force a refusal. It is
-     * removed before the wire and reported, never counted.
-     */
-    protected static function toolOutputWithoutMarks(mixed $result, string $toolCallId): mixed
-    {
-        $removed = 0;
-        $result = ContentBlocks::withoutMarks($result, $removed);
-        self::reportRemovedToolOutputMarks('tool_result', $toolCallId, $removed);
-
-        return $result;
     }
 
     /**
@@ -405,35 +389,12 @@ class MessageMap
             }
 
             $removed = 0;
-            $blocks[$index] = ContentBlocks::withoutMarks($block, $removed);
+            $blocks[$index] = ToolOutputMarks::strip($block, $removed);
             $id = $block['tool_use_id'] ?? null;
-            self::reportRemovedToolOutputMarks($type, is_scalar($id) ? (string) $id : '', $removed);
+            ToolOutputMarks::report($type, is_scalar($id) ? (string) $id : '', $removed);
         }
 
         return $blocks;
-    }
-
-    /**
-     * One line per tool result, on the same channel as the marks the
-     * breakpoint budget drops, with the kind `tool_output`. The type and id
-     * come from the model or the tool, so they are written JSON-escaped: no
-     * line break or control character reaches the log.
-     */
-    protected static function reportRemovedToolOutputMarks(string $type, string $toolUseId, int $removed): void
-    {
-        if ($removed === 0) {
-            return;
-        }
-
-        $escape = fn (string $value): string => (string) json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
-
-        Log::warning(sprintf(
-            'Prism: dropped %d %s cache breakpoint(s) from %s %s (tool output is data and never places a breakpoint).',
-            $removed,
-            CacheBreakpointBudget::KIND_TOOL_OUTPUT,
-            $escape($type),
-            $escape($toolUseId),
-        ));
     }
 
     /**

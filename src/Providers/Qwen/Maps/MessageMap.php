@@ -85,7 +85,7 @@ class MessageMap
             $this->mappedMessages[] = [
                 'role' => 'tool',
                 'tool_call_id' => $toolResult->toolCallId,
-                'content' => $toolResult->result,
+                'content' => $toolResult->wireResult(),
             ];
         }
     }

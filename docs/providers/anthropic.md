@@ -141,7 +141,7 @@ Anthropic accepts at most four breakpoints per request, counting the top-level `
 
 Only breakpoints in positions Anthropic reads count. A tool argument or a tool parameter that happens to be named `cache_control` is data and isn't counted.
 
-Tool output never places a breakpoint. If a tool result's content, or a server or MCP tool result replayed from a stored assistant turn, carries `cache_control`, Prism removes it before sending, logs the same warning it logs for any breakpoint it removes, with the kind `tool_output`, and never counts it toward the four. Your stored messages are not changed. A breakpoint you put on a tool result message, or on a stored assistant turn, with `cacheType` stays.
+Tool output never places a breakpoint. If a tool result's content, or a server or MCP tool result replayed from a stored assistant turn, carries `cache_control`, Prism removes it before sending, logs the same warning it logs for any breakpoint it removes, with the kind `tool_output`, and never counts it toward the four. Every provider does the same for tool results (see [Tool output and prompt caching](/core-concepts/tools-function-calling#tool-output-and-prompt-caching)). Your stored messages are not changed. A breakpoint you put on a tool result message, or on a stored assistant turn, with `cacheType` stays.
 
 ### System messages inside a conversation
 

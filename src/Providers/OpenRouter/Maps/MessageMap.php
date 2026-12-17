@@ -115,7 +115,7 @@ class MessageMap
                 return self::withoutEmptyValues([
                     'type' => 'tool_result',
                     'tool_call_id' => $toolResult->toolCallId,
-                    'content' => $toolResult->result,
+                    'content' => $toolResult->wireResult(),
                     'cache_control' => $isLastResult ? $cacheControl : null,
                 ]);
             }, $toolResults, array_keys($toolResults));
@@ -130,7 +130,7 @@ class MessageMap
                 $this->mappedMessages[] = [
                     'role' => 'tool',
                     'tool_call_id' => $toolResult->toolCallId,
-                    'content' => $toolResult->result,
+                    'content' => $toolResult->wireResult(),
                 ];
             }
         }

@@ -618,6 +618,23 @@ These methods raise `PrismException` when the arguments are not a JSON object of
 
 Provider-side calls are separate from your PHP tools: inspect `$step->providerToolCalls` on text steps when the provider populates them. To defer a custom call to your application, use `clientExecuted()`; to pause execution for an approval, use `requiresApproval()`. See [Human-in-the-Loop](/core-concepts/human-in-the-loop) for continuation and authorization requirements.
 
+### Tool output and prompt caching
+
+Tool output is data, so it never places a prompt-cache breakpoint. When a `ToolResult` you send back holds an array with a `cache_control` key at any depth, Prism removes that key before the request is sent, on every provider. That includes gateways such as OpenRouter and Requesty, which honour `cache_control` on content parts. Prism logs a warning naming the tool call and the number removed, with the kind `tool_output`, once per tool result.
+
+Your `ToolResult` keeps its marks; Prism sends a copy without them. It reads the output when the request is sent, so a mark added after `withMessages()` is removed too. A tool that returns a string is sent as that string.
+
+Objects in the output are sent the way `json_encode` sends them: a backed enum as its value, a date or an `ArrayObject` as `json_encode` writes it. Output that JSON cannot send fails before anything is sent, with the error code `invalid_tool_output`. That covers an enum with no value, output that refers to itself, and output nested more than 480 levels deep.
+
+To cache up to a tool result, put the mark on the message with `cacheType`. Prism keeps it:
+
+```php
+use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
+
+$message = (new ToolResultMessage($toolResults))
+    ->copyWithProviderOptions(['cacheType' => 'ephemeral']);
+```
+
 ## Tool Artifacts
 
 Use artifacts for images, audio, files or structured data that your application

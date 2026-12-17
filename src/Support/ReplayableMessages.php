@@ -17,6 +17,11 @@ use Prism\Prism\ValueObjects\ToolCall;
  * answers the call, the error is on record and the call is sent with no
  * arguments. A call nobody answered is left alone, so that mapping it still
  * fails with `malformed_tool_call_arguments`.
+ *
+ * Tool output is data: every provider, built in or registered, reads the
+ * conversation from here, so a cache_control inside a tool result is removed
+ * here, on a copy, and reported (ToolOutputMarks). It is read at send time,
+ * so changing a message or its output after it was added changes nothing.
  */
 class ReplayableMessages
 {
@@ -34,6 +39,12 @@ class ReplayableMessages
             if ($message instanceof ToolResultMessage) {
                 foreach ($message->toolResults as $toolResult) {
                     $answered[$toolResult->toolCallId] = true;
+                }
+
+                $toolResults = array_map(ToolOutputMarks::fromResult(...), $message->toolResults);
+
+                if ($toolResults !== $message->toolResults) {
+                    $messages[$index] = $message->withToolResults($toolResults);
                 }
 
                 continue;

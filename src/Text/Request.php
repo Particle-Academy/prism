@@ -57,6 +57,21 @@ class Request implements PrismRequest
         $this->reasoningEnabled = $reasoningEnabled;
     }
 
+    /**
+     * The check run before every tool dispatch, if one was set.
+     *
+     * @return (Closure(ToolDispatch): ?string)|null
+     */
+    /**
+     * A clone skips the constructor, so it registers here: a hooked clone must
+     * stay visible to the deprecated tools-array form even once the original
+     * is gone. (A hook is a Closure, so a hooked request cannot be serialised.)
+     */
+    public function __clone()
+    {
+        ToolDispatchHooks::register($this, $this->tools);
+    }
+
     public function toolChoice(): string|ToolChoice|null
     {
         return $this->toolChoice;
@@ -78,11 +93,6 @@ class Request implements PrismRequest
         return $this->clientOptions;
     }
 
-    /**
-     * The check run before every tool dispatch, if one was set.
-     *
-     * @return (Closure(ToolDispatch): ?string)|null
-     */
     public function toolDispatchHook(): ?Closure
     {
         return $this->toolDispatchHook;

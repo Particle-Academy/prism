@@ -6,6 +6,7 @@ namespace Prism\Prism\Providers\Anthropic\Support;
 
 use Illuminate\Support\Facades\Log;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Support\ToolOutputMarks;
 
 /**
  * Keeps a request inside Anthropic's cache-breakpoint rules, across every
@@ -37,7 +38,7 @@ class CacheBreakpointBudget
     public const KIND_DERIVED = 'derived';
 
     /** A mark found in tool output: removed by MessageMap, never counted. */
-    public const KIND_TOOL_OUTPUT = 'tool_output';
+    public const KIND_TOOL_OUTPUT = ToolOutputMarks::KIND;
 
     public const KIND_EXPLICIT = 'explicit';
 
