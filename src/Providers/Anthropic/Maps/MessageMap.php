@@ -407,7 +407,8 @@ class MessageMap
      * A block is a tool result by its position, not by its type name alone:
      * it is one when it was stored as a provider tool result ($results), when
      * it answers a call (it has a `tool_use_id` key), or when its type is
-     * `tool_result` or ends in `_tool_result`. Every mark inside one goes, at
+     * `tool_result` or ends in `_tool_result`; never when its type ends in
+     * `_use` (a tool call). Every mark inside one goes, at
      * any depth and in any ASCII case. Any other block loses only its own
      * block-level mark; a tool call's input is never touched.
      *
@@ -428,10 +429,12 @@ class MessageMap
             if (! is_string($type)) {
                 continue;
             }
-            $isResult = isset($results[$index])
+            // A tool call (`tool_use`, or any type ending in `_use`) is never a
+            // result, whatever it carries: its input is sent as it ran.
+            $isResult = ! str_ends_with($type, '_use') && (isset($results[$index])
                 || array_key_exists('tool_use_id', $block)
                 || $type === 'tool_result'
-                || str_ends_with($type, '_tool_result');
+                || str_ends_with($type, '_tool_result'));
             if (! $isResult) {
                 // A block-level mark on replayed content came from upstream,
                 // never from the caller: only the caller's cacheType, applied
