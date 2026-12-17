@@ -14,6 +14,7 @@ use Prism\Prism\Providers\Anthropic\Support\CacheBreakpointBudget;
 use Prism\Prism\Providers\OpenAI\Maps\MessageMap as OpenAIMap;
 use Prism\Prism\Providers\Replicate\Maps\MessageMap as ReplicateMap;
 use Prism\Prism\Support\ToolOutputMarks;
+use Prism\Prism\ValueObjects\DroppedCacheMark;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
@@ -267,7 +268,7 @@ it('reads tool output again on a second call, and sends and reports what it hold
         new AssistantMessage('', [new ToolCall('toolu_1', 's', [])]),
         new ToolResultMessage([$toolResult]),
     ])->onCacheMarksDropped(function (array $dropped) use (&$reports): void {
-        $reports[] = array_map(fn ($mark): array => $mark->toArray(), $dropped);
+        $reports[] = array_map(fn (DroppedCacheMark $mark): array => $mark->toArray(), $dropped);
     });
 
     $pending->asText();
