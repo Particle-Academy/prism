@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\OpenAI\Maps;
 use Exception;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
+use Prism\Prism\Support\StoredContentTypes;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
@@ -187,6 +188,9 @@ class MessageMap
     protected function mapOutputItems(array $outputItems, array $toolCalls = []): void
     {
         foreach ($outputItems as $item) {
+            // Read by key whether it is replayed or dropped.
+            StoredContentTypes::assertUnambiguousKeys($item);
+
             if (OutputItems::isReplayable($item)) {
                 /** @var array<string, mixed> $item */
                 $item = OutputItems::normalize($item);

@@ -41,6 +41,60 @@ class StoredContentTypes
     ];
 
     /**
+     * The keys a replayed block or item is paired and typed by, on any
+     * provider. The same list, in the same order, as prism-ts and prism-py
+     * (tests/Fixtures/stored-content-keys.json).
+     */
+    public const STRUCTURAL_KEYS = ['id', 'call_id', 'type', 'input', 'arguments', 'name', 'tool_use_id', 'content', 'output', 'role'];
+
+    /**
+     * Whether a replayed object's keys read one way only, by the predicate
+     * shared with prism-ts and prism-py, with no Unicode normalisation: every
+     * key is ASCII; no two keys are equal once A-Z is lower-cased; and no key
+     * lower-cases that way to a structural key without being it. A decoder
+     * that matches keys without regard to case or form (a case-insensitive
+     * one takes the last of `id` and `ID`) then reads the keys the checks
+     * here read.
+     *
+     * @param  array<array-key, mixed>  $object
+     */
+    public static function hasUnambiguousKeys(array $object): bool
+    {
+        $seen = [];
+
+        foreach (array_keys($object) as $key) {
+            $key = (string) $key;
+
+            if (! self::isAscii($key)) {
+                return false;
+            }
+
+            $folded = strtolower($key);
+
+            if (isset($seen[$folded]) || ($folded !== $key && in_array($folded, self::STRUCTURAL_KEYS, true))) {
+                return false;
+            }
+
+            $seen[$folded] = true;
+        }
+
+        return true;
+    }
+
+    /**
+     * Refuses a replayed object whose keys read more than one way. Anything
+     * that is not an array is left to the checks that read it.
+     *
+     * @throws PrismException with code unreplayable_stored_content
+     */
+    public static function assertUnambiguousKeys(mixed $object): void
+    {
+        if (is_array($object) && ! self::hasUnambiguousKeys($object)) {
+            throw PrismException::coded('unreplayable_stored_content', self::MESSAGE);
+        }
+    }
+
+    /**
      * Whether $type is a string of lower-case ASCII letters, digits and
      * underscores starting with a letter, and not a variant of a structural
      * type: one that becomes a structural type once `_` and `-` are dropped,
@@ -78,6 +132,20 @@ class StoredContentTypes
         if (! self::isUnambiguous($type)) {
             throw PrismException::coded('unreplayable_stored_content', self::MESSAGE);
         }
+    }
+
+    /** Every byte below 0x80. strtolower() then changes only A-Z, on every PHP. */
+    protected static function isAscii(string $key): bool
+    {
+        $length = strlen($key);
+
+        for ($i = 0; $i < $length; $i++) {
+            if (ord($key[$i]) >= 0x80) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** `[a-z][a-z0-9_]*`, read byte by byte: a regex `$` would also accept a trailing newline. */

@@ -374,7 +374,7 @@ class MessageMap
      * Server and MCP tool results replayed from a stored assistant turn are
      * tool output too, including a mark on the result block itself: it came
      * with the stored content, not through the request's cache API. Runs
-     * before the caller's own mark is applied, so that mark is kept.
+     * caller's own mark is applied, so that mark is kept.
      *
      * @param  array<int, mixed>  $blocks
      * @return array<int, mixed>
@@ -458,6 +458,14 @@ class MessageMap
     protected static function mapAssistantMessage(AssistantMessage $message): array
     {
         $cacheControl = self::normalizeCacheControl($message);
+
+        // Every stored object read by key below, dropped or replayed, must
+        // have keys that read one way only.
+        foreach (['content_blocks', 'thinking_blocks', 'provider_tool_calls', 'provider_tool_results'] as $stored) {
+            if (is_array($message->additionalContent[$stored] ?? null)) {
+                array_map(StoredContentTypes::assertUnambiguousKeys(...), $message->additionalContent[$stored]);
+            }
+        }
 
         if (is_array($message->additionalContent['content_blocks'] ?? null)) {
             return self::mapAssistantContentBlocks($message->additionalContent['content_blocks'], $cacheControl, $message);
