@@ -94,13 +94,13 @@ Do not substitute the unguarded fetch after a refusal. See [remote media](/input
 | `duplicate_tool_call_id` | Two calls in one assistant turn, or two results answering one turn, share an id. Anthropic and OpenAI Responses also refuse an id repeated anywhere in the request |
 | `unresolved_tool_result` | A tool result does not answer exactly one call of the assistant turn it directly follows |
 | `malformed_tool_call_arguments` | A tool call's arguments cannot be sent as the provider requires |
-| `reserved_message_attribute` | A message's additional attributes name a field the request builds itself, such as `role` or `content` |
+| `reserved_message_attribute` | A message's additional attributes name a field the request builds itself, such as `role` or `content`, or use a key holding a control character, a bidirectional control or a line or paragraph separator |
 | `unreplayable_stored_content` | Stored provider content is ambiguous, out of place, or holds a tool call the message does not |
 | `unknown_message_type` | The provider cannot send this kind of message, such as tool history on Perplexity |
 
 Fix the conversation rather than retrying it unchanged. The messages name no ids, arguments or content.
 
-A step a provider returns with calls that cannot be told apart is refused before any of its tools run. On Anthropic and the OpenAI Responses API, a step whose ids repeat ones earlier in the conversation is refused before its tools run too.
+A step a provider returns with calls that cannot be told apart is refused before any of its tools run. On Anthropic and the OpenAI Responses API, in text, structured and streamed calls, a step whose ids repeat an id already in the conversation, including one in an unanswered turn your messages end with, is refused before any of its tools run too.
 
 When you resume after [tool approvals](/core-concepts/human-in-the-loop), Prism first works out the conversation as it will be once the decisions are applied, without running anything, and checks it:
 

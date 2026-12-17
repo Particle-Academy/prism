@@ -127,7 +127,7 @@ class PrismException extends Exception implements JsonSerializable
     {
         return (new self(
             "A user message's additional attributes may not set its role, content, type or "
-            .'tool-call fields.'
+            .'tool-call fields, or use a key holding a control character, a bidirectional control or a line or paragraph separator.'
         ))->withErrorCode('reserved_message_attribute');
     }
 

@@ -27,7 +27,8 @@ use Prism\Prism\ValueObjects\ToolResult;
  *   sent in the system slot or read for its text.
  * - `reserved_message_attribute`: a user message's additional attributes
  *   setting a field a turn's role, content or tool pairing rests on, matched
- *   after NFKC and lower-casing, as decoders that ignore case read `ROLE`.
+ *   after NFKC and lower-casing, as decoders that ignore case read `ROLE`;
+ *   or holding a key with a character of ID_ANYWHERE, whatever it names.
  * - `invalid_tool_call_id`: an id that is empty, or is not well-formed UTF-8.
  *   Such an id cannot be sent, or is read as another id once a decoder
  *   replaces what it cannot read.
@@ -190,7 +191,12 @@ class ReplayGuards
         foreach (array_keys($attributes) as $key) {
             $folded = self::fold($key);
 
-            if ($folded === null || in_array($folded, self::RESERVED_ATTRIBUTES, true)) {
+            // A key holding what an id may not hold anywhere (controls, bidi
+            // controls, line separators) is refused whatever it folds to: a
+            // decoder may cut it at a NUL or read it as another key.
+            if ($folded === null
+                || preg_match('/['.self::ID_ANYWHERE.']/u', (string) $key) === 1
+                || in_array($folded, self::RESERVED_ATTRIBUTES, true)) {
                 throw PrismException::reservedMessageAttribute();
             }
         }

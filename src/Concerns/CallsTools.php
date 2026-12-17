@@ -386,22 +386,20 @@ trait CallsTools
      * added to a copy of the request, and the provider's request is built
      * from it (see ReplayPreflight). Nothing runs and nothing is sent.
      *
+     * The handler says whether the request already ends with the step: one
+     * that appends the step before its tools run passes true, one that
+     * appends it after passes false. It is never inferred from the ids, which
+     * a stored turn can share with the step.
+     *
      * @param  array<array-key, ToolCall>  $toolCalls
      *
      * @throws PrismException
      */
-    protected function refuseUnsendableStep(StructuredRequest|TextRequest $request, array $toolCalls): void
+    protected function refuseUnsendableStep(StructuredRequest|TextRequest $request, array $toolCalls, bool $stepAdded): void
     {
         $future = clone $request;
-        $messages = $future->messages();
-        $last = end($messages);
-        $stepIds = array_map(fn (ToolCall $call): string => $call->id, $toolCalls);
 
-        // Some handlers append the step before its tools run; it is not added twice.
-        $appended = $last instanceof AssistantMessage
-            && array_diff($stepIds, array_map(fn (ToolCall $call): string => $call->id, $last->toolCalls)) === [];
-
-        if (! $appended) {
+        if (! $stepAdded) {
             $future->addMessage(new AssistantMessage('', array_values($toolCalls)));
         }
 
