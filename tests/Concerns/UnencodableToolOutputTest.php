@@ -4,9 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Concerns;
 
+use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Facades\Http;
+use Laravel\Mcp\Request as McpRequest;
+use Laravel\Mcp\Response as McpResponse;
+use Laravel\Mcp\Server\Tool as McpTool;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Tool;
+use Prism\Prism\Tools\LaravelMcpTool;
 use Prism\Prism\ValueObjects\Artifact;
 use Prism\Prism\ValueObjects\ToolOutput;
 use RuntimeException;
@@ -67,13 +72,45 @@ function unencodableSentResults(): array
 
 it('fails the call, tells the model, and goes on when a tool returns output JSON cannot send', function (bool $concurrent, string $returns): void {
     unencodableReplies();
-    $tool = (new Tool)->as('bad')->for('Bad')->withStringParameter('q', 'Query')->using(match ($returns) {
-        'string' => fn (string $q): string => "\xff",
-        'tool output' => fn (string $q): ToolOutput => new ToolOutput("ok \xB1"),
-        // A tool that throws fails with the exception's message in its ToolError.
-        'tool error' => fn (string $q): string => throw new RuntimeException("no \xC3"),
-        'artifact metadata' => fn (string $q): ToolOutput => new ToolOutput('ok', [new Artifact(base64_encode('x'), 'text/plain', ['name' => "n\xff"])]),
-    });
+    $tool = match ($returns) {
+        // A Laravel MCP tool, whose text core reads out of its Response.
+        'mcp tool' => new LaravelMcpTool(new class extends McpTool
+        {
+            protected string $name = 'bad';
+
+            protected string $description = 'Bad';
+
+            public function handle(McpRequest $request): McpResponse
+            {
+                return McpResponse::text("mcp \xff");
+            }
+
+            public function schema(JsonSchema $schema): array
+            {
+                return ['q' => $schema->string()];
+            }
+        }),
+        // A Tool subclass that answers through __invoke.
+        'tool subclass' => new class extends Tool
+        {
+            public function __construct()
+            {
+                $this->as('bad')->for('Bad')->withStringParameter('q', 'Query');
+            }
+
+            public function __invoke(string $q): string
+            {
+                return "sub \xff";
+            }
+        },
+        default => (new Tool)->as('bad')->for('Bad')->withStringParameter('q', 'Query')->using(match ($returns) {
+            'string' => fn (string $q): string => "\xff",
+            'tool output' => fn (string $q): ToolOutput => new ToolOutput("ok \xB1"),
+            // A tool that throws fails with the exception's message in its ToolError.
+            'tool error' => fn (string $q): string => throw new RuntimeException("no \xC3"),
+            'artifact metadata' => fn (string $q): ToolOutput => new ToolOutput('ok', [new Artifact(base64_encode('x'), 'text/plain', ['name' => "n\xff"])]),
+        }),
+    };
     $tool = $concurrent ? $tool->concurrent() : $tool;
 
     $response = Prism::text()->using('anthropic', 'claude-sonnet-5-5')->withPrompt('go')
@@ -86,4 +123,4 @@ it('fails the call, tells the model, and goes on when a tool returns output JSON
 })->with([
     'sequential' => false,
     'concurrent' => true,
-])->with(['string', 'tool output', 'tool error', 'artifact metadata']);
+])->with(['string', 'tool output', 'tool error', 'artifact metadata', 'mcp tool', 'tool subclass']);
