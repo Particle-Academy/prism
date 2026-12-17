@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\DeepSeek\Maps;
 use Exception;
 use Prism\Prism\Concerns\FiltersEmptyValues;
 use Prism\Prism\Contracts\Message;
+use Prism\Prism\Support\StepResultOrder;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Support\ToolCallWireIds;
 use Prism\Prism\ValueObjects\Media\Image;
@@ -31,10 +32,10 @@ class MessageMap
         protected array $messages,
         protected array $systemPrompts
     ) {
-        $this->messages = array_merge(
+        $this->messages = StepResultOrder::messages(array_merge(
             $this->systemPrompts,
             $this->messages
-        );
+        ));
     }
 
     /**

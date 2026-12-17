@@ -8,6 +8,7 @@ use BackedEnum;
 use Exception;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Providers\Support\Payload;
+use Prism\Prism\Support\StepResultOrder;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Support\ToolCallWireIds;
 use Prism\Prism\ValueObjects\Media\Audio;
@@ -34,10 +35,10 @@ class MessageMap
         protected array $messages,
         protected array $systemPrompts
     ) {
-        $this->messages = array_merge(
+        $this->messages = StepResultOrder::messages(array_merge(
             $this->systemPrompts,
             $this->messages
-        );
+        ));
     }
 
     /**

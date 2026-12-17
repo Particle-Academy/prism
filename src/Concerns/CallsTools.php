@@ -22,6 +22,7 @@ use Prism\Prism\Streaming\Events\ToolResultEvent;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Support\ConcurrentToolFailure;
+use Prism\Prism\Support\StepResultOrder;
 use Prism\Prism\Support\ToolDispatchHooks;
 use Prism\Prism\Support\ToolOutputMarks;
 use Prism\Prism\Support\ToolResultClassifier;
@@ -588,15 +589,7 @@ trait CallsTools
     }
 
     /**
-     * A step's results in the order of its calls, when the step repeats a
-     * call id. Results that share an id answer their calls in order, and a
-     * call that ran in the provider step has its result recorded before the
-     * results added on resume. Each result is placed by the step's only call
-     * with its id, or, where the id repeats, the only such call with its tool
-     * name; never by arguments. When any result is not placed that way (no
-     * name, a name several of those calls share, no call of the step, or a
-     * call another result took), the order given is kept. A step whose call
-     * ids are distinct keeps the order given.
+     * A step's results in the order of its calls (see StepResultOrder).
      *
      * @param  ToolCall[]  $toolCalls
      * @param  ToolResult[]  $toolResults
@@ -604,37 +597,7 @@ trait CallsTools
      */
     protected static function resultsInCallOrder(array $toolCalls, array $toolResults): array
     {
-        $calls = array_values($toolCalls);
-        $results = array_values($toolResults);
-        $ids = array_map(fn (ToolCall $toolCall): string => $toolCall->id, $calls);
-
-        if (count($ids) === count(array_unique($ids))) {
-            return $toolResults;
-        }
-
-        $placed = [];
-        $taken = [];
-
-        foreach ($results as $at => $result) {
-            $candidates = array_keys(array_filter($calls, fn (ToolCall $toolCall): bool => $toolCall->id === $result->toolCallId));
-
-            if (count($candidates) > 1) {
-                $candidates = $result->toolName === ''
-                    ? []
-                    : array_values(array_filter($candidates, fn (int $index): bool => $calls[$index]->name === $result->toolName));
-            }
-
-            if (count($candidates) !== 1 || isset($taken[$candidates[0]])) {
-                return $toolResults;
-            }
-
-            $taken[$candidates[0]] = true;
-            $placed[$at] = $candidates[0];
-        }
-
-        asort($placed);
-
-        return array_map(fn (int $at): ToolResult => $results[$at], array_keys($placed));
+        return StepResultOrder::inCallOrder($toolCalls, $toolResults);
     }
 
     /**

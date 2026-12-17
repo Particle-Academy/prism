@@ -18,6 +18,7 @@ use Prism\Prism\Providers\Anthropic\Support\ConversationSystemMessages;
 use Prism\Prism\Providers\Support\Payload;
 use Prism\Prism\Support\CacheHints;
 use Prism\Prism\Support\Json;
+use Prism\Prism\Support\StepResultOrder;
 use Prism\Prism\Support\StoredContentTypes;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Support\ToolCallWireIds;
@@ -64,7 +65,7 @@ class MessageMap
      */
     public static function mapWithDerivedMarks(array $messages, array $requestProviderOptions = [], ?string $model = null): array
     {
-        $messages = array_values($messages);
+        $messages = StepResultOrder::messages(array_values($messages));
         // Every replayed tool output mark this mapping strips, for the send's
         // report; set for this call only.
         $outer = static::$dropped;
