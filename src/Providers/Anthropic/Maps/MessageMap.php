@@ -375,9 +375,9 @@ class MessageMap
      */
     protected static function toolOutputWithoutMarks(mixed $result, string $toolCallId): mixed
     {
-        $removed = [];
-        $result = ContentBlocks::withoutMarks($result, $removed, "tool_result {$toolCallId}.content");
-        self::reportRemovedToolOutputMarks($removed);
+        $removed = 0;
+        $result = ContentBlocks::withoutMarks($result, $removed);
+        self::reportRemovedToolOutputMarks('tool_result', $toolCallId, $removed);
 
         return $result;
     }
@@ -393,35 +393,47 @@ class MessageMap
      */
     protected static function replayedToolOutputWithoutMarks(array $blocks): array
     {
-        $removed = [];
-
+        // Stored blocks are arrays (an object block is refused earlier, by
+        // ContentBlocks); what they hold may be objects, and the walk reads those.
         foreach ($blocks as $index => $block) {
-            if (is_array($block) && str_ends_with((string) ($block['type'] ?? ''), '_tool_result')) {
-                $blocks[$index] = ContentBlocks::withoutMarks($block, $removed, $block['type'].' '.(is_string($block['tool_use_id'] ?? null) ? $block['tool_use_id'] : '?'));
+            $type = is_array($block) ? ($block['type'] ?? null) : null;
+            if (! is_string($type)) {
+                continue;
             }
-        }
+            if (! str_ends_with($type, '_tool_result')) {
+                continue;
+            }
 
-        self::reportRemovedToolOutputMarks($removed);
+            $removed = 0;
+            $blocks[$index] = ContentBlocks::withoutMarks($block, $removed);
+            $id = $block['tool_use_id'] ?? null;
+            self::reportRemovedToolOutputMarks($type, is_scalar($id) ? (string) $id : '', $removed);
+        }
 
         return $blocks;
     }
 
     /**
-     * Reported on the same channel, in the same form, as the marks the
-     * breakpoint budget drops, with the kind `tool_output`.
-     *
-     * @param  list<string>  $removed
+     * One line per tool result, on the same channel as the marks the
+     * breakpoint budget drops, with the kind `tool_output`. The type and id
+     * come from the model or the tool, so they are written JSON-escaped: no
+     * line break or control character reaches the log.
      */
-    protected static function reportRemovedToolOutputMarks(array $removed): void
+    protected static function reportRemovedToolOutputMarks(string $type, string $toolUseId, int $removed): void
     {
-        foreach ($removed as $path) {
-            Log::warning(sprintf(
-                'Prism: dropped the %s cache breakpoint at %s (%s).',
-                CacheBreakpointBudget::KIND_TOOL_OUTPUT,
-                $path,
-                'tool output is data and never places a breakpoint',
-            ));
+        if ($removed === 0) {
+            return;
         }
+
+        $escape = fn (string $value): string => (string) json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+
+        Log::warning(sprintf(
+            'Prism: dropped %d %s cache breakpoint(s) from %s %s (tool output is data and never places a breakpoint).',
+            $removed,
+            CacheBreakpointBudget::KIND_TOOL_OUTPUT,
+            $escape($type),
+            $escape($toolUseId),
+        ));
     }
 
     /**

@@ -21,7 +21,10 @@ use WeakReference;
  * a request is a holder only while it is alive. The array form takes the hook
  * every LIVE holder of those tools agrees on. When live holders disagree (two
  * requests with different hooks, or one with a hook and one without), it
- * refuses rather than guess. Nothing outlives the requests that put it here, so
+ * refuses rather than guess. When a tool is held by no live request (the
+ * provider cloned or rebuilt it) and any live request carries a hook, it
+ * refuses too: the call cannot be traced, so it may be one a hook must see.
+ * With no hook anywhere, such a call runs as it always did. Nothing outlives the requests that put it here, so
  * one request's hook never reaches a later one under a long-lived worker.
  *
  * Removed with the array form in 0.159.0.
@@ -32,6 +35,9 @@ class ToolDispatchHooks
 
     /** @var WeakMap<Tool, list<WeakReference<TextRequest|StructuredRequest>>>|null */
     protected static ?WeakMap $holders = null;
+
+    /** @var WeakMap<TextRequest|StructuredRequest, true>|null live requests that carry a hook */
+    protected static ?WeakMap $hooked = null;
 
     protected static bool $deprecationRaised = false;
 
@@ -48,6 +54,16 @@ class ToolDispatchHooks
             /** @var WeakMap<Tool, list<WeakReference<TextRequest|StructuredRequest>>> $fresh */
             $fresh = new WeakMap;
             static::$holders = $fresh;
+        }
+
+        if ($request->toolDispatchHook() instanceof Closure) {
+            if (! static::$hooked instanceof WeakMap) {
+                /** @var WeakMap<TextRequest|StructuredRequest, true> $hooked */
+                $hooked = new WeakMap;
+                static::$hooked = $hooked;
+            }
+
+            static::$hooked[$request] = true;
         }
 
         foreach ($tools as $tool) {
@@ -75,27 +91,38 @@ class ToolDispatchHooks
     public static function for(array $tools): ?Closure
     {
         $agreed = [];
+        $unattributed = false;
 
         foreach ($tools as $tool) {
             if (! $tool instanceof Tool) {
                 continue;
             }
-            if (! static::$holders instanceof WeakMap) {
-                continue;
-            }
-            if (! isset(static::$holders[$tool])) {
-                continue;
-            }
-            foreach (static::$holders[$tool] as $holder) {
+
+            $held = false;
+
+            foreach (static::$holders instanceof WeakMap ? (static::$holders[$tool] ?? []) : [] as $holder) {
                 $request = $holder->get();
 
                 if ($request === null) {
                     continue;
                 }
 
+                $held = true;
                 $hook = $request->toolDispatchHook();
                 $agreed[$hook instanceof Closure ? spl_object_id($hook) : 'none'] = $hook;
             }
+
+            $unattributed = $unattributed || ! $held;
+        }
+
+        // A tool no live request holds (cloned or rebuilt by the provider)
+        // cannot be traced to its request. While any live request carries a
+        // hook, that call may be one the hook must see, so it is refused.
+        if ($unattributed && static::hookIsLive()) {
+            throw PrismException::coded(
+                'unattributed_tool_dispatch_hook',
+                'A beforeToolDispatch hook is registered, and these tools are not the instances any live request holds (a provider that clones or rebuilds its tools), so the deprecated tools-array form of CallsTools cannot apply it. Pass the request instead: callTools($request, $toolCalls).',
+            );
         }
 
         if (count($agreed) > 1) {
@@ -120,5 +147,23 @@ class ToolDispatchHooks
         static::$deprecationRaised = true;
 
         trigger_error(static::DEPRECATION, E_USER_DEPRECATED);
+    }
+
+    /**
+     * Whether any live request carries a beforeToolDispatch hook.
+     */
+    protected static function hookIsLive(): bool
+    {
+        if (! static::$hooked instanceof WeakMap) {
+            return false;
+        }
+
+        foreach (static::$hooked as $request => $ignored) {
+            if ($request->toolDispatchHook() instanceof Closure) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

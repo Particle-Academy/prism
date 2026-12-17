@@ -23,10 +23,10 @@ use Prism\Prism\Exceptions\PrismException;
  * explicitly is never dropped quietly; if explicit marks alone break a rule,
  * the request is refused before it is sent.
  *
- * Only STRUCTURAL positions are read: `tools[i]`, `system[i]`,
- * `messages[i].content[j]` and the blocks of a tool result's content array. A
- * `cache_control` key inside tool-call input or any other data is data, and is
- * neither counted nor touched.
+ * Only STRUCTURAL positions are read: `tools[i]`, `system[i]` and
+ * `messages[i].content[j]`. A `cache_control` key inside tool-call input or
+ * any other data is data, and is neither counted nor touched here. Marks in
+ * tool output are removed by MessageMap before this runs, and never counted.
  */
 class CacheBreakpointBudget
 {

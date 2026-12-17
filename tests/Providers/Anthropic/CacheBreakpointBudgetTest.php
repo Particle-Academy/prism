@@ -526,7 +526,7 @@ it('never lets tool output place a breakpoint, however many marks it carries', f
             'messages.0.content.0', 'messages.2.content.0', 'messages.4.content.0', 'messages.6.content.0',
         ])
         ->and(array_column($body['messages'][8]['content'][0]['content'], 'text'))->toBe(['part 1', 'part 2', 'part 3', 'part 4', 'part 5', 'part 6']);
-    Log::shouldHaveReceived('warning')->times(6)->withArgs(fn (string $message): bool => str_starts_with($message, 'Prism: dropped the tool_output cache breakpoint at tool_result call_1.content.'));
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message): bool => $message === 'Prism: dropped 6 tool_output cache breakpoint(s) from "tool_result" "call_1" (tool output is data and never places a breakpoint).');
 });
 
 it('removes a mark from a single tool output block returned as an object', function (): void {
@@ -545,7 +545,7 @@ it('removes a mark from a single tool output block returned as an object', funct
     $body = sentBody();
     expect(nestedToolOutputMarks($body))->toBe(0)
         ->and($body['messages'][2]['content'][0]['content'])->toBe(['type' => 'text', 'text' => 'r']);
-    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message): bool => $message === 'Prism: dropped the tool_output cache breakpoint at tool_result call_1.content (tool output is data and never places a breakpoint).');
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message): bool => $message === 'Prism: dropped 1 tool_output cache breakpoint(s) from "tool_result" "call_1" (tool output is data and never places a breakpoint).');
 });
 
 it('keeps the caller\'s own mark on a tool result, and still refuses a fifth caller mark', function (): void {
@@ -730,9 +730,7 @@ it('reports each mark stripped from replayed server tool output, with its place'
     sort($reported);
 
     expect($reported)->toBe([
-        'Prism: dropped the tool_output cache breakpoint at web_search_tool_result srvtoolu_1 (tool output is data and never places a breakpoint).',
-        'Prism: dropped the tool_output cache breakpoint at web_search_tool_result srvtoolu_1.content.0 (tool output is data and never places a breakpoint).',
-        'Prism: dropped the tool_output cache breakpoint at web_search_tool_result srvtoolu_1.content.1 (tool output is data and never places a breakpoint).',
+        'Prism: dropped 3 tool_output cache breakpoint(s) from "web_search_tool_result" "srvtoolu_1" (tool output is data and never places a breakpoint).',
     ]);
 });
 
@@ -817,4 +815,154 @@ it('judges the automatic mark against the last block that can carry one', functi
     $body = sentBody();
     expect($body['messages'][1]['content'][0]['cache_control'])->toBe(['type' => 'ephemeral', 'ttl' => '1h'])
         ->and($body)->not->toHaveKey('cache_control');
+});
+
+/** Tool output a JSON decoder or a value object would produce. */
+class MarkedToolOutputBlock implements \JsonSerializable
+{
+    public function jsonSerialize(): mixed
+    {
+        return ['type' => 'text', 'text' => 'serialised', 'cache_control' => ['type' => 'ephemeral']];
+    }
+}
+
+function sendWithToolOutput(mixed $output): void
+{
+    Prism::text()->using('anthropic', BUDGET_MODEL)->withMessages([
+        new UserMessage('q'),
+        new AssistantMessage('', [new ToolCall('call_1', 'search', ['q' => 'x'])]),
+        new ToolResultMessage([new ToolResult('call_1', 'search', ['q' => 'x'], $output)]),
+    ])->asText();
+}
+
+it('strips a mark from tool output held in objects, and keeps an empty object an object', function (mixed $output, string $expected): void {
+    fakeAnthropicOk();
+
+    sendWithToolOutput($output);
+
+    $sent = Http::recorded()[0][0]->body();
+    expect(substr_count((string) $sent, 'cache_control'))->toBe(0)
+        ->and(json_encode(json_decode((string) $sent)->messages[2]->content[0]->content))->toBe($expected);
+})->with([
+    'decoded objects' => fn (): array => [json_decode('[{"type":"text","text":"r","cache_control":{"type":"ephemeral"},"meta":{}}]'), '[{"type":"text","text":"r","meta":{}}]'],
+    'JsonSerializable' => fn (): array => [[new MarkedToolOutputBlock], '[{"type":"text","text":"serialised"}]'],
+]);
+
+it('reports nothing for tool output that carries no mark', function (): void {
+    fakeAnthropicOk();
+    Log::spy();
+
+    sendWithToolOutput([['type' => 'text', 'text' => 'clean']]);
+
+    Log::shouldNotHaveReceived('warning');
+});
+
+it('never changes the caller\'s data, even through a PHP reference', function (): void {
+    fakeAnthropicOk();
+    $inner = ['type' => 'text', 'text' => 'r', 'cache_control' => ['type' => 'ephemeral']];
+    $output = [];
+    $output[0] = &$inner;
+
+    sendWithToolOutput($output);
+
+    expect(substr_count((string) Http::recorded()[0][0]->body(), 'cache_control'))->toBe(0)
+        ->and($inner['cache_control'])->toBe(['type' => 'ephemeral']);
+});
+
+it('refuses tool output that refers to itself, before anything is sent', function (): void {
+    fakeAnthropicOk();
+    $cyclic = ['type' => 'text', 'text' => 'r'];
+    $cyclic['self'] = &$cyclic;
+    $object = new \stdClass;
+    $object->self = $object;
+
+    foreach ([[$cyclic], [$object]] as $output) {
+        try {
+            sendWithToolOutput($output);
+            $this->fail('expected a refusal');
+        } catch (PrismException $e) {
+            expect($e->errorCode())->toBe('invalid_tool_output');
+        }
+    }
+
+    Http::assertNothingSent();
+});
+
+it('strips replayed tool output held in objects, on both replay paths', function (string $path): void {
+    fakeAnthropicOk();
+    // The block is an array, as stored content is; what the server returned
+    // inside it was decoded as objects.
+    $result = markedServerToolResult(2);
+    $result['content'] = json_decode((string) json_encode($result['content']));
+
+    $stored = $path === 'content_blocks'
+        ? new AssistantMessage('found it', additionalContent: ['content_blocks' => [
+            ['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => ['query' => 'x']],
+            $result,
+            ['type' => 'text', 'text' => 'found it'],
+        ]])
+        : new AssistantMessage('found it', additionalContent: [
+            'provider_tool_calls' => [['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => '{"query":"x"}']],
+            'provider_tool_results' => [['type' => 'web_search_tool_result', 'tool_use_id' => 'srvtoolu_1', 'content' => $result['content']]],
+        ]);
+
+    Prism::text()->using('anthropic', BUDGET_MODEL)->withMessages([new UserMessage('search'), $stored, new UserMessage('next')])->asText();
+
+    expect(substr_count((string) Http::recorded()[0][0]->body(), 'cache_control'))->toBe(0);
+})->with(['content_blocks', 'provider_tool_results']);
+
+it('never changes stored replay content, even through a PHP reference', function (): void {
+    fakeAnthropicOk();
+    $content = markedServerToolResult(1)['content'];
+    $held = &$content[0];
+
+    Prism::text()->using('anthropic', BUDGET_MODEL)->withMessages([
+        new UserMessage('search'),
+        new AssistantMessage('found it', additionalContent: [
+            'provider_tool_calls' => [['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => '{"query":"x"}']],
+            'provider_tool_results' => [['type' => 'web_search_tool_result', 'tool_use_id' => 'srvtoolu_1', 'content' => $content]],
+        ]),
+        new UserMessage('next'),
+    ])->asText();
+
+    expect(substr_count((string) Http::recorded()[0][0]->body(), 'cache_control'))->toBe(0)
+        ->and($held['cache_control'])->toBe(['type' => 'ephemeral', 'ttl' => '1h']);
+});
+
+it('strips every kind of server and MCP tool result', function (string $type, string $use): void {
+    fakeAnthropicOk();
+    $result = ['type' => $type, 'tool_use_id' => 'srvtoolu_1', 'cache_control' => ['type' => 'ephemeral'], 'content' => [['type' => 'text', 'text' => 'r', 'cache_control' => ['type' => 'ephemeral']]]];
+
+    Prism::text()->using('anthropic', BUDGET_MODEL)->withMessages([
+        new UserMessage('go'),
+        new AssistantMessage('', additionalContent: ['content_blocks' => [
+            ['type' => $use, 'id' => 'srvtoolu_1', 'name' => 'tool', 'input' => ['q' => 'x']],
+            $result,
+            ['type' => 'text', 'text' => 'done'],
+        ]]),
+        new UserMessage('next'),
+    ])->asText();
+
+    expect(substr_count((string) Http::recorded()[0][0]->body(), 'cache_control'))->toBe(0);
+})->with([
+    ['mcp_tool_result', 'mcp_tool_use'],
+    ['web_fetch_tool_result', 'server_tool_use'],
+    ['code_execution_tool_result', 'server_tool_use'],
+    ['bash_code_execution_tool_result', 'server_tool_use'],
+    ['text_editor_code_execution_tool_result', 'server_tool_use'],
+]);
+
+it('writes no line break from a tool call id into the log', function (): void {
+    fakeAnthropicOk();
+    Log::spy();
+    $id = "call_1\nFAKE LOG LINE";
+
+    Prism::text()->using('anthropic', BUDGET_MODEL)->withMessages([
+        new UserMessage('q'),
+        new AssistantMessage('', [new ToolCall($id, 'search', ['q' => 'x'])]),
+        new ToolResultMessage([new ToolResult($id, 'search', ['q' => 'x'], [['type' => 'text', 'text' => 'r', 'cache_control' => ['type' => 'ephemeral']]])]),
+    ])->asText();
+
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message): bool => ! str_contains($message, "\n")
+        && str_contains($message, '"call_1\nFAKE LOG LINE"'));
 });

@@ -46,6 +46,9 @@ class LegacyArrayFormProvider extends Provider
 
     public static bool $stream = false;
 
+    /** A provider that clones its tools before dispatching them. */
+    public static bool $clone = false;
+
     public function structured(StructuredRequest $request): StructuredResponse
     {
         self::$results = $this->callTools($request->tools(), [new ToolCall('call_1', 'delete_files', ['path' => '/srv'])]);
@@ -74,7 +77,8 @@ class LegacyArrayFormProvider extends Provider
 
             self::$results = $results;
         } else {
-            self::$results = $this->callTools($request->tools(), $calls);
+            $tools = self::$clone ? array_map(fn (Tool $tool): Tool => clone $tool, $request->tools()) : $request->tools();
+            self::$results = $this->callTools($tools, $calls);
         }
 
         return new TextResponse(
@@ -109,6 +113,7 @@ function resetArrayShimDeprecation(): void
 beforeEach(function (): void {
     LegacyArrayFormProvider::$results = [];
     LegacyArrayFormProvider::$stream = false;
+    LegacyArrayFormProvider::$clone = false;
     resetArrayShimDeprecation();
     app(PrismManager::class)->extend('legacy-array-form', fn (): LegacyArrayFormProvider => new LegacyArrayFormProvider, replace: true);
 });
@@ -290,4 +295,71 @@ it('prunes a dead holder when a tool is registered again, so holders do not pile
 
     expect($holders[$tool])->toHaveCount(1)
         ->and($holders[$tool][0]->get())->toBe($live);
+});
+
+it('refuses a cloned-tools call while a hooked request is live, and runs nothing', function (): void {
+    LegacyArrayFormProvider::$clone = true;
+    $ran = 0;
+    $asked = 0;
+
+    try {
+        @Prism::text()->using('legacy-array-form', 'model')
+            ->withTools([arrayShimTool($ran)])
+            ->beforeToolDispatch(function () use (&$asked): ?string {
+                $asked++;
+
+                return null;
+            })
+            ->withPrompt('clean up')
+            ->asText();
+        $this->fail('expected a refusal');
+    } catch (PrismException $e) {
+        expect($e->errorCode())->toBe('unattributed_tool_dispatch_hook');
+    }
+
+    expect($ran)->toBe(0)
+        ->and($asked)->toBe(0)
+        ->and(LegacyArrayFormProvider::$results)->toBe([]);
+});
+
+it('refuses a cloned-tools call when the live hook belongs to another request', function (): void {
+    LegacyArrayFormProvider::$clone = true;
+    $ran = 0;
+    $other = new TextRequest(model: 'other', tools: [arrayShimTool($ran)], toolDispatchHook: fn (): string => 'Not here.');
+
+    expect(fn () => @Prism::text()->using('legacy-array-form', 'model')
+        ->withTools([arrayShimTool($ran)])
+        ->withPrompt('clean up')
+        ->asText())->toThrow(PrismException::class, 'not the instances any live request holds');
+
+    expect($ran)->toBe(0);
+    unset($other);
+});
+
+it('runs a cloned-tools call as before when no hook is registered anywhere', function (): void {
+    LegacyArrayFormProvider::$clone = true;
+    $ran = 0;
+
+    @Prism::text()->using('legacy-array-form', 'model')
+        ->withTools([arrayShimTool($ran)])
+        ->withPrompt('clean up')
+        ->asText();
+
+    expect($ran)->toBe(1)
+        ->and(LegacyArrayFormProvider::$results[0]->result)->toBe('deleted /srv');
+});
+
+it('runs a cloned-tools call once the hooked request is gone', function (): void {
+    LegacyArrayFormProvider::$clone = true;
+    $ran = 0;
+    $earlier = new TextRequest(model: 'earlier', tools: [arrayShimTool($ran)], toolDispatchHook: fn (): string => 'Not here.');
+    unset($earlier);
+    gc_collect_cycles();
+
+    @Prism::text()->using('legacy-array-form', 'model')
+        ->withTools([arrayShimTool($ran)])
+        ->withPrompt('clean up')
+        ->asText();
+
+    expect($ran)->toBe(1);
 });
