@@ -92,7 +92,7 @@ class RequestPayloadMap
             'fallbacks' => $request->providerOptions('fallbacks'),
         ]), $derived, $budget);
 
-        $request->reportCacheMarks([...$stripped, ...$budget]);
+        $request->recordCacheMarks([...$stripped, ...$budget]);
 
         return $payload;
     }
@@ -149,7 +149,7 @@ class RequestPayloadMap
 
         $payload = CacheBreakpointBudget::enforce($structuredStrategy->mutatePayload($basePayload), $derived, $budget);
 
-        $request->reportCacheMarks([...$stripped, ...$budget]);
+        $request->recordCacheMarks([...$stripped, ...$budget]);
 
         return $payload;
     }

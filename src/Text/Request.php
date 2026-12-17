@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Text;
 
+use Prism\Prism\ValueObjects\Messages\AssistantMessage;
+use Prism\Prism\Support\CacheMarkLedger;
 use Closure;
 use Prism\Prism\Concerns\ChecksSelf;
 use Prism\Prism\Concerns\HasProviderOptions;
@@ -33,6 +35,8 @@ class Request implements PrismRequest
      * @param  array<string, mixed>  $providerOptions
      * @param  array<int, ProviderTool>  $providerTools
      */
+    protected ?CacheMarkLedger $cacheMarkLedger = null;
+
     public function __construct(
         protected string $model,
         protected ?string $providerKey = null,
@@ -102,36 +106,56 @@ class Request implements PrismRequest
     }
 
     /**
-     * The marks this request's tool output drops, one per mark. Complete on
-     * every read; reading them reports and logs nothing.
+     * Every cache mark this call has dropped so far, in step order: one per
+     * mark, each with the step of the request it was dropped from. Complete
+     * on every read, and logs nothing.
      *
      * @return list<DroppedCacheMark>
      */
     public function droppedCacheMarks(): array
     {
-        return ToolOutputMarks::droppedIn($this->messages);
+        $this->cacheMarkLedger()->record(ToolOutputMarks::droppedIn($this->messages));
+
+        return $this->cacheMarkLedger()->all();
     }
 
     /**
-     * Hands $dropped to the send's report, when one is set and something was
-     * dropped.
+     * Records marks a provider dropped while building this request's body.
      *
-     * @param  list<DroppedCacheMark>  $dropped
+     * @param  list<DroppedCacheMark>  $marks
      */
-    public function reportCacheMarks(array $dropped): void
+    public function recordCacheMarks(array $marks): void
     {
-        if ($this->cacheMarksReport instanceof Closure && $dropped !== []) {
-            ($this->cacheMarksReport)($dropped);
-        }
+        $this->cacheMarkLedger()->record($marks);
     }
 
-    /** A copy that reports nothing: for a payload that is only projected. */
+    /**
+     * Runs $send as this request's call: every request it sends reports
+     * what it dropped to the onCacheMarksDropped() hook first.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $send
+     * @return T
+     */
+    public function whileSending(Closure $send): mixed
+    {
+        return $this->cacheMarkLedger()->during($send);
+    }
+
+    /** A copy that records and reports nothing: for a payload that is only projected. */
     public function withoutCacheMarksReport(): static
     {
         $copy = clone $this;
-        $copy->cacheMarksReport = null;
+        $copy->cacheMarkLedger = CacheMarkLedger::silent();
 
         return $copy;
+    }
+
+    /** @internal */
+    public function cacheMarkLedger(): CacheMarkLedger
+    {
+        return $this->cacheMarkLedger ??= new CacheMarkLedger($this->cacheMarksReport);
     }
 
     /**
@@ -190,7 +214,7 @@ class Request implements PrismRequest
      */
     public function messages(): array
     {
-        return ReplayableMessages::of($this->messages);
+        return ReplayableMessages::of($this->messages, $this->cacheMarkLedger());
     }
 
     public function prompt(): ?string
@@ -220,6 +244,12 @@ class Request implements PrismRequest
     public function addMessage(Message $message): self
     {
         $this->messages = array_merge($this->messages, [$message]);
+
+        // The tool loop records the model's reply before it builds the next
+        // request: from here on, drops belong to that later step.
+        if ($message instanceof AssistantMessage) {
+            $this->cacheMarkLedger()->nextStep();
+        }
 
         return $this;
     }

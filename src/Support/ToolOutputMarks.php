@@ -107,7 +107,7 @@ class ToolOutputMarks
      *
      * @throws PrismException with code invalid_tool_output
      */
-    public static function fromResult(ToolResult $toolResult): ToolResult
+    public static function fromResult(ToolResult $toolResult, ?CacheMarkLedger $ledger = null): ToolResult
     {
         if (! is_array($toolResult->result)) {
             return $toolResult;
@@ -122,6 +122,8 @@ class ToolOutputMarks
         // is always the resolved copy: an object read again later
         // (jsonSerialize, an ArrayAccess) could answer differently from what
         // was checked here, and a reference can be written after it.
+        $ledger?->recordToolOutput('tool_result', $toolResult->toolCallId, $removed);
+
         if ($removed === 0 && ! $sawObject) {
             return $toolResult;
         }

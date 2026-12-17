@@ -69,15 +69,11 @@ class PendingRequest
     {
         $request = $this->toRequest();
 
-        // Before anything is sent: every mark this send's tool output drops.
-        if ($request->cacheMarksReport() instanceof \Closure) {
-            $request->reportCacheMarks($request->droppedCacheMarks());
-        }
-
         $context = Telemetry::start(TelemetryOperation::Text, $this->providerKey(), $request->model(), $request, $this->telemetryUserId, $this->telemetrySessionId);
 
         try {
-            $response = $this->provider->text($request);
+            // Every request the call sends reports what it dropped first.
+            $response = $request->whileSending(fn (): Response => $this->provider->text($request));
 
             Telemetry::completed($context, $response, $response->finishReason, $response->usage);
 
@@ -103,11 +99,6 @@ class PendingRequest
         $failureUsage = null;
         $request = $this->toRequest();
 
-        // Before anything is sent: every mark this send's tool output drops.
-        if ($request->cacheMarksReport() instanceof \Closure) {
-            $request->reportCacheMarks($request->droppedCacheMarks());
-        }
-
         $context = Telemetry::start(TelemetryOperation::Stream, $this->providerKey(), $request->model(), $request, $this->telemetryUserId, $this->telemetrySessionId);
 
         try {
@@ -116,7 +107,9 @@ class PendingRequest
             $events = $context instanceof TelemetryContext
                 ? Telemetry::instrumentStream($context, $stream, $request)
                 : $stream;
-            while ($events->valid()) {
+            // The provider sends as the stream is advanced, so every advance
+            // runs as this call: each request reports what it dropped first.
+            while ($request->whileSending(fn (): bool => $events->valid())) {
                 $key = $events->key();
                 $event = $events->current();
                 if ($event instanceof ErrorEvent && $event->errorType === 'stream_read_failed') {
@@ -125,11 +118,11 @@ class PendingRequest
                 try {
                     $sent = yield $key => $event;
                 } catch (Throwable $consumerException) { // @phpstan-ignore catch.neverThrown (Generator::throw() injects at yield; covered by published compatibility tests.)
-                    $events->throw($consumerException);
+                    $request->whileSending(fn (): mixed => $events->throw($consumerException));
 
                     continue;
                 }
-                $events->send($sent);
+                $request->whileSending(fn (): mixed => $events->send($sent));
             }
         } catch (RequestException $e) {
             Telemetry::failed($context, $e);

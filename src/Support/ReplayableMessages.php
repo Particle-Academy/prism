@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Support;
 
+use Prism\Prism\ValueObjects\ToolResult;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -29,7 +30,7 @@ class ReplayableMessages
      * @param  Message[]  $messages
      * @return Message[]
      */
-    public static function of(array $messages): array
+    public static function of(array $messages, ?CacheMarkLedger $ledger = null): array
     {
         $answered = [];
 
@@ -41,7 +42,7 @@ class ReplayableMessages
                     $answered[$toolResult->toolCallId] = true;
                 }
 
-                $toolResults = array_map(ToolOutputMarks::fromResult(...), $message->toolResults);
+                $toolResults = array_map(fn (ToolResult $toolResult): ToolResult => ToolOutputMarks::fromResult($toolResult, $ledger), $message->toolResults);
 
                 if ($toolResults !== $message->toolResults) {
                     $messages[$index] = $message->withToolResults($toolResults);

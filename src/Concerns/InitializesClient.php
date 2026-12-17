@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Concerns;
 
+use Prism\Prism\Support\CacheMarkLedger;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Streaming\StreamDeadline;
@@ -21,6 +22,8 @@ trait InitializesClient
             ->withResponseMiddleware(fn (ResponseInterface $response): ResponseInterface => $response)
             ->withMiddleware(SameOriginRedirects::middleware())
             ->withMiddleware(StreamDeadline::middleware())
+            // Hands each request's dropped cache marks to the call's hook before it goes out.
+            ->withMiddleware(CacheMarkLedger::middleware())
             // Recorded so the stream deadline can tell a caller's timeout from this default.
             ->withOptions([StreamDeadline::DEFAULT_TIMEOUT_OPTION => $timeout])
             ->timeout($timeout)

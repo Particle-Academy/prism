@@ -57,15 +57,11 @@ class PendingRequest
     {
         $request = $this->toRequest();
 
-        // Before anything is sent: every mark this send's tool output drops.
-        if ($request->cacheMarksReport() instanceof \Closure) {
-            $request->reportCacheMarks($request->droppedCacheMarks());
-        }
-
         $context = Telemetry::start(TelemetryOperation::Structured, $this->providerKey(), $request->model(), $request, $this->telemetryUserId, $this->telemetrySessionId);
 
         try {
-            $response = $this->provider->structured($request);
+            // Every request the call sends reports what it dropped first.
+            $response = $request->whileSending(fn (): Response => $this->provider->structured($request));
 
             Telemetry::completed($context, $response, $response->finishReason, $response->usage);
 
