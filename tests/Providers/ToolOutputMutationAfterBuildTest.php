@@ -8,6 +8,7 @@ use ArrayObject;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\PrismManager;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -62,7 +63,7 @@ function mutationProviders(): array
  *
  * @return list<string> the bodies that carried the tool output
  */
-function sendAfterMutating(string $provider, string $type): array
+function sendAfterMutating(string $provider, string $type, string $via = 'request'): array
 {
     $held = (object) ['type' => 'text', 'text' => MUTATION_TOOL_NEEDLE.' object'];
     $bag = new ArrayObject(['type' => 'text', 'text' => MUTATION_TOOL_NEEDLE.' arrayobject']);
@@ -86,7 +87,10 @@ function sendAfterMutating(string $provider, string $type): array
         default => Prism::text()->using($provider, 'test-model'),
     };
     $pending->withMessages($messages);
-    $pending->toRequest();
+    // The Request object a provider is handed. Sent as it is ('request', as a
+    // tool loop hands the same request to every step), or rebuilt by the
+    // builder at send time ('builder').
+    $request = $pending->toRequest();
 
     // After build: marks into every object and reference the caller holds.
     $mark = ['type' => 'ephemeral', 'ttl' => '1h'];
@@ -101,11 +105,20 @@ function sendAfterMutating(string $provider, string $type): array
     $before = count(Http::recorded());
 
     try {
-        match ($type) {
-            'stream' => iterator_to_array($pending->asStream(), false),
-            'structured' => $pending->asStructured(),
-            default => $pending->asText(),
-        };
+        if ($via === 'builder') {
+            match ($type) {
+                'stream' => iterator_to_array($pending->asStream(), false),
+                'structured' => $pending->asStructured(),
+                default => $pending->asText(),
+            };
+        } else {
+            $sender = app(PrismManager::class)->resolve($provider);
+            match ($type) {
+                'stream' => iterator_to_array($sender->stream($request), false),
+                'structured' => $sender->structured($request),
+                default => $sender->text($request),
+            };
+        }
     } catch (Throwable) {
         // The fake answers 500; only the request body matters.
     }
@@ -147,11 +160,11 @@ function toolOutputMarksOnTheWire(mixed $node, string $path = '$'): array
     return $found;
 }
 
-it('sends no tool-output mark added after the request was built, on any provider or request type', function (string $type): void {
+it('sends no tool-output mark added after the request was built, on any provider or request type', function (string $type, string $via): void {
     $sent = [];
 
     foreach (mutationProviders() as $provider) {
-        $bodies = sendAfterMutating($provider, $type);
+        $bodies = sendAfterMutating($provider, $type, $via);
 
         foreach ($bodies as $body) {
             $decoded = json_decode($body, true);
@@ -168,10 +181,10 @@ it('sends no tool-output mark added after the request was built, on any provider
     // Text reaches every provider with a tool-output path; stream and
     // structured reach most. A path that stops sending must be looked at.
     expect(count($sent))->toBeGreaterThanOrEqual($type === 'text' ? count(mutationProviders()) : 10);
-})->with(['text', 'stream', 'structured']);
+})->with(['text', 'stream', 'structured'])->with(['request', 'builder']);
 
-it('keeps the caller\'s own Anthropic mark on its user message while stripping marks added to tool output after build', function (string $type): void {
-    $bodies = sendAfterMutating('anthropic', $type);
+it('keeps the caller\'s own Anthropic mark on its user message while stripping marks added to tool output after build', function (string $type, string $via): void {
+    $bodies = sendAfterMutating('anthropic', $type, $via);
 
     expect($bodies)->toHaveCount(1);
     $body = json_decode($bodies[0], true);
@@ -181,7 +194,7 @@ it('keeps the caller\'s own Anthropic mark on its user message while stripping m
         ->and($userBlock['cache_control'])->toBe(['type' => 'ephemeral'])
         ->and(toolOutputMarksOnTheWire($body))->toBe([])
         ->and(substr_count($bodies[0], MUTATION_TOOL_NEEDLE))->toBe(5);
-})->with(['text', 'stream', 'structured']);
+})->with(['text', 'stream', 'structured'])->with(['request', 'builder']);
 
 /** Every string on the wire, at any depth. */
 function wireStrings(mixed $node): array
