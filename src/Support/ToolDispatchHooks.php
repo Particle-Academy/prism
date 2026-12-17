@@ -24,7 +24,9 @@ use WeakReference;
  * refuses rather than guess. When a tool is held by no live request (the
  * provider cloned or rebuilt it) and any live request carries a hook, it
  * refuses too: the call cannot be traced, so it may be one a hook must see.
- * With no hook anywhere, such a call runs as it always did. Nothing outlives the requests that put it here, so
+ * When every live holder has no hook while a hook is live elsewhere (a
+ * provider that rebuilt the tools into a request of its own), it refuses for
+ * the same reason. With no hook anywhere, such a call runs as it always did. Nothing outlives the requests that put it here, so
  * one request's hook never reaches a later one under a long-lived worker.
  *
  * Removed with the array form in 0.159.0.
@@ -124,10 +126,17 @@ class ToolDispatchHooks
         // the hook that should see this call cannot be ruled out either.
         $hooklessOnly = $agreed !== [] && array_keys($agreed) === ['none'];
 
-        if (($unattributed || $hooklessOnly) && static::hookIsLive()) {
+        if ($unattributed && static::hookIsLive()) {
             throw PrismException::coded(
                 'unattributed_tool_dispatch_hook',
                 'A beforeToolDispatch hook is registered, and these tools are not the instances any live request holds (a provider that clones or rebuilds its tools), so the deprecated tools-array form of CallsTools cannot apply it. Pass the request instead: callTools($request, $toolCalls).',
+            );
+        }
+
+        if ($hooklessOnly && static::hookIsLive()) {
+            throw PrismException::coded(
+                'unattributed_tool_dispatch_hook',
+                'A beforeToolDispatch hook is registered, and these tools are held only by requests with no beforeToolDispatch hook (a provider that rebuilds its tools into a request of its own), so the deprecated tools-array form of CallsTools cannot tell whether the hook applies. Attach the hook to that request, or pass the request instead: callTools($request, $toolCalls).',
             );
         }
 

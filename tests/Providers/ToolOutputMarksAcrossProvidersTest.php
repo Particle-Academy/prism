@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Tests\Providers;
 
+use ArrayObject;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\PrismManager;
 use Prism\Prism\Providers\Provider as BaseProvider;
@@ -293,3 +295,60 @@ it('reports a tool result\'s marks once, however often the conversation is read,
     expect($toolResult->result)->toBe($output)
         ->and($request->messages()[0]->toolResults[0]->result[0])->not->toHaveKey('cache_control');
 });
+
+/** A chain $depth deep where every level holds the next one twice, objects and ArrayObjects in turn. */
+function sharedToolOutputDag(int $depth): object
+{
+    $node = (object) ['leaf' => true, 'cache_control' => ['type' => 'ephemeral']];
+
+    for ($level = 0; $level < $depth; $level++) {
+        $node = $level % 2 === 1 ? new ArrayObject(['a' => $node, 'b' => $node]) : (object) ['a' => $node, 'b' => $node];
+    }
+
+    return $node;
+}
+
+function sendSharedDag(string $provider, string $mode, int $depth): ?Throwable
+{
+    $pending = Prism::text()->using($provider, 'test-model')->withMessages([
+        new UserMessage('q'),
+        new AssistantMessage('', [new ToolCall('call_1', 'search', ['q' => 'x'], 'call_1')]),
+        new ToolResultMessage([new ToolResult('call_1', 'search', ['q' => 'x'], ['root' => sharedToolOutputDag($depth)], 'call_1')]),
+    ]);
+
+    try {
+        if ($mode === 'stream') {
+            foreach ($pending->asStream() as $ignored) {
+                // Drain.
+            }
+        } else {
+            $pending->asText();
+        }
+    } catch (Throwable $e) {
+        return $e;
+    }
+
+    return null;
+}
+
+it('refuses a shared-object DAG 30 levels deep before sending, in bounded time', function (string $provider, string $mode): void {
+    Http::fake(['*' => Http::response(['error' => 'probe'], 500)]);
+    $start = microtime(true);
+
+    $error = sendSharedDag($provider, $mode, 30);
+
+    expect($error)->toBeInstanceOf(PrismException::class)
+        ->and($error->errorCode())->toBe('invalid_tool_output')
+        ->and(microtime(true) - $start)->toBeLessThan(5.0);
+    Http::assertNothingSent();
+})->with(['anthropic', 'openai', 'gemini', 'mistral', 'openrouter'])->with(['text', 'stream']);
+
+it('sends a small shared-object DAG whole, with no mark, on the providers', function (string $provider, string $mode): void {
+    Http::fake(['*' => Http::response(['error' => 'probe'], 500)]);
+
+    sendSharedDag($provider, $mode, 8);
+
+    $body = (string) Http::recorded()->first()[0]->body();
+    expect(substr_count($body, 'leaf'))->toBe(256)
+        ->and(substr_count($body, 'cache_control'))->toBe(0);
+})->with(['anthropic', 'openai', 'gemini', 'mistral', 'openrouter'])->with(['text', 'stream']);

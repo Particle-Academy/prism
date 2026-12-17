@@ -967,7 +967,7 @@ it('writes no line break from a tool call id into the log', function (): void {
     ])->asText();
 
     Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message): bool => ! str_contains($message, "\n")
-        && str_contains($message, '"call_1\nFAKE LOG LINE"'));
+        && str_contains($message, '"call_1\u000aFAKE LOG LINE"'));
 });
 
 enum ToolOutputBackedProbe: string
@@ -1011,7 +1011,7 @@ it('refuses tool output JSON cannot send, before anything is sent', function (ar
     fakeAnthropicOk();
 
     expect(fn (): mixed => sendWithToolOutput($output))
-        ->toThrow(fn (PrismException $e): bool => $e->errorCode() === 'invalid_tool_output');
+        ->toThrow(fn (PrismException $e) => expect($e->errorCode())->toBe('invalid_tool_output'));
 
     Http::assertNothingSent();
 })->with([
@@ -1049,7 +1049,7 @@ it('refuses tool output nested past the cap with the coded error, never a bare e
     fakeAnthropicOk();
 
     expect(fn (): mixed => sendWithToolOutput(toolOutputNestedTo($levels)))
-        ->toThrow(fn (PrismException $e): bool => $e->errorCode() === 'invalid_tool_output');
+        ->toThrow(fn (PrismException $e) => expect($e->errorCode())->toBe('invalid_tool_output'));
 
     Http::assertNothingSent();
 })->with([481, 505, 511, 600]);
@@ -1078,3 +1078,29 @@ it('reports a stored turn\'s replayed server tool marks once, however many steps
     Http::assertSentCount(3);
     expect($lines)->toBe(1);
 })->with(['content_blocks', 'provider_tool_results']);
+
+it('reports a stored turn\'s replayed server tool marks once when the turn is rebuilt for a malformed answered call', function (): void {
+    fakeAnthropicOk();
+    $lines = 0;
+    Log::listen(function (MessageLogged $logged) use (&$lines): void {
+        $lines += str_contains($logged->message, 'tool_output cache breakpoint(s) from "web_search_tool_result" "srvtoolu_1"') ? 1 : 0;
+    });
+    $call = ['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => ['query' => 'x']];
+    // The answered call's arguments are not JSON, so every read of the
+    // conversation rebuilds this turn without them: a new object each step.
+    $stored = new AssistantMessage(
+        'found it',
+        [new ToolCall('toolu_9', 'lookup', '{not json')],
+        additionalContent: ['content_blocks' => [$call, markedServerToolResult(2), ['type' => 'text', 'text' => 'found it']]],
+    );
+    $answer = new ToolResultMessage([new ToolResult('toolu_9', 'lookup', [], 'ok')]);
+
+    foreach ([1, 2, 3] as $step) {
+        Prism::text()->using('anthropic', BUDGET_MODEL)
+            ->withMessages([new UserMessage('q'), $stored, $answer, new UserMessage("step {$step}")])
+            ->asText();
+    }
+
+    Http::assertSentCount(3);
+    expect($lines)->toBe(1);
+});

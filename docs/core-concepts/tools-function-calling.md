@@ -624,7 +624,9 @@ Tool output is data, so it never places a prompt-cache breakpoint. When a `ToolR
 
 Your `ToolResult` keeps its marks; Prism sends a copy without them. It reads the output when the request is sent, so a mark added after `withMessages()` is removed too. A tool that returns a string is sent as that string.
 
-Objects in the output are sent the way `json_encode` sends them: a backed enum as its value, a date or an `ArrayObject` as `json_encode` writes it. Output that JSON cannot send fails before anything is sent, with the error code `invalid_tool_output`. That covers an enum with no value, output that refers to itself, and output nested more than 480 levels deep.
+Objects in the output are sent the way `json_encode` sends them: a backed enum as its value, a date or an `ArrayObject` as `json_encode` writes it. An object that appears in several places is read once each time the request is sent, and every place gets the same copy. Output that JSON cannot send fails before anything is sent, with the error code `invalid_tool_output`. That covers an enum with no value, `INF` or `NAN`, output that refers to itself, output nested more than 480 levels deep, and output that would be more than a million JSON values, which only happens when the same objects or arrays appear in it many times over.
+
+When the output holds objects, `cache_control` marks or PHP references, the tool results in `$response->steps` and `$response->messages` hold the copy Prism sent, not your objects: objects become `stdClass` or arrays, a top-level associative array left empty by removing a mark becomes `[]`, and a subclass of `ToolResult` or `ToolResultMessage` comes back as the base class. Output that is only arrays, strings and numbers is returned as it was.
 
 To cache up to a tool result, put the mark on the message with `cacheType`. Prism keeps it:
 

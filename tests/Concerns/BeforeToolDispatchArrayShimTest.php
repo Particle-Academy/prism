@@ -326,7 +326,9 @@ it('refuses a cloned-tools call while a hooked request is live, and runs nothing
             ->asText();
         $this->fail('expected a refusal');
     } catch (PrismException $e) {
-        expect($e->errorCode())->toBe('unattributed_tool_dispatch_hook');
+        expect($e->errorCode())->toBe('unattributed_tool_dispatch_hook')
+            ->and($e->getMessage())->toContain('not the instances any live request holds');
+        expect($e->getMessage())->not->toContain('held only by requests with no beforeToolDispatch hook');
     }
 
     expect($ran)->toBe(0)
@@ -428,7 +430,7 @@ it('refuses a cloned-tools call while the only live hook is on a cloned request'
     gc_collect_cycles();
 
     expect(fn (): mixed => @(new LegacyArrayFormProvider)->text($clone))
-        ->toThrow(fn (PrismException $e): bool => $e->errorCode() === 'unattributed_tool_dispatch_hook');
+        ->toThrow(fn (PrismException $e) => expect($e->errorCode())->toBe('unattributed_tool_dispatch_hook'));
     expect($ran)->toBe(0);
 });
 
@@ -441,7 +443,7 @@ it('counts a hooked request that holds no tools as a live hook', function (): vo
         ->withTools([arrayShimTool($ran)])
         ->withPrompt('clean up')
         ->asText())
-        ->toThrow(fn (PrismException $e): bool => $e->errorCode() === 'unattributed_tool_dispatch_hook');
+        ->toThrow(fn (PrismException $e) => expect($e->errorCode())->toBe('unattributed_tool_dispatch_hook'));
     expect($ran)->toBe(0);
     unset($hookedWithoutTools);
 });
@@ -460,7 +462,12 @@ it('refuses when a provider rebuilds the tools into a hookless request of its ow
         })
         ->withPrompt('clean up')
         ->asText())
-        ->toThrow(fn (PrismException $e): bool => $e->errorCode() === 'unattributed_tool_dispatch_hook');
+        ->toThrow(function (PrismException $e): void {
+            // The message names this cause, not the untraceable-tools one.
+            expect($e->errorCode())->toBe('unattributed_tool_dispatch_hook')
+                ->and($e->getMessage())->toContain('held only by requests with no beforeToolDispatch hook');
+            expect($e->getMessage())->not->toContain('not the instances any live request holds');
+        });
 
     expect($ran)->toBe(0)
         ->and($asked)->toBe(0);

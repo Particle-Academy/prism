@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Support;
 
+use ArrayIterator;
+use ArrayObject;
 use BackedEnum;
 use Illuminate\Support\Facades\Log;
 use JsonException;
@@ -11,6 +13,8 @@ use JsonSerializable;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\ValueObjects\ToolResult;
 use ReflectionClass;
+use ReflectionReference;
+use SplObjectStorage;
 use stdClass;
 use UnitEnum;
 use WeakMap;
@@ -37,11 +41,56 @@ class ToolOutputMarks
     public const MAX_DEPTH = 480;
 
     /**
+     * How many values (arrays, objects and scalars, a shared one counted once
+     * per place) tool output may hold as JSON; more is refused before
+     * anything is sent. Far beyond any context window, so only output that
+     * repeats the same nodes many times over reaches it.
+     */
+    public const MAX_NODES = 1_000_000;
+
+    /**
+     * Codepoints the log line writes as a lowercase \uXXXX, spelled out here
+     * rather than left to json_encode: C0, DEL, C1 (with NEL and the 8-bit
+     * CSI), the Arabic letter mark, the LRM/RLM marks, the line and paragraph
+     * separators, the bidi embeddings and overrides, the bidi isolates and
+     * the byte order mark. The same set as the tool-call id rules where they
+     * overlap; the TypeScript and Python ports spell the same list.
+     */
+    public const LOG_ESCAPED = '\x{0000}-\x{001F}\x{007F}-\x{009F}\x{061C}\x{200E}\x{200F}\x{2028}\x{2029}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{FEFF}';
+
+    /**
      * Tool results already reported, so a conversation read many times logs once.
      *
      * @var WeakMap<object, array<string, true>>|null
      */
     protected static ?WeakMap $reported = null;
+
+    /**
+     * Copies made for one read, mapped to the object they were made from, so
+     * a copy is reported as its original.
+     *
+     * @var WeakMap<object, object>|null
+     */
+    protected static ?WeakMap $origins = null;
+
+    /**
+     * Records that $copy stands for $original when marks are reported. Held
+     * weakly: nothing outlives the copy.
+     */
+    public static function derivedFrom(object $copy, object $original): void
+    {
+        if ($copy === $original) {
+            return;
+        }
+
+        if (! static::$origins instanceof WeakMap) {
+            /** @var WeakMap<object, object> $fresh */
+            $fresh = new WeakMap;
+            static::$origins = $fresh;
+        }
+
+        static::$origins[$copy] = $original;
+    }
 
     /**
      * The tool result as every provider reads it, from Request::messages():
@@ -62,9 +111,10 @@ class ToolOutputMarks
         $output = self::strip($toolResult->result, $removed, $sawObject);
 
         // Plain arrays and scalars run no code when encoded, so they are
-        // returned as they are. Output holding an object is always the
-        // resolved copy: an object read again later (jsonSerialize, an
-        // ArrayAccess) could answer differently from what was checked here.
+        // returned as they are. Output holding an object or a PHP reference
+        // is always the resolved copy: an object read again later
+        // (jsonSerialize, an ArrayAccess) could answer differently from what
+        // was checked here, and a reference can be written after it.
         if ($removed === 0 && ! $sawObject) {
             return $toolResult;
         }
@@ -105,21 +155,31 @@ class ToolOutputMarks
 
     /**
      * $value as JSON would send it, with every `cache_control` key removed at
-     * any depth, and the number removed added to $removed.
+     * any depth, and the number removed added to $removed. $sawObject is set
+     * when the output holds an object or a PHP reference.
      *
      * Objects are read the way json_encode reads them (JsonSerializable first,
-     * a backed enum as its value, a built-in class through json_encode itself,
-     * otherwise public properties) and rebuilt as plain objects, so a mark
-     * inside one is found too and `{}` stays `{}`. The result is rebuilt by
-     * value: nothing the caller holds is changed, even through a PHP
-     * reference. The walk is iterative and stops at MAX_DEPTH,
-     * which also ends any cycle, with a refusal before anything is sent.
+     * a backed enum as its value, an ArrayObject or ArrayIterator as its
+     * storage, another built-in class through json_encode itself, otherwise
+     * public properties) and rebuilt as plain objects, so a mark inside one is
+     * found too and `{}` stays `{}`. An object met more than once is resolved
+     * once per call and every place gets that copy; its marks count once per
+     * place. The result is rebuilt by value: nothing the caller holds is
+     * changed, even through a PHP reference. The walk is iterative and stops at
+     * MAX_DEPTH, which also ends any cycle, and at MAX_NODES, with a refusal
+     * before anything is sent.
      *
      * @throws PrismException with code invalid_tool_output
      */
     public static function strip(mixed $value, int &$removed, bool &$sawObject = false): mixed
     {
         $sawObject = $sawObject || is_object($value);
+        // One read of the output: an object referenced from several places is
+        // resolved once, and every reference gets that same stripped copy. A
+        // fresh memo per call, so nothing read here is carried into the next read.
+        $memo = new SplObjectStorage;
+        // Values JSON would write, counting a shared node once per place.
+        $nodes = 1;
         [$kind, $payload] = self::jsonNode($value);
 
         if ($kind === 'scalar') {
@@ -128,9 +188,9 @@ class ToolOutputMarks
 
         // The frame being built is a local; $parents holds the frames above it.
         // Every level is a fresh copy, so nothing the caller holds is written.
-        /** @var array{kind: string, items: array<array-key, mixed>, keys: list<array-key>, next: int, out: array<array-key, mixed>, key: array-key|null} $frame */
-        $frame = ['kind' => $kind, 'items' => $payload, 'keys' => array_keys($payload), 'next' => 0, 'out' => [], 'key' => null];
-        /** @var list<array{kind: string, items: array<array-key, mixed>, keys: list<array-key>, next: int, out: array<array-key, mixed>, key: array-key|null}> $parents */
+        /** @var array{kind: string, items: array<array-key, mixed>, keys: list<array-key>, next: int, out: array<array-key, mixed>, key: array-key|null, source: object|null, removed: int, nodes: int} $frame */
+        $frame = ['kind' => $kind, 'items' => $payload, 'keys' => array_keys($payload), 'next' => 0, 'out' => [], 'key' => null, 'source' => is_object($value) ? $value : null, 'removed' => $removed, 'nodes' => $nodes];
+        /** @var list<array{kind: string, items: array<array-key, mixed>, keys: list<array-key>, next: int, out: array<array-key, mixed>, key: array-key|null, source: object|null, removed: int, nodes: int}> $parents */
         $parents = [];
 
         while (true) {
@@ -144,11 +204,30 @@ class ToolOutputMarks
                     continue;
                 }
 
-                $sawObject = $sawObject || is_object($frame['items'][$key]);
-                [$childKind, $childPayload] = self::jsonNode($frame['items'][$key]);
+                // A PHP reference lets code outside this read change the
+                // value after it: output holding one is always the copy.
+                $sawObject = $sawObject || is_object($frame['items'][$key]) || ReflectionReference::fromArrayElement($frame['items'], $key) instanceof ReflectionReference;
+                $child = $frame['items'][$key];
+
+                if (is_object($child) && $memo->offsetExists($child)) {
+                    /** @var array{0: mixed, 1: int, 2: int} $resolved */
+                    $resolved = $memo[$child];
+                    $frame['out'][$key] = $resolved[0];
+                    $removed += $resolved[1];
+                    $nodes = self::counted($nodes + $resolved[2]);
+
+                    continue;
+                }
+
+                $nodes = self::counted($nodes + 1);
+                [$childKind, $childPayload] = self::jsonNode($child);
 
                 if ($childKind === 'scalar') {
                     $frame['out'][$key] = $childPayload;
+
+                    if (is_object($child)) {
+                        $memo[$child] = [$childPayload, 0, 1];
+                    }
 
                     continue;
                 }
@@ -161,7 +240,7 @@ class ToolOutputMarks
                 }
 
                 $parents[] = $frame;
-                $frame = ['kind' => $childKind, 'items' => $childPayload, 'keys' => array_keys($childPayload), 'next' => 0, 'out' => [], 'key' => $key];
+                $frame = ['kind' => $childKind, 'items' => $childPayload, 'keys' => array_keys($childPayload), 'next' => 0, 'out' => [], 'key' => $key, 'source' => is_object($child) ? $child : null, 'removed' => $removed, 'nodes' => $nodes];
 
                 continue;
             }
@@ -170,6 +249,11 @@ class ToolOutputMarks
             // turn what is left into a JSON list.
             $isObject = $frame['kind'] === 'object' || (! array_is_list($frame['items']) && array_is_list($frame['out']));
             $built = $isObject ? (object) $frame['out'] : $frame['out'];
+
+            if ($frame['source'] !== null) {
+                $memo[$frame['source']] = [$built, $removed - $frame['removed'], $nodes - $frame['nodes'] + 1];
+            }
+
             $parent = array_pop($parents);
 
             if ($parent === null) {
@@ -182,10 +266,29 @@ class ToolOutputMarks
     }
 
     /**
+     * $nodes, refused past MAX_NODES: output small in memory can be huge as
+     * JSON when it holds the same node many times over.
+     *
+     * @throws PrismException with code invalid_tool_output
+     */
+    protected static function counted(int $nodes): int
+    {
+        if ($nodes > self::MAX_NODES) {
+            throw PrismException::coded('invalid_tool_output', sprintf(
+                'Prism: tool output would be more than %d JSON values, so it cannot be sent.',
+                self::MAX_NODES,
+            ));
+        }
+
+        return $nodes;
+    }
+
+    /**
      * One line per tool result, on the same channel as the marks the
      * Anthropic breakpoint budget drops, with the kind `tool_output`. The type
-     * and id come from the model or the tool, so they are written
-     * JSON-escaped: no line break or control character reaches the log.
+     * and id come from the model or the tool, so each is written as a JSON
+     * string by quote(): no line break, control character, bidi control or
+     * byte order mark from them reaches the log as itself.
      */
     public static function report(string $type, string $toolUseId, int $removed): void
     {
@@ -193,15 +296,51 @@ class ToolOutputMarks
             return;
         }
 
-        $escape = fn (string $value): string => (string) json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
-
         Log::warning(sprintf(
             'Prism: dropped %d %s cache breakpoint(s) from %s %s (tool output is data and never places a breakpoint).',
             $removed,
             self::KIND,
-            $escape($type),
-            $escape($toolUseId),
+            self::quote($type),
+            self::quote($toolUseId),
         ));
+    }
+
+    /**
+     * $value as a JSON string for the log line: invalid UTF-8 replaced with
+     * U+FFFD, `"` and the backslash escaped, every LOG_ESCAPED codepoint
+     * written as a lowercase \uXXXX, and everything else (slashes, other
+     * Unicode) left as it is.
+     */
+    public static function quote(string $value): string
+    {
+        // json_encode is used only to replace invalid UTF-8, the same way
+        // on every PHP; the escaping below does not depend on it.
+        $valid = json_decode((string) json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
+        $valid = is_string($valid) ? $valid : '';
+
+        $escaped = preg_replace_callback(
+            '/["\x5C]|['.self::LOG_ESCAPED.']/u',
+            fn (array $match): string => match ($match[0]) {
+                '"' => '\"',
+                '\\' => '\\\\',
+                default => sprintf('\u%04x', self::codepoint($match[0])),
+            },
+            $valid,
+        );
+
+        return '"'.$escaped.'"';
+    }
+
+    /** The codepoint of one UTF-8 character of up to three bytes. */
+    protected static function codepoint(string $character): int
+    {
+        $bytes = array_values((array) unpack('C*', $character));
+
+        return match (count($bytes)) {
+            1 => (int) $bytes[0],
+            2 => (((int) $bytes[0] & 0x1F) << 6) | ((int) $bytes[1] & 0x3F),
+            default => (((int) $bytes[0] & 0x0F) << 12) | (((int) $bytes[1] & 0x3F) << 6) | ((int) $bytes[2] & 0x3F),
+        };
     }
 
     /**
@@ -219,6 +358,12 @@ class ToolOutputMarks
             /** @var WeakMap<object, array<string, true>> $fresh */
             $fresh = new WeakMap;
             static::$reported = $fresh;
+        }
+
+        // A copy made for one read (a stored turn rebuilt on every step)
+        // reports as the message it was made from.
+        while (static::$origins instanceof WeakMap && isset(static::$origins[$owner])) {
+            $owner = static::$origins[$owner];
         }
 
         $place = $type."\0".$toolUseId;
@@ -260,6 +405,10 @@ class ToolOutputMarks
             return ['array', $value];
         }
 
+        if (is_float($value) && ! is_finite($value)) {
+            throw PrismException::coded('invalid_tool_output', 'Prism: tool output holds INF or NAN, which JSON cannot send.');
+        }
+
         if (! is_object($value)) {
             return ['scalar', $value];
         }
@@ -276,6 +425,17 @@ class ToolOutputMarks
             return ['object', get_object_vars($value)];
         }
 
+        // An ArrayObject or ArrayIterator over an array is its storage, as a
+        // JSON object. Read here rather than through json_encode, which would
+        // expand everything below it at once, past the memo and the count.
+        if (($value instanceof ArrayObject || $value instanceof ArrayIterator) && ($value->getFlags() & ArrayObject::STD_PROP_LIST) === 0) {
+            $storage = $value->getArrayCopy();
+
+            if (! self::hasMangledKey($storage)) {
+                return ['object', $storage];
+            }
+        }
+
         // A built-in class (a date, an ArrayObject, ...) serialises in its
         // own way: ask json_encode for exactly that, then walk the plain data.
         try {
@@ -285,6 +445,24 @@ class ToolOutputMarks
         }
 
         return is_object($plain) ? ['object', get_object_vars($plain)] : (is_array($plain) ? ['array', $plain] : ['scalar', $plain]);
+    }
+
+    /**
+     * Whether an ArrayObject's storage holds a protected or private property
+     * of a wrapped object, which json_encode would leave out: such a value
+     * is read through json_encode instead.
+     *
+     * @param  array<array-key, mixed>  $storage
+     */
+    protected static function hasMangledKey(array $storage): bool
+    {
+        foreach (array_keys($storage) as $key) {
+            if (is_string($key) && str_starts_with($key, "\0")) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

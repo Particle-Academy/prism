@@ -65,6 +65,8 @@ class ReplayableMessages
 
             if ($toolCalls !== $message->toolCalls) {
                 $messages[$index] = $message->withToolCalls($toolCalls);
+                // Rebuilt on every read: report its replayed marks as the stored turn's.
+                ToolOutputMarks::derivedFrom($messages[$index], $message);
             }
         }
 
