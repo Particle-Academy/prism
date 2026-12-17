@@ -1008,3 +1008,61 @@ it('runs no tool of a provider step whose calls share an id, gated or not', func
         ->and($ran)->toBe([])
         ->and(Http::recorded())->toHaveCount(1);
 })->with(['ungated' => false, 'gated' => true]);
+
+/*
+ * A resume the provider would refuse runs nothing: its request-wide checks
+ * (an id repeated anywhere in the request, stored content) run before any
+ * approved tool executes, so a retry of the same resume runs nothing either.
+ */
+
+/**
+ * @return list<mixed>
+ */
+function g392ResumeRepeatingAnEarlierId(string $provider): array
+{
+    $first = $provider === 'openai'
+        ? new ToolCall('fc_1', 'free_x', ['token' => 't0'], 'call_1')
+        : new ToolCall('toolu_1', 'free_x', ['token' => 't0']);
+    $gated = $provider === 'openai'
+        ? new ToolCall('fc_2', 'gate_x', ['token' => 'n1'], 'call_1')
+        : new ToolCall('toolu_1', 'gate_x', ['token' => 'n1']);
+
+    return [
+        new UserMessage('Do the things'),
+        new AssistantMessage('', [$first]),
+        new ToolResultMessage([new ToolResult($first->id, 'free_x', ['token' => 't0'], 'ran:t0', $first->resultId)]),
+        new UserMessage('And the gated one'),
+        new AssistantMessage('', [$gated], [], [new ToolApprovalRequest('apr_n1', $gated->id, ToolApprovalRequest::ARGUMENTS_AS_SENT)]),
+        new ToolResultMessage([], [new ToolApprovalResponse('apr_n1', true)]),
+    ];
+}
+
+it('runs no approved tool of a resume the provider refuses, and a retry runs none either', function (string $provider, string $path): void {
+    Http::fake(['*' => Http::response(g392ResponsesText('Done.'))]);
+    $ran = [];
+
+    $send = function () use ($provider, $path, &$ran): ?string {
+        $pending = $path === 'structured'
+            ? Prism::structured()->using($provider, 'test-model')->withSchema(g392Schema())
+            : Prism::text()->using($provider, 'test-model');
+        $pending->withTools(g392SharedIdTools($ran))->withMaxSteps(3)->withMessages(g392ResumeRepeatingAnEarlierId($provider));
+
+        try {
+            match ($path) {
+                'stream' => iterator_to_array($pending->asStream(), false),
+                'structured' => $pending->asStructured(),
+                default => $pending->asText(),
+            };
+        } catch (PrismException $e) {
+            return $e->code();
+        }
+
+        return null;
+    };
+
+    expect($send())->toBe('duplicate_tool_call_id')
+        ->and($ran)->toBe([])
+        ->and($send())->toBe('duplicate_tool_call_id')
+        ->and($ran)->toBe([])
+        ->and(Http::recorded())->toHaveCount(0);
+})->with(['openai', 'anthropic'])->with(['text', 'structured', 'stream']);
