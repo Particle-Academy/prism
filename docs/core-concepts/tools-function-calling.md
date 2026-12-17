@@ -834,6 +834,8 @@ $response = Prism::text()
 
 Each provider offers different built-in capabilities. Check the provider-specific documentation for detailed information about available tools, configuration options, and usage examples.
 
+Provider tools are sent on Anthropic, OpenAI (Responses), Gemini and Vertex. On any other provider, and on OpenAI with the Chat Completions format, a request with provider tools fails before anything is sent, with the error code `provider_tools_unsupported`.
+
 ### ProviderTool Object
 
 The `ProviderTool` class accepts three parameters:
@@ -848,7 +850,7 @@ new ProviderTool(
 
 - **type**: The provider-specific tool identifier (required)
 - **name**: Optional custom name for the tool
-- **options**: Additional provider-specific configuration options
+- **options**: Additional provider-specific configuration options. They cannot set the keys the tool's own fields set: `type` and `name` on Anthropic, `type` on OpenAI. Such an option fails before anything is sent, with the error code `reserved_provider_tool_option`.
 
 ### Combining Provider Tools and Custom Tools
 
