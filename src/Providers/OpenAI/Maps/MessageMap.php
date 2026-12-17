@@ -6,6 +6,7 @@ namespace Prism\Prism\Providers\OpenAI\Maps;
 
 use Exception;
 use Prism\Prism\Contracts\Message;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
 use Prism\Prism\Support\StoredContentTypes;
 use Prism\Prism\Support\ToolCallIds;
@@ -18,11 +19,15 @@ use Prism\Prism\ValueObjects\Messages\SystemMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
 use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\ToolResult;
 
 class MessageMap
 {
     /** @var array<int, mixed> */
     protected array $mappedMessages = [];
+
+    /** @var array<string, string> each call's call_id, by the call's id */
+    protected array $callIds = [];
 
     /**
      * @param  array<int, Message>  $messages
@@ -82,11 +87,9 @@ class MessageMap
                 $output = is_array($output) ? ToolOutputMarks::encoded($output) : strval($output);
             }
 
-            ToolCallIds::assertSendable($toolResult->toolCallResultId);
-
             $this->mappedMessages[] = [
                 'type' => 'function_call_output',
-                'call_id' => $toolResult->toolCallResultId,
+                'call_id' => $this->resultCallId($toolResult),
                 'output' => $output,
             ];
         }
@@ -123,8 +126,52 @@ class MessageMap
         return array_map(fn (Document $document): array => (new DocumentMapper($document))->toPayload(), $documents);
     }
 
+    /**
+     * A call's call_id: its result id, else its own id. Never sent empty.
+     *
+     * @throws PrismException with code invalid_tool_call_id
+     */
+    protected function callId(ToolCall $toolCall): string
+    {
+        $callId = $toolCall->resultId !== null && $toolCall->resultId !== '' ? $toolCall->resultId : $toolCall->id;
+        ToolCallIds::assertSendable($callId);
+
+        if ($callId === '') {
+            throw PrismException::coded('invalid_tool_call_id', ToolCallIds::MESSAGE);
+        }
+
+        return $this->callIds[$toolCall->id] = $callId;
+    }
+
+    /**
+     * A result's call_id: its own result id, else its call's call_id, else
+     * the id of the call it names. Never sent empty.
+     *
+     * @throws PrismException with code invalid_tool_call_id
+     */
+    protected function resultCallId(ToolResult $toolResult): string
+    {
+        $callId = $toolResult->toolCallResultId !== null && $toolResult->toolCallResultId !== ''
+            ? $toolResult->toolCallResultId
+            : ($this->callIds[$toolResult->toolCallId] ?? $toolResult->toolCallId);
+        ToolCallIds::assertSendable($callId);
+
+        if ($callId === '') {
+            throw PrismException::coded('invalid_tool_call_id', ToolCallIds::MESSAGE);
+        }
+
+        return $callId;
+    }
+
     protected function mapAssistantMessage(AssistantMessage $message): void
     {
+        // Every call's call_id, whichever path sends it, for its results.
+        foreach ($message->toolCalls as $toolCall) {
+            if ($toolCall->id !== '' && ($toolCall->resultId ?? '') !== '') {
+                $this->callIds[$toolCall->id] = $toolCall->resultId;
+            }
+        }
+
         $outputItems = $message->additionalContent['output_items'] ?? null;
 
         if (is_array($outputItems) && $outputItems !== []) {
@@ -152,11 +199,10 @@ class MessageMap
 
                 foreach ($toolCalls as $toolCall) {
                     ToolCallIds::assertSendable($toolCall->id);
-                    ToolCallIds::assertSendable($toolCall->resultId);
 
                     $this->mappedMessages[] = [
                         'id' => $toolCall->id,
-                        'call_id' => $toolCall->resultId,
+                        'call_id' => $this->callId($toolCall),
                         'type' => 'function_call',
                         'name' => $toolCall->name,
                         'arguments' => $toolCall->argumentsAsJson(),
