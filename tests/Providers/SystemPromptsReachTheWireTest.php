@@ -77,3 +77,10 @@ it('sends every system prompt', function (string $label, string $mode): void {
     expect($body)->toContain('First rule: be brief.')
         ->and($body)->toContain('Second rule: answer in French.');
 })->with(systemPromptProviders())->with(['text', 'structured', 'stream']);
+
+it('sends Replicate the system prompts as input.system_prompt, one paragraph each, in every mode', function (string $mode): void {
+    sendWithSystemPrompts('replicate', $mode);
+
+    expect(Http::recorded()->first()[0]->data()['input']['system_prompt'] ?? null)
+        ->toBe("First rule: be brief.\n\nSecond rule: answer in French.");
+})->with(['text', 'structured', 'stream']);

@@ -35,6 +35,22 @@ class MessageMap
         return trim($prompt);
     }
 
+    /**
+     * The request's system prompts as Replicate's `system_prompt` input, one
+     * paragraph each, or null when there are none. Text, structured and
+     * stream send it the same way.
+     *
+     * @param  array<int, SystemMessage>  $systemPrompts
+     */
+    public static function systemPrompt(array $systemPrompts): ?string
+    {
+        if ($systemPrompts === []) {
+            return null;
+        }
+
+        return implode("\n\n", array_map(fn (SystemMessage $prompt): string => $prompt->content, $systemPrompts));
+    }
+
     protected static function mapSystemMessage(SystemMessage $message): string
     {
         return "System: {$message->content}\n\n";
