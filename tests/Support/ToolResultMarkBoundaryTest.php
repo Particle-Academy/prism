@@ -240,3 +240,43 @@ it('records nothing in the request when its payload is only projected', function
 
     expect(serialize($request))->toBe($before);
 });
+
+it('never treats a tool call block as a tool result, even with a tool_use_id', function (string $type): void {
+    $call = ['type' => $type, 'id' => 'toolu_9', 'tool_use_id' => 'toolu_8', 'name' => 's', 'input' => ['q' => 'a', 'cache_control' => BOUNDARY_MARK], 'cache_control' => BOUNDARY_MARK];
+
+    [$mapped, , $dropped] = boundaryMap(['content_blocks' => [$call]]);
+    $expected = $call;
+    unset($expected['cache_control']);
+
+    expect($mapped[1]['content'][0])->toBe($expected)
+        ->and($dropped)->toBe([]);
+})->with(['tool_use', 'server_tool_use', 'mcp_tool_use', 'odd_use']);
+
+it('reads tool output again on a second call, and sends and reports what it holds then', function (): void {
+    Http::fakeSequence()
+        ->push(['id' => 'msg_1', 'type' => 'message', 'role' => 'assistant', 'model' => 'claude-sonnet-5-5', 'content' => [['type' => 'text', 'text' => 'ok']], 'stop_reason' => 'end_turn', 'stop_sequence' => null, 'usage' => ['input_tokens' => 1, 'output_tokens' => 1]])
+        ->push(['id' => 'msg_2', 'type' => 'message', 'role' => 'assistant', 'model' => 'claude-sonnet-5-5', 'content' => [['type' => 'text', 'text' => 'ok']], 'stop_reason' => 'end_turn', 'stop_sequence' => null, 'usage' => ['input_tokens' => 1, 'output_tokens' => 1]]);
+
+    // A ToolResult is readonly; what it holds can still change between calls.
+    $box = new \stdClass;
+    $box->v = 1;
+    $toolResult = new ToolResult('toolu_1', 's', [], ['o' => $box]);
+    $reports = [];
+    $pending = Prism::text()->using('anthropic', 'claude-sonnet-5-5')->withMessages([
+        new UserMessage('hi'),
+        new AssistantMessage('', [new ToolCall('toolu_1', 's', [])]),
+        new ToolResultMessage([$toolResult]),
+    ])->onCacheMarksDropped(function (array $dropped) use (&$reports): void {
+        $reports[] = array_map(fn ($mark): array => $mark->toArray(), $dropped);
+    });
+
+    $pending->asText();
+    $box->v = 2;
+    $box->CACHE_CONTROL = BOUNDARY_MARK;
+    $pending->asText();
+
+    $bodies = Http::recorded()->values()->map(fn (array $call): string => json_encode(json_decode((string) $call[0]->body())->messages[2]->content[0]->content));
+
+    expect($bodies->all())->toBe(['{"o":{"v":1}}', '{"o":{"v":2}}'])
+        ->and($reports)->toBe([[['origin' => 'tool_output', 'reason' => 'tool_output', 'type' => 'tool_result', 'id' => 'toolu_1', 'step' => 0]]]);
+});
