@@ -260,7 +260,7 @@ it('strips and reports every mark in a block with a tool_use_id, whatever its ty
 
     [$mapped, , $dropped] = boundaryMap(['content_blocks' => [$block]]);
 
-    expect($mapped[1]['content'][0])->toBe(['type' => $type, 'tool_use_id' => 'x', 'content' => [['type' => 'text', 'text' => 't'], new \stdClass]])
+    expect(json_encode($mapped[1]['content'][0]))->toBe('{"type":"'.$type.'","tool_use_id":"x","content":[{"type":"text","text":"t"},{}]}')
         ->and($dropped)->toHaveCount(2);
 })->with(['evil_use', 'web_search_tool_result_use']);
 

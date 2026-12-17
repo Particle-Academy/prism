@@ -407,10 +407,12 @@ class MessageMap
      * A block is a tool result by its position, not by its type name alone:
      * it is one when it was stored as a provider tool result ($results), when
      * it answers a call (it has a `tool_use_id` key), or when its type is
-     * `tool_result` or ends in `_tool_result`; never when its type ends in
-     * `_use` (a tool call). Every mark inside one goes, at
-     * any depth and in any ASCII case. Any other block loses only its own
-     * block-level mark; a tool call's input is never touched.
+     * `tool_result` or ends in `_tool_result`. Every mark inside one goes, at
+     * any depth and in any ASCII case, and is reported. A tool call (a type
+     * ending in `_use`) is tool output too, all but its `input`, which is
+     * sent as it ran; its own block-level mark goes unreported unless it
+     * also answers a call. Any other block loses only its own block-level
+     * mark.
      *
      * @param  array<int, mixed>  $blocks
      * @param  array<int, true>  $results  the indexes stored as provider tool results
@@ -429,18 +431,17 @@ class MessageMap
             if (! is_string($type)) {
                 continue;
             }
-            // A tool call (`tool_use`, or any type ending in `_use`) is never a
-            // result, whatever it carries: its input is sent as it ran.
-            $isResult = ! str_ends_with($type, '_use') && (isset($results[$index])
+            $isCall = str_ends_with($type, '_use');
+            $isResult = isset($results[$index])
                 || array_key_exists('tool_use_id', $block)
                 || $type === 'tool_result'
-                || str_ends_with($type, '_tool_result'));
-            if (! $isResult) {
+                || str_ends_with($type, '_tool_result');
+            if (! $isResult && ! $isCall) {
                 // A block-level mark on replayed content came from upstream,
                 // never from the caller: only the caller's cacheType, applied
                 // after this, places a breakpoint. Only the key goes; a
                 // thinking block's signature and every other field are sent
-                // as stored, and a tool call's input is data, left as it ran.
+                // as stored.
                 if (array_key_exists('cache_control', $block)) {
                     unset($blocks[$index]['cache_control']);
                 }
@@ -448,9 +449,29 @@ class MessageMap
                 continue;
             }
 
+            // A tool call's own block-level mark, when it answers nothing,
+            // goes like any other block's; everything else in a tool call or
+            // a tool result is tool output, except a tool call's input,
+            // which is sent as it ran.
+            if (! $isResult) {
+                unset($block['cache_control']);
+            }
+
             $removed = 0;
-            $blocks[$index] = ToolOutputMarks::strip($block, $removed);
-            $id = $block['tool_use_id'] ?? null;
+            $stripped = [];
+
+            foreach ($block as $key => $value) {
+                if ($isCall && $key === 'input') {
+                    $stripped[$key] = $value;
+                } elseif (is_string($key) && strtolower($key) === 'cache_control') {
+                    $removed++;
+                } else {
+                    $stripped[$key] = ToolOutputMarks::strip($value, $removed);
+                }
+            }
+
+            $blocks[$index] = $stripped;
+            $id = $block['tool_use_id'] ?? $block['id'] ?? null;
             $id = is_scalar($id) ? (string) $id : '';
             ToolOutputMarks::reportOnce($owner, $type, $id, $removed);
 
