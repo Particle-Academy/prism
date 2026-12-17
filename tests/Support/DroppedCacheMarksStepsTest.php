@@ -7,6 +7,7 @@ namespace Tests\Support;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
+use Prism\Prism\PrismManager;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\ValueObjects\DroppedCacheMark;
@@ -105,7 +106,7 @@ function fakeSteps(string $mode): void
 /** Four explicit marks and an automatic one: the automatic one is dropped from every request. */
 function stepsPending(string $mode, array &$reports, ?\Closure $hook = null): mixed
 {
-    $marked = fn (string $text) => (new UserMessage($text))->withProviderOptions(['cacheType' => 'ephemeral']);
+    $marked = fn (string $text): UserMessage => (new UserMessage($text))->withProviderOptions(['cacheType' => 'ephemeral']);
     $messages = [$marked('a'), new AssistantMessage('1'), $marked('b'), new AssistantMessage('2'), $marked('c'), new AssistantMessage('3'), $marked('d'), new AssistantMessage('4'), new UserMessage('go')];
     $hook ??= function (array $dropped) use (&$reports): void {
         $reports[] = [count(Http::recorded()), array_map(fn (DroppedCacheMark $mark): array => $mark->toArray(), $dropped)];
@@ -173,7 +174,7 @@ it('holds the aggregate of every report of the call, in step order', function ()
     $pending = stepsPending('text', $reports);
     $request = $pending->toRequest();
 
-    $request->whileSending(fn () => app(\Prism\Prism\PrismManager::class)->resolve('anthropic')->text($request));
+    $request->whileSending(fn () => app(PrismManager::class)->resolve('anthropic')->text($request));
 
     $aggregate = array_map(fn (DroppedCacheMark $mark): array => $mark->toArray(), $request->droppedCacheMarks());
 

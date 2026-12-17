@@ -111,9 +111,9 @@ it('removes only the block-level mark from a replayed block that is not a tool r
 });
 
 it('refuses a replayed object holding a case variant of cache_control', function (string $key): void {
-    expect(boundaryRefusal(fn () => boundaryMap(['content_blocks' => [['type' => 'text', 'text' => 'x', $key => BOUNDARY_MARK]]])))
+    expect(boundaryRefusal(fn (): array => boundaryMap(['content_blocks' => [['type' => 'text', 'text' => 'x', $key => BOUNDARY_MARK]]])))
         ->toBe('unreplayable_stored_content')
-        ->and(boundaryRefusal(fn () => boundaryMap(['provider_tool_results' => [['type' => 'web_search_tool_result', 'tool_use_id' => 'srvtoolu_1', 'content' => [], $key => BOUNDARY_MARK]]])))
+        ->and(boundaryRefusal(fn (): array => boundaryMap(['provider_tool_results' => [['type' => 'web_search_tool_result', 'tool_use_id' => 'srvtoolu_1', 'content' => [], $key => BOUNDARY_MARK]]])))
         ->toBe('unreplayable_stored_content');
 })->with(['Cache_Control', 'CACHE_CONTROL', 'cache_Control']);
 
@@ -160,11 +160,11 @@ it('reads tool output once per request, and reports and sends that one reading',
     });
     $pending->asText();
 
-    $body = json_decode((string) Http::recorded()->first()[0]->body(), true);
+    $body = json_decode((string) Http::recorded()->first()[0]->body());
 
     expect($counter->calls)->toBe(1)
         ->and($reports)->toBe([1])
-        ->and(json_encode($body['messages'][2]['content'][0]['content']))->toBe('{"o":{}}');
+        ->and(json_encode($body->messages[2]->content[0]->content))->toBe('{"o":{}}');
 });
 
 it('reads tool output once even when the aggregate is asked for before and after the send', function (): void {

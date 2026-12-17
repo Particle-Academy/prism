@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prism\Prism\Providers\Replicate\Maps;
 
 use Prism\Prism\Contracts\Message;
+use Prism\Prism\Support\ToolOutputMarks;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -54,9 +55,9 @@ class MessageMap
         $results = [];
 
         foreach ($message->toolResults as $result) {
-            $resultText = is_string($result->wireResult())
-                ? $result->wireResult()
-                : json_encode($result->wireResult());
+            // Output JSON cannot encode is refused, not sent as an empty result.
+            $wire = $result->wireResult();
+            $resultText = is_string($wire) ? $wire : ToolOutputMarks::encoded($wire);
 
             $results[] = sprintf(
                 'Tool: %s\nResult: %s',

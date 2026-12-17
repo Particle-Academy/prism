@@ -45,7 +45,7 @@ class StoredContentTypes
      * provider. The same list, in the same order, as prism-ts and prism-py
      * (tests/Fixtures/stored-content-keys.json).
      */
-    public const STRUCTURAL_KEYS = ['id', 'call_id', 'type', 'input', 'arguments', 'name', 'tool_use_id', 'content', 'output', 'role'];
+    public const STRUCTURAL_KEYS = ['id', 'call_id', 'type', 'input', 'arguments', 'name', 'tool_use_id', 'content', 'output', 'role', 'cache_control'];
 
     /**
      * Whether a replayed object's keys read one way only, by the predicate

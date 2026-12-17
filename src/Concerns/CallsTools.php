@@ -22,6 +22,7 @@ use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Support\ConcurrentToolFailure;
 use Prism\Prism\Support\ToolDispatchHooks;
+use Prism\Prism\Support\ToolOutputMarks;
 use Prism\Prism\Support\ToolResultClassifier;
 use Prism\Prism\Telemetry\Telemetry;
 use Prism\Prism\Telemetry\TelemetryContext;
@@ -1066,7 +1067,8 @@ trait CallsTools
         throw new PrismException(sprintf(
             'A beforeToolDispatch hook must return null to run the call or a string to refuse it; it returned %s for tool call %s.',
             get_debug_type($verdict),
-            $toolCall->id,
+            // The id comes from the model: written as an escaped JSON string.
+            ToolOutputMarks::quote($toolCall->id),
         ));
     }
 

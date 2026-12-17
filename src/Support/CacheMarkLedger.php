@@ -7,8 +7,10 @@ namespace Prism\Prism\Support;
 use Closure;
 use GuzzleHttp\Promise\PromiseInterface;
 use Prism\Prism\ValueObjects\DroppedCacheMark;
+use Prism\Prism\ValueObjects\ToolResult;
 use Psr\Http\Message\RequestInterface;
 use Throwable;
+use WeakMap;
 
 /**
  * Every cache mark one asText / asStream / asStructured call drops, across
@@ -23,6 +25,10 @@ use Throwable;
  * request that carries it; a breakpoint the budget drops is recorded in every
  * request it is dropped from. If the hook throws, that request and every later
  * one in the call is not sent, and the exception reaches the caller.
+ *
+ * Each tool result is also read here once for the whole call: the copy made
+ * the first time it is read is what every later read gets, so what is
+ * reported is what is sent, and an object in tool output runs its code once.
  *
  * @internal
  */
@@ -45,17 +51,54 @@ class CacheMarkLedger
     protected ?Throwable $failed = null;
 
     /**
+     * Each tool result as it was first read, with the marks removed from it.
+     *
+     * @var WeakMap<ToolResult, array{0: ToolResult, 1: int}>
+     */
+    protected WeakMap $reads;
+
+    /**
      * @param  (Closure(list<DroppedCacheMark>): void)|null  $hook
      */
     public function __construct(
         protected readonly ?Closure $hook = null,
         protected readonly bool $records = true,
-    ) {}
+    ) {
+        /** @var WeakMap<ToolResult, array{0: ToolResult, 1: int}> $reads */
+        $reads = new WeakMap;
+        $this->reads = $reads;
+    }
 
-    /** A ledger that records nothing: for a payload that is only projected. */
-    public static function silent(): self
+    /**
+     * A ledger that records nothing: for a payload that is only projected.
+     * Given $readsOf, it shares that ledger's tool output reads, so
+     * projecting a request reads nothing a second time.
+     */
+    public static function silent(?self $readsOf = null): self
     {
-        return new self(records: false);
+        $ledger = new self(records: false);
+
+        if ($readsOf instanceof self) {
+            $ledger->reads = $readsOf->reads;
+        }
+
+        return $ledger;
+    }
+
+    /**
+     * $toolResult as it was first read in this call, resolving it with
+     * $resolve only the first time.
+     *
+     * @param  Closure(): array{0: ToolResult, 1: int}  $resolve
+     * @return array{0: ToolResult, 1: int}
+     */
+    public function read(ToolResult $toolResult, Closure $resolve): array
+    {
+        if (! $this->reads->offsetExists($toolResult)) {
+            $this->reads[$toolResult] = $resolve();
+        }
+
+        return $this->reads[$toolResult];
     }
 
     /**

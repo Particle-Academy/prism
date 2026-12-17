@@ -13,8 +13,6 @@ use Illuminate\Support\Facades\Log;
 use JsonException;
 use JsonSerializable;
 use Prism\Prism\Exceptions\PrismException;
-use Prism\Prism\ValueObjects\DroppedCacheMark;
-use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\ToolResult;
 use ReflectionClass;
 use ReflectionMethod;
@@ -102,8 +100,10 @@ class ToolOutputMarks
     /**
      * The tool result as every provider reads it, from Request::messages():
      * the same object when its output is plain data with no mark, otherwise a
-     * resolved copy with the marks removed and reported. The caller's object is never changed.
-     * The top level is a PHP array, so it is sent the way PHP sends an array.
+     * resolved copy with the marks removed and reported. The caller's object
+     * is never changed. With a ledger, the output is read once for the whole
+     * call: every later read gets the first copy, so what is reported is what
+     * is sent. The top level is a PHP array, so it is sent the way PHP sends an array.
      *
      * @throws PrismException with code invalid_tool_output
      */
@@ -113,31 +113,13 @@ class ToolOutputMarks
             return $toolResult;
         }
 
-        $removed = 0;
-        $sawObject = false;
-        $output = self::strip($toolResult->result, $removed, $sawObject);
+        [$resolved, $removed] = $ledger instanceof CacheMarkLedger
+            ? $ledger->read($toolResult, fn (): array => self::resolve($toolResult))
+            : self::resolve($toolResult);
 
-        // Plain arrays and scalars run no code when encoded, so they are
-        // returned as they are. Output holding an object or a PHP reference
-        // is always the resolved copy: an object read again later
-        // (jsonSerialize, an ArrayAccess) could answer differently from what
-        // was checked here, and a reference can be written after it.
         $ledger?->recordToolOutput('tool_result', $toolResult->toolCallId, $removed);
 
-        if ($removed === 0 && ! $sawObject) {
-            return $toolResult;
-        }
-
-        self::reportOnce($toolResult, 'tool_result', $toolResult->toolCallId, $removed);
-
-        return new ToolResult(
-            toolCallId: $toolResult->toolCallId,
-            toolName: $toolResult->toolName,
-            args: $toolResult->args,
-            result: self::topLevel($output),
-            toolCallResultId: $toolResult->toolCallResultId,
-            artifacts: $toolResult->artifacts,
-        );
+        return $resolved;
     }
 
     /**
@@ -163,8 +145,8 @@ class ToolOutputMarks
     }
 
     /**
-     * $value as JSON would send it, with every `cache_control` key removed at
-     * any depth, and the number removed added to $removed. $sawObject is set
+     * $value as JSON would send it, with every `cache_control` key (in any
+     * ASCII case) removed at any depth, and the number removed added to $removed. $sawObject is set
      * when the output holds an object or a PHP reference.
      *
      * Objects are read the way json_encode reads them (JsonSerializable first,
@@ -209,7 +191,10 @@ class ToolOutputMarks
                 $key = $frame['keys'][$frame['next']];
                 $frame['next']++;
 
-                if ($key === 'cache_control') {
+                // A case variant goes too: whether a decoder downstream
+                // folds case is not ours to know. strtolower() changes only
+                // A-Z on PHP 8.2+, so a non-ASCII lookalike is left as data.
+                if (is_string($key) && strtolower($key) === 'cache_control') {
                     $removed++;
 
                     continue;
@@ -280,42 +265,6 @@ class ToolOutputMarks
             $parent['out'][$frame['key']] = $built;
             $frame = $parent;
         }
-    }
-
-    /**
-     * One entry per mark the tool results in $messages would have stripped,
-     * as `tool_output` drops. Complete on every call, and reports and logs
-     * nothing: the log line is written where the marks are stripped.
-     *
-     * @param  array<int, mixed>  $messages
-     * @return list<DroppedCacheMark>
-     *
-     * @throws PrismException with code invalid_tool_output
-     */
-    public static function droppedIn(array $messages): array
-    {
-        $dropped = [];
-
-        foreach ($messages as $message) {
-            if (! $message instanceof ToolResultMessage) {
-                continue;
-            }
-
-            foreach ($message->toolResults as $toolResult) {
-                if (! is_array($toolResult->result)) {
-                    continue;
-                }
-
-                $removed = 0;
-                self::strip($toolResult->result, $removed);
-
-                for ($i = 0; $i < $removed; $i++) {
-                    $dropped[] = DroppedCacheMark::toolOutput('tool_result', $toolResult->toolCallId);
-                }
-            }
-        }
-
-        return $dropped;
     }
 
     /**
@@ -415,6 +364,40 @@ class ToolOutputMarks
         $seen[$place] = true;
         static::$reported[$owner] = $seen;
         self::report($type, $toolUseId, $removed);
+    }
+
+    /**
+     * One read of a tool result's output, and the number of marks removed.
+     *
+     * @return array{0: ToolResult, 1: int}
+     *
+     * @throws PrismException with code invalid_tool_output
+     */
+    protected static function resolve(ToolResult $toolResult): array
+    {
+        $removed = 0;
+        $sawObject = false;
+        $output = self::strip($toolResult->result, $removed, $sawObject);
+
+        // Plain arrays and scalars run no code when encoded, so they are
+        // returned as they are. Output holding an object or a PHP reference
+        // is always the resolved copy: an object read again later
+        // (jsonSerialize, an ArrayAccess) could answer differently from what
+        // was checked here, and a reference can be written after it.
+        if ($removed === 0 && ! $sawObject) {
+            return [$toolResult, 0];
+        }
+
+        self::reportOnce($toolResult, 'tool_result', $toolResult->toolCallId, $removed);
+
+        return [new ToolResult(
+            toolCallId: $toolResult->toolCallId,
+            toolName: $toolResult->toolName,
+            args: $toolResult->args,
+            result: self::topLevel($output),
+            toolCallResultId: $toolResult->toolCallResultId,
+            artifacts: $toolResult->artifacts,
+        ), $removed];
     }
 
     protected static function tooDeep(): PrismException

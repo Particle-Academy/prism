@@ -9,6 +9,7 @@ use Prism\Prism\Contracts\Message;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
 use Prism\Prism\Support\StoredContentTypes;
 use Prism\Prism\Support\ToolCallIds;
+use Prism\Prism\Support\ToolOutputMarks;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -73,10 +74,8 @@ class MessageMap
         foreach ($message->toolResults as $toolResult) {
             $output = $toolResult->wireResult();
             if (! is_string($output)) {
-                $output = is_array($output) ? json_encode(
-                    $output,
-                    JSON_THROW_ON_ERROR,
-                ) : strval($output);
+                // A coded refusal, not a raw JsonException, when JSON cannot encode it.
+                $output = is_array($output) ? ToolOutputMarks::encoded($output) : strval($output);
             }
 
             ToolCallIds::assertSendable($toolResult->toolCallResultId);

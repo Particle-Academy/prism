@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Concerns;
 
-use Prism\Prism\Support\CacheMarkLedger;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Streaming\StreamDeadline;
+use Prism\Prism\Support\CacheMarkLedger;
 use Prism\Prism\Support\SameOriginRedirects;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;

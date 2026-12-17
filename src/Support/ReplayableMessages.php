@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Support;
 
-use Prism\Prism\ValueObjects\ToolResult;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\ToolResult;
 
 /**
  * The conversation as a provider can be sent it.

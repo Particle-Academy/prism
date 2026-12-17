@@ -404,10 +404,18 @@ class MessageMap
      * one run, step 1's reply is replayed into step 2). Runs before the
      * caller's own mark is applied, so that mark is kept.
      *
+     * A block is a tool result by its position, not by its type name alone:
+     * it is one when it was stored as a provider tool result ($results), when
+     * it answers a call (it has a `tool_use_id` key), or when its type is
+     * `tool_result` or ends in `_tool_result`. Every mark inside one goes, at
+     * any depth and in any ASCII case. Any other block loses only its own
+     * block-level mark; a tool call's input is never touched.
+     *
      * @param  array<int, mixed>  $blocks
+     * @param  array<int, true>  $results  the indexes stored as provider tool results
      * @return array<int, mixed>
      */
-    protected static function replayedToolOutputWithoutMarks(array $blocks, AssistantMessage $owner): array
+    protected static function replayedToolOutputWithoutMarks(array $blocks, AssistantMessage $owner, array $results = []): array
     {
         // Stored blocks are arrays (an object block is refused earlier, by
         // ContentBlocks); what they hold may be objects, and the walk reads those.
@@ -420,7 +428,11 @@ class MessageMap
             if (! is_string($type)) {
                 continue;
             }
-            if (! str_ends_with($type, '_tool_result')) {
+            $isResult = isset($results[$index])
+                || array_key_exists('tool_use_id', $block)
+                || $type === 'tool_result'
+                || str_ends_with($type, '_tool_result');
+            if (! $isResult) {
                 // A block-level mark on replayed content came from upstream,
                 // never from the caller: only the caller's cacheType, applied
                 // after this, places a breakpoint. Only the key goes; a
@@ -546,8 +558,13 @@ class MessageMap
             }
         }
 
+        // Every stored provider tool result is tool output by where it was
+        // stored, whatever its type says.
+        $results = [];
+
         if (isset($message->additionalContent['provider_tool_results'])) {
             foreach ($message->additionalContent['provider_tool_results'] as $toolResult) {
+                $results[count($content)] = true;
                 $content[] = Payload::compact([
                     'type' => $toolResult['type'],
                     'tool_use_id' => $toolResult['tool_use_id'] ?? null,
@@ -558,7 +575,7 @@ class MessageMap
 
         return [
             'role' => 'assistant',
-            'content' => self::cacheFinalContentBlock(self::replayedToolOutputWithoutMarks(array_merge($content, $toolCalls), $message), $cacheControl),
+            'content' => self::cacheFinalContentBlock(self::replayedToolOutputWithoutMarks(array_merge($content, $toolCalls), $message, $results), $cacheControl),
         ];
     }
 

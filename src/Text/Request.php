@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Text;
 
-use Prism\Prism\ValueObjects\Messages\AssistantMessage;
-use Prism\Prism\Support\CacheMarkLedger;
 use Closure;
 use Prism\Prism\Concerns\ChecksSelf;
 use Prism\Prism\Concerns\HasProviderOptions;
@@ -13,11 +11,12 @@ use Prism\Prism\Concerns\HasReasoning;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Contracts\PrismRequest;
 use Prism\Prism\Enums\ToolChoice;
+use Prism\Prism\Support\CacheMarkLedger;
 use Prism\Prism\Support\ReplayableMessages;
 use Prism\Prism\Support\ToolDispatchHooks;
-use Prism\Prism\Support\ToolOutputMarks;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\DroppedCacheMark;
+use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
 use Prism\Prism\ValueObjects\ProviderTool;
 use Prism\Prism\ValueObjects\ToolDispatch;
@@ -25,6 +24,9 @@ use Prism\Prism\ValueObjects\ToolDispatch;
 class Request implements PrismRequest
 {
     use ChecksSelf, HasProviderOptions, HasReasoning;
+
+    /** Every cache mark this call drops, and each tool result as it was read. */
+    protected ?CacheMarkLedger $cacheMarkLedger = null;
 
     /**
      * @param  SystemMessage[]  $systemPrompts
@@ -35,8 +37,6 @@ class Request implements PrismRequest
      * @param  array<string, mixed>  $providerOptions
      * @param  array<int, ProviderTool>  $providerTools
      */
-    protected ?CacheMarkLedger $cacheMarkLedger = null;
-
     public function __construct(
         protected string $model,
         protected ?string $providerKey = null,
@@ -114,7 +114,9 @@ class Request implements PrismRequest
      */
     public function droppedCacheMarks(): array
     {
-        $this->cacheMarkLedger()->record(ToolOutputMarks::droppedIn($this->messages));
+        // Reading the conversation records its tool output, from the same
+        // reads the send uses.
+        $this->messages();
 
         return $this->cacheMarkLedger()->all();
     }
@@ -147,7 +149,7 @@ class Request implements PrismRequest
     public function withoutCacheMarksReport(): static
     {
         $copy = clone $this;
-        $copy->cacheMarkLedger = CacheMarkLedger::silent();
+        $copy->cacheMarkLedger = CacheMarkLedger::silent($this->cacheMarkLedger());
 
         return $copy;
     }
