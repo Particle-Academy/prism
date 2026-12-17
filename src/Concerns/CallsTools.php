@@ -10,7 +10,6 @@ use Illuminate\Concurrency\ProcessDriver;
 use Illuminate\Support\Facades\Concurrency;
 use Illuminate\Support\ItemNotFoundException;
 use Illuminate\Support\MultipleItemsFoundException;
-use JsonException;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Streaming\EventID;
@@ -22,6 +21,7 @@ use Prism\Prism\Streaming\Events\ToolResultEvent;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Support\ConcurrentToolFailure;
+use Prism\Prism\Support\JsonCarried;
 use Prism\Prism\Support\StepResultOrder;
 use Prism\Prism\Support\ToolDispatchHooks;
 use Prism\Prism\Support\ToolOutputMarks;
@@ -1237,15 +1237,21 @@ trait CallsTools
     {
         $toolResult = $result['toolResult'];
 
-        try {
-            json_encode([
-                $toolResult->result,
-                array_map(fn (Artifact $artifact): array => $artifact->toArray(), $toolResult->artifacts),
-            ], JSON_THROW_ON_ERROR);
+        $output = [
+            $toolResult->result,
+            array_map(fn (Artifact $artifact): array => $artifact->toArray(), $toolResult->artifacts),
+        ];
 
-            return $result;
-        } catch (JsonException) {
-            // Replaced below with a result that can be sent.
+        // Checked at every depth: json_encode() would write a closure or an
+        // object with hidden properties as something other than itself.
+        if (JsonCarried::holds($output)) {
+            try {
+                json_encode($output, JSON_THROW_ON_ERROR);
+
+                return $result;
+            } catch (Throwable) {
+                // Replaced below with a result that can be sent.
+            }
         }
 
         $message = "The tool's result could not be serialised, so it was not recorded.";
