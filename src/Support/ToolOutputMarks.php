@@ -7,8 +7,9 @@ namespace Prism\Prism\Support;
 use ArrayIterator;
 use ArrayObject;
 use BackedEnum;
+use DateTimeImmutable;
+use DateTimeInterface;
 use Illuminate\Support\Facades\Log;
-use JsonException;
 use JsonSerializable;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\ValueObjects\ToolResult;
@@ -163,8 +164,10 @@ class ToolOutputMarks
      *
      * Objects are read the way json_encode reads them (JsonSerializable first,
      * a backed enum as its value, an ArrayObject or ArrayIterator as its
-     * storage, another built-in class through json_encode itself, otherwise
-     * public properties) and rebuilt as plain objects, so a mark inside one is
+     * storage, a date as its fields, otherwise the public properties of a
+     * stdClass or an all-user class) and rebuilt as plain objects; any other
+     * built-in class is refused, because json_encode would expand it outside
+     * the caps below. So a mark inside one is
      * found too and `{}` stays `{}`. An object met more than once is resolved
      * once per call and every place gets that copy; its marks count once per
      * place. The result is rebuilt by value: nothing the caller holds is
@@ -447,25 +450,36 @@ class ToolOutputMarks
         // the memo, the depth cap and the count. json_encode writes its
         // storage as a JSON object, leaving out a wrapped object's protected
         // and private properties, or with STD_PROP_LIST its own public
-        // properties. A subclass that redefines how its storage or flags are
-        // read is not trusted to report what json_encode would write.
-        if (($value instanceof ArrayObject || $value instanceof ArrayIterator) && self::readsStorageNatively($value)) {
-            if (($value->getFlags() & ArrayObject::STD_PROP_LIST) !== 0) {
+        // properties. Both are read through the built-in methods, whatever a
+        // subclass redefines, because that is what json_encode reads.
+        if ($value instanceof ArrayObject || $value instanceof ArrayIterator) {
+            $class = $value instanceof ArrayObject ? ArrayObject::class : ArrayIterator::class;
+
+            if ((self::builtIn($class, 'getFlags', $value) & ArrayObject::STD_PROP_LIST) !== 0) {
                 return ['object', get_object_vars($value)];
             }
 
-            return ['object', self::withoutMangledKeys($value->getArrayCopy())];
+            /** @var array<array-key, mixed> $storage */
+            $storage = self::builtIn($class, 'getArrayCopy', $value);
+
+            return ['object', self::withoutMangledKeys($storage)];
         }
 
-        // A built-in class (a date, an ArrayObject, ...) serialises in its
-        // own way: ask json_encode for exactly that, then walk the plain data.
-        try {
-            $plain = json_decode(json_encode($value, JSON_THROW_ON_ERROR), false, self::MAX_DEPTH, JSON_THROW_ON_ERROR);
-        } catch (JsonException $e) {
-            throw PrismException::coded('invalid_tool_output', 'Prism: tool output holds an object JSON cannot send: '.$e->getMessage());
+        // A date is written as its public properties, then three fixed
+        // values: json_encode of a plain copy gives exactly those three.
+        if ($value instanceof DateTimeInterface) {
+            /** @var array<string, string|int> $date */
+            $date = json_decode((string) json_encode(DateTimeImmutable::createFromInterface($value)), true);
+
+            return ['object', array_merge(get_object_vars($value), $date)];
         }
 
-        return is_object($plain) ? ['object', get_object_vars($plain)] : (is_array($plain) ? ['array', $plain] : ['scalar', $plain]);
+        // Any other built-in class serialises in its own way, all at once and
+        // outside the caps above, so it is not sent at all.
+        throw PrismException::coded('invalid_tool_output', sprintf(
+            'Prism: tool output holds a %s, which is not one of the objects tool output may hold (plain objects, JsonSerializable objects, backed enums, dates, ArrayObject and ArrayIterator), so it cannot be sent.',
+            get_debug_type($value),
+        ));
     }
 
     /**
@@ -481,19 +495,14 @@ class ToolOutputMarks
     }
 
     /**
-     * Whether getArrayCopy() and getFlags() are the built-in ones.
+     * $method as $class defines it, called on $value: a subclass's own
+     * version is not what json_encode reads.
      *
-     * @param  ArrayObject<array-key, mixed>|ArrayIterator<array-key, mixed>  $value
+     * @param  class-string  $class
      */
-    protected static function readsStorageNatively(ArrayObject|ArrayIterator $value): bool
+    protected static function builtIn(string $class, string $method, object $value): mixed
     {
-        foreach (['getArrayCopy', 'getFlags'] as $method) {
-            if (! (new ReflectionMethod($value, $method))->getDeclaringClass()->isInternal()) {
-                return false;
-            }
-        }
-
-        return true;
+        return (new ReflectionMethod($class, $method))->invoke($value);
     }
 
     /**
