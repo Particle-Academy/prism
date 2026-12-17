@@ -6,6 +6,7 @@ namespace Prism\Prism\Providers\Anthropic\Maps;
 
 use Exception;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Log;
 use JsonException;
 use Prism\Prism\Concerns\FiltersEmptyValues;
 use Prism\Prism\Contracts\DeclaresCacheStability;
@@ -13,6 +14,7 @@ use Prism\Prism\Contracts\Message;
 use Prism\Prism\Enums\CacheStability;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\Anthropic\Concerns\NormalizesCacheControl;
+use Prism\Prism\Providers\Anthropic\Support\CacheBreakpointBudget;
 use Prism\Prism\Providers\Anthropic\Support\ContentBlocks;
 use Prism\Prism\Providers\Anthropic\Support\ConversationSystemMessages;
 use Prism\Prism\Providers\Support\Payload;
@@ -356,11 +358,70 @@ class MessageMap
                 return Payload::compact([
                     'type' => 'tool_result',
                     'tool_use_id' => $toolResult->toolCallId,
-                    'content' => $toolResult->result,
+                    'content' => self::toolOutputWithoutMarks($toolResult->result, $toolResult->toolCallId),
+                    // The caller's own mark, set through the request's cache
+                    // API, sits on the tool_result block and is kept.
                     'cache_control' => $isLastResult ? self::normalizeCacheControl($message) : null,
                 ]);
             }, $toolResults, array_keys($toolResults)),
         ];
+    }
+
+    /**
+     * Tool output is data. A cache_control inside the content a tool returned
+     * would make the tool's author, not the caller, place a breakpoint: it
+     * could spend the caller's budget of four or force a refusal. It is
+     * removed before the wire and reported, never counted.
+     */
+    protected static function toolOutputWithoutMarks(mixed $result, string $toolCallId): mixed
+    {
+        $removed = [];
+        $result = ContentBlocks::withoutMarks($result, $removed, "tool_result {$toolCallId}.content");
+        self::reportRemovedToolOutputMarks($removed);
+
+        return $result;
+    }
+
+    /**
+     * Server and MCP tool results replayed from a stored assistant turn are
+     * tool output too, including a mark on the result block itself: it came
+     * with the stored content, not through the request's cache API. Runs
+     * before the caller's own mark is applied, so that mark is kept.
+     *
+     * @param  array<int, mixed>  $blocks
+     * @return array<int, mixed>
+     */
+    protected static function replayedToolOutputWithoutMarks(array $blocks): array
+    {
+        $removed = [];
+
+        foreach ($blocks as $index => $block) {
+            if (is_array($block) && str_ends_with((string) ($block['type'] ?? ''), '_tool_result')) {
+                $blocks[$index] = ContentBlocks::withoutMarks($block, $removed, $block['type'].' '.(is_string($block['tool_use_id'] ?? null) ? $block['tool_use_id'] : '?'));
+            }
+        }
+
+        self::reportRemovedToolOutputMarks($removed);
+
+        return $blocks;
+    }
+
+    /**
+     * Reported on the same channel, in the same form, as the marks the
+     * breakpoint budget drops, with the kind `tool_output`.
+     *
+     * @param  list<string>  $removed
+     */
+    protected static function reportRemovedToolOutputMarks(array $removed): void
+    {
+        foreach ($removed as $path) {
+            Log::warning(sprintf(
+                'Prism: dropped the %s cache breakpoint at %s (%s).',
+                CacheBreakpointBudget::KIND_TOOL_OUTPUT,
+                $path,
+                'tool output is data and never places a breakpoint',
+            ));
+        }
     }
 
     /**
@@ -466,7 +527,7 @@ class MessageMap
 
         return [
             'role' => 'assistant',
-            'content' => self::cacheFinalContentBlock(array_merge($content, $toolCalls), $cacheControl),
+            'content' => self::cacheFinalContentBlock(self::replayedToolOutputWithoutMarks(array_merge($content, $toolCalls)), $cacheControl),
         ];
     }
 
@@ -559,7 +620,7 @@ class MessageMap
      */
     protected static function mapAssistantContentBlocks(array $contentBlocks, ?array $cacheControl): array
     {
-        $content = ContentBlocks::forReplay($contentBlocks);
+        $content = self::replayedToolOutputWithoutMarks(ContentBlocks::forReplay($contentBlocks));
 
         return [
             'role' => 'assistant',

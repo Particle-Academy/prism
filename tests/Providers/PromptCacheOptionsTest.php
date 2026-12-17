@@ -226,3 +226,21 @@ describe('Mistral', function (): void {
         Http::assertNothingSent();
     });
 });
+
+it('reads negative or non-numeric Chat Completions usage counts as zero or absent, never as negative', function (): void {
+    config()->set('prism.providers.openai.api_key', 'sk-test');
+    config()->set('prism.providers.openai.api_format', 'chat_completions');
+    Http::preventStrayRequests();
+    Http::fake(['api.openai.com/*' => Http::response(chatCompletionOk([
+        'prompt_tokens' => 100,
+        'completion_tokens' => -2,
+        'prompt_tokens_details' => ['cached_tokens' => -50, 'cache_write_tokens' => 'many'],
+    ]))]);
+
+    $usage = Prism::text()->using(Provider::OpenAI, 'gpt-5.5')->withPrompt('hi')->asText()->usage;
+
+    expect($usage->promptTokens)->toBe(100)
+        ->and($usage->completionTokens)->toBe(0)
+        ->and($usage->cacheReadInputTokens)->toBeNull()
+        ->and($usage->cacheWriteInputTokens)->toBeNull();
+});

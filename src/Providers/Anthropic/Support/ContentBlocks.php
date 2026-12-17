@@ -142,6 +142,45 @@ class ContentBlocks
     }
 
     /**
+     * A copy of $value with every `cache_control` key removed at any depth.
+     * The path of each removed mark, under $path, is appended to $removed.
+     * The walk is iterative, so no depth of nesting can exhaust the stack,
+     * and the caller's array is never changed.
+     *
+     * @param  list<string>  $removed
+     */
+    public static function withoutMarks(mixed $value, array &$removed, string $path): mixed
+    {
+        if (! is_array($value)) {
+            return $value;
+        }
+
+        $copy = $value;
+        $pending = [[&$copy, $path]];
+
+        while ($pending !== []) {
+            $frame = array_pop($pending);
+            $node = &$frame[0];
+            $at = $frame[1];
+
+            if (array_key_exists('cache_control', $node)) {
+                unset($node['cache_control']);
+                $removed[] = $at;
+            }
+
+            foreach (array_keys($node) as $key) {
+                if (is_array($node[$key])) {
+                    $pending[] = [&$node[$key], $at.'.'.$key];
+                }
+            }
+
+            unset($node, $frame);
+        }
+
+        return $copy;
+    }
+
+    /**
      * @param  array<int, array<string, mixed>>  $blocks
      * @param  array<string, mixed>  $cacheControl
      * @return array<int, array<string, mixed>>

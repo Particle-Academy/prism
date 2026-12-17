@@ -22,7 +22,8 @@ trait ConfiguresTools
      * returns null to let the call run, or a string to refuse it: a refused
      * call is not dispatched, and is answered with that string as a failed
      * tool result. If the hook throws, nothing further is dispatched and the
-     * exception propagates. Any other return value is refused the same way.
+     * exception propagates. Any other return value throws a PrismException and
+     * the call is not dispatched.
      *
      * It runs in this process for every dispatch path -- sequential calls,
      * every call of a concurrent group before any child starts, and approved

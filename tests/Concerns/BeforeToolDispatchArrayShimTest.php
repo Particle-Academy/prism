@@ -11,6 +11,10 @@ use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\PrismManager;
 use Prism\Prism\Providers\Provider;
+use Prism\Prism\Schema\ObjectSchema;
+use Prism\Prism\Schema\StringSchema;
+use Prism\Prism\Structured\Request as StructuredRequest;
+use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Support\ToolDispatchHooks;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response as TextResponse;
@@ -41,6 +45,21 @@ class LegacyArrayFormProvider extends Provider
     public static array $results = [];
 
     public static bool $stream = false;
+
+    public function structured(StructuredRequest $request): StructuredResponse
+    {
+        self::$results = $this->callTools($request->tools(), [new ToolCall('call_1', 'delete_files', ['path' => '/srv'])]);
+
+        return new StructuredResponse(
+            steps: new Collection,
+            text: '{}',
+            structured: [],
+            finishReason: FinishReason::Stop,
+            usage: new Usage(0, 0),
+            meta: new Meta('legacy', 'legacy'),
+            toolResults: self::$results,
+        );
+    }
 
     public function text(TextRequest $request): TextResponse
     {
@@ -233,4 +252,42 @@ it('skips a holder that died since it registered, before any request prunes it',
 
     // No request has registered since, so the dead reference is still held.
     expect(ToolDispatchHooks::for([$tool]))->toBeNull();
+});
+
+it('applies the hook to an array-form call from a structured request', function (): void {
+    $ran = 0;
+    $seen = 0;
+    $schema = new ObjectSchema('result', 'Result', [new StringSchema('value', 'Value')], ['value']);
+
+    @Prism::structured()->using('legacy-array-form', 'model')
+        ->withSchema($schema)
+        ->withTools([arrayShimTool($ran)])
+        ->beforeToolDispatch(function () use (&$seen): string {
+            $seen++;
+
+            return 'Not here.';
+        })
+        ->withPrompt('clean up')
+        ->asStructured();
+
+    expect($ran)->toBe(0)
+        ->and($seen)->toBe(1)
+        ->and(LegacyArrayFormProvider::$results[0]->result)->toBe('Not here.');
+});
+
+it('prunes a dead holder when a tool is registered again, so holders do not pile up', function (): void {
+    $ran = 0;
+    $tool = arrayShimTool($ran);
+
+    foreach (range(1, 5) as $i) {
+        $request = new TextRequest(model: "m{$i}", tools: [$tool]);
+        unset($request);
+        gc_collect_cycles();
+    }
+
+    $live = new TextRequest(model: 'live', tools: [$tool]);
+    $holders = (new \ReflectionProperty(ToolDispatchHooks::class, 'holders'))->getValue();
+
+    expect($holders[$tool])->toHaveCount(1)
+        ->and($holders[$tool][0]->get())->toBe($live);
 });

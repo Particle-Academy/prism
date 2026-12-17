@@ -48,7 +48,6 @@ class Mistral extends Provider
         public readonly string $url,
     ) {}
 
-    /** @return list<Model> */
     /** A SystemMessage is mapped in place, as a `system` role entry, on every model. */
     #[\Override]
     public function acceptsSystemMessagesInConversation(string $model): bool
@@ -56,6 +55,7 @@ class Mistral extends Provider
         return true;
     }
 
+    /** @return list<Model> */
     #[\Override]
     public function listModels(?ListModelsRequest $request = null): array
     {

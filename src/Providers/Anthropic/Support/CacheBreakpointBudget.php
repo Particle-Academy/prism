@@ -36,6 +36,9 @@ class CacheBreakpointBudget
 
     public const KIND_DERIVED = 'derived';
 
+    /** A mark found in tool output: removed by MessageMap, never counted. */
+    public const KIND_TOOL_OUTPUT = 'tool_output';
+
     public const KIND_EXPLICIT = 'explicit';
 
     /**
@@ -102,16 +105,10 @@ class CacheBreakpointBudget
                         continue;
                     }
 
+                    // Only top-level blocks: marks inside a tool's returned
+                    // content are tool data, removed by MessageMap before here.
                     if (is_array($block['cache_control'] ?? null)) {
                         $found["messages.{$m}.content.{$b}"] = $block['cache_control'];
-                    }
-
-                    if (($block['type'] ?? null) === 'tool_result' && is_array($block['content'] ?? null)) {
-                        foreach ($block['content'] as $n => $nested) {
-                            if (is_array($nested) && is_array($nested['cache_control'] ?? null)) {
-                                $found["messages.{$m}.content.{$b}.content.{$n}"] = $nested['cache_control'];
-                            }
-                        }
                     }
                 }
             }

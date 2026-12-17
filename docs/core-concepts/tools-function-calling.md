@@ -528,7 +528,7 @@ A custom provider that uses the `CallsTools` concern passes the request to it, s
 $results = $this->callTools($request, $toolCalls);
 ```
 
-Passing an array of tools instead, as in `$this->callTools($request->tools(), $toolCalls)`, is deprecated and will be removed in 0.159.0. Until then the array form raises one `E_USER_DEPRECATED` notice per process and applies the check of the request the tools came from. If those tools belong to more than one live request with different checks, the call throws a `PrismException` with the error code `ambiguous_tool_dispatch_hook`.
+Passing an array of tools instead, as in `$this->callTools($request->tools(), $toolCalls)`, is deprecated and will be removed in 0.159.0. Until then the array form raises one `E_USER_DEPRECATED` notice per process and applies the check of the request the tools came from. If those tools belong to more than one live request with different checks, the call throws a `PrismException` with the error code `ambiguous_tool_dispatch_hook`. The array form finds the request by the tool objects themselves, so it only applies the check to the same instances the request holds: a provider that clones or rebuilds its tools before passing them gets no check. Pass the request.
 
 ## Using Laravel MCP Tools
 

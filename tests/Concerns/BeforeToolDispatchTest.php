@@ -336,3 +336,42 @@ it('is not asked about a call core does not dispatch', function (): void {
     expect($seen)->toBe([])
         ->and($ran)->toBe([]);
 });
+
+it('reports a vetoed concurrent call to telemetry as failed, of kind vetoed', function (): void {
+    config()->set('concurrency.default', 'sync');
+    config()->set('prism.telemetry.enabled', true);
+    Event::fake([ToolInvoked::class]);
+    fakeAnthropicSequence([anthropicToolUse([
+        ['id' => 't1', 'name' => 'alpha', 'input' => ['q' => 'a']],
+        ['id' => 't2', 'name' => 'beta', 'input' => ['q' => 'b']],
+    ]), anthropicDone()]);
+    $ran = [];
+
+    Prism::text()->using('anthropic', 'claude-opus-5-5')->withPrompt('go')
+        ->withTools([recordingTool('alpha', $ran, true), recordingTool('beta', $ran, true)])
+        ->withMaxSteps(3)
+        ->beforeToolDispatch(fn (ToolDispatch $dispatch): ?string => $dispatch->toolName === 'beta' ? 'beta refused' : null)
+        ->asText();
+
+    expect($ran)->toBe(['alpha:a']);
+    Event::assertDispatched(ToolInvoked::class, fn (ToolInvoked $event): bool => $event->toolCallId === 't2'
+        && $event->failed
+        && $event->failure === 'vetoed');
+});
+
+it('does not put a call with unreadable arguments to the hook, and does not run it', function (): void {
+    fakeAnthropicSequence([anthropicToolUse([['id' => 't1', 'name' => 'search', 'input' => '{"q": "a"']]), anthropicDone()]);
+    $ran = [];
+    $asked = 0;
+
+    Prism::text()->using('anthropic', 'claude-opus-5-5')->withPrompt('go')
+        ->withTools([recordingTool('search', $ran)])->withMaxSteps(3)
+        ->beforeToolDispatch(function () use (&$asked): ?string {
+            $asked++;
+
+            return null;
+        })->asText();
+
+    expect($asked)->toBe(0)
+        ->and($ran)->toBe([]);
+});

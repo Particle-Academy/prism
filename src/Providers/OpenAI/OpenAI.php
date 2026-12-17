@@ -85,7 +85,6 @@ class OpenAI extends Provider implements DescribesProjectedPayload
         public readonly string $apiFormat = 'responses',
     ) {}
 
-    /** @return list<Model> */
     /** A SystemMessage is mapped in place, as a `system` role entry, on every model. */
     #[\Override]
     public function acceptsSystemMessagesInConversation(string $model): bool
@@ -93,6 +92,7 @@ class OpenAI extends Provider implements DescribesProjectedPayload
         return true;
     }
 
+    /** @return list<Model> */
     #[\Override]
     public function listModels(?ListModelsRequest $request = null): array
     {

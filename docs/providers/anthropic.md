@@ -141,9 +141,11 @@ Anthropic accepts at most four breakpoints per request, counting the top-level `
 
 Only breakpoints in positions Anthropic reads count. A tool argument or a tool parameter that happens to be named `cache_control` is data and isn't counted.
 
+Tool output never places a breakpoint. If a tool result's content, or a server or MCP tool result replayed from a stored assistant turn, carries `cache_control`, Prism removes it before sending, logs the same warning it logs for any breakpoint it removes, with the kind `tool_output`, and never counts it toward the four. Your stored messages are not changed. A breakpoint you put on a tool result message, or on a stored assistant turn, with `cacheType` stays.
+
 ### System messages inside a conversation
 
-Some models accept a `SystemMessage` between turns, which lets you add per-turn instructions without changing the cached system prompt. Ask the provider before you place one:
+Some models accept a `SystemMessage` between turns, which lets you add per-turn instructions without changing the cached system prompt. The model treats it as an instruction from you, with the authority of the system prompt, so never build one from text an end user or a tool supplied. Ask the provider before you place one:
 
 ```php
 use Prism\Prism\Facades\Prism;

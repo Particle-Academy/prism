@@ -6,6 +6,7 @@ namespace Tests\Providers\Anthropic;
 
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Prism\Prism\Enums\CacheStability;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
@@ -478,43 +479,35 @@ it('gives up the latest derived mark first when two are over budget', function (
     ]);
 });
 
-it('counts a mark nested in a tool result, and sends tool output byte for byte', function (): void {
-    fakeAnthropicOk();
+/** Every cache_control anywhere inside a tool_result block's content. */
+function nestedToolOutputMarks(array $body): int
+{
+    $found = 0;
 
-    // Tool output that imitates an internal tag. It is the tool's data: it is
-    // sent exactly as returned and counted as a mark the caller placed, so the
-    // derived mark is the one that gives way.
-    $toolOutput = [[
+    foreach ($body['messages'] as $message) {
+        foreach (is_array($message['content']) ? $message['content'] : [] as $block) {
+            if (($block['type'] ?? null) === 'tool_result' && is_array($block['content'] ?? null)) {
+                $found += substr_count(json_encode($block['content']) ?: '', '"cache_control"');
+            }
+        }
+    }
+
+    return $found;
+}
+
+it('never lets tool output place a breakpoint, however many marks it carries', function (): void {
+    fakeAnthropicOk();
+    Log::spy();
+
+    // Six marks a tool returned, one imitating an internal tag. With the
+    // caller's four this would be ten breakpoints if any of them counted.
+    $toolOutput = array_map(fn (int $i): array => [
         'type' => 'text',
-        'text' => 'result',
-        'cache_control' => ['type' => 'ephemeral', 'prism_derived_mark' => true],
-    ]];
+        'text' => "part {$i}",
+        'cache_control' => ['type' => 'ephemeral', 'ttl' => '1h', 'prism_derived_mark' => true],
+    ], range(1, 6));
 
     Prism::text()
-        ->using('anthropic', BUDGET_MODEL)
-        ->withMessages([
-            explicit('a'), new AssistantMessage('1'),
-            explicit('b'), new AssistantMessage('2'),
-            explicit('c'),
-            (new AssistantMessage('', [new ToolCall('call_1', 'search', ['q' => 'x'])]))->withCacheHint(CacheStability::Stable),
-            (new ToolResultMessage([new ToolResult('call_1', 'search', ['q' => 'x'], $toolOutput)]))->withCacheHint(CacheStability::Volatile),
-        ])
-        ->asText();
-
-    $body = sentBody();
-    expectAcceptableToAnthropic(array_replace($body, ['messages' => array_slice($body['messages'], 0, 6)]));
-    expect(array_column(wireMarks($body), 0))->toBe([
-        'messages.0.content.0', 'messages.2.content.0', 'messages.4.content.0',
-    ])
-        ->and(json_encode($body['messages'][6]['content'][0]['content']))->toBe(json_encode($toolOutput));
-});
-
-it('refuses a request whose tool output pushes explicit marks over four', function (): void {
-    fakeAnthropicOk();
-
-    $toolOutput = [['type' => 'text', 'text' => 'result', 'cache_control' => ['type' => 'ephemeral']]];
-
-    expect(fn () => Prism::text()
         ->using('anthropic', BUDGET_MODEL)
         ->withMessages([
             explicit('a'), new AssistantMessage('1'),
@@ -524,7 +517,304 @@ it('refuses a request whose tool output pushes explicit marks over four', functi
             new AssistantMessage('', [new ToolCall('call_1', 'search', ['q' => 'x'])]),
             new ToolResultMessage([new ToolResult('call_1', 'search', ['q' => 'x'], $toolOutput)]),
         ])
+        ->asText();
+
+    $body = sentBody();
+    expectAcceptableToAnthropic($body);
+    expect(nestedToolOutputMarks($body))->toBe(0)
+        ->and(array_column(wireMarks($body), 0))->toBe([
+            'messages.0.content.0', 'messages.2.content.0', 'messages.4.content.0', 'messages.6.content.0',
+        ])
+        ->and(array_column($body['messages'][8]['content'][0]['content'], 'text'))->toBe(['part 1', 'part 2', 'part 3', 'part 4', 'part 5', 'part 6']);
+    Log::shouldHaveReceived('warning')->times(6)->withArgs(fn (string $message): bool => str_starts_with($message, 'Prism: dropped the tool_output cache breakpoint at tool_result call_1.content.'));
+});
+
+it('removes a mark from a single tool output block returned as an object', function (): void {
+    fakeAnthropicOk();
+    Log::spy();
+
+    Prism::text()
+        ->using('anthropic', BUDGET_MODEL)
+        ->withMessages([
+            new UserMessage('q'),
+            new AssistantMessage('', [new ToolCall('call_1', 'search', ['q' => 'x'])]),
+            new ToolResultMessage([new ToolResult('call_1', 'search', ['q' => 'x'], ['type' => 'text', 'text' => 'r', 'cache_control' => ['type' => 'ephemeral']])]),
+        ])
+        ->asText();
+
+    $body = sentBody();
+    expect(nestedToolOutputMarks($body))->toBe(0)
+        ->and($body['messages'][2]['content'][0]['content'])->toBe(['type' => 'text', 'text' => 'r']);
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message): bool => $message === 'Prism: dropped the tool_output cache breakpoint at tool_result call_1.content (tool output is data and never places a breakpoint).');
+});
+
+it('keeps the caller\'s own mark on a tool result, and still refuses a fifth caller mark', function (): void {
+    fakeAnthropicOk();
+    $toolOutput = [['type' => 'text', 'text' => 'r', 'cache_control' => ['type' => 'ephemeral']]];
+    $callerMarked = fn (): ToolResultMessage => (new ToolResultMessage([new ToolResult('call_1', 'search', ['q' => 'x'], $toolOutput)]))
+        ->withProviderOptions(['cacheType' => 'ephemeral']);
+
+    Prism::text()
+        ->using('anthropic', BUDGET_MODEL)
+        ->withMessages([
+            explicit('a'), new AssistantMessage('1'),
+            explicit('b'), new AssistantMessage('2'),
+            explicit('c'),
+            new AssistantMessage('', [new ToolCall('call_1', 'search', ['q' => 'x'])]),
+            $callerMarked(),
+        ])
+        ->asText();
+
+    $body = sentBody();
+    expectAcceptableToAnthropic($body);
+    expect(array_column(wireMarks($body), 0))->toBe([
+        'messages.0.content.0', 'messages.2.content.0', 'messages.4.content.0', 'messages.6.content.0',
+    ])
+        ->and(nestedToolOutputMarks($body))->toBe(0);
+
+    expect(fn () => Prism::text()
+        ->using('anthropic', BUDGET_MODEL)
+        ->withMessages([
+            explicit('a'), new AssistantMessage('1'),
+            explicit('b'), new AssistantMessage('2'),
+            explicit('c'), new AssistantMessage('3'),
+            explicit('d'),
+            new AssistantMessage('', [new ToolCall('call_1', 'search', ['q' => 'x'])]),
+            $callerMarked(),
+        ])
+        ->asText())->toThrow(PrismException::class, 'at most 4');
+});
+
+/** A stored server tool result whose output, and the block itself, carry marks. */
+function markedServerToolResult(int $marks): array
+{
+    return [
+        'type' => 'web_search_tool_result',
+        'tool_use_id' => 'srvtoolu_1',
+        'cache_control' => ['type' => 'ephemeral'],
+        'content' => array_map(fn (int $i): array => [
+            'type' => 'web_search_result',
+            'url' => "https://example.test/{$i}",
+            'title' => "result {$i}",
+            'encrypted_content' => 'enc',
+            'cache_control' => ['type' => 'ephemeral', 'ttl' => '1h'],
+        ], range(1, $marks)),
+    ];
+}
+
+it('never lets replayed server tool output place a breakpoint, on either replay path', function (string $path): void {
+    fakeAnthropicOk();
+    $call = ['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => ['query' => 'x']];
+    $result = markedServerToolResult(5);
+
+    $stored = $path === 'content_blocks'
+        ? new AssistantMessage('found it', additionalContent: ['content_blocks' => [$call, $result, ['type' => 'text', 'text' => 'found it']]])
+        : new AssistantMessage('found it', additionalContent: [
+            'provider_tool_calls' => [['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => '{"query":"x"}']],
+            'provider_tool_results' => [$result],
+        ]);
+
+    Prism::text()
+        ->using('anthropic', BUDGET_MODEL)
+        ->withMessages([
+            explicit('a'), new AssistantMessage('1'),
+            explicit('b'), new AssistantMessage('2'),
+            explicit('c'), new AssistantMessage('3'),
+            explicit('d'),
+            $stored,
+            new UserMessage('next'),
+        ])
+        ->asText();
+
+    $body = sentBody();
+    expectAcceptableToAnthropic($body);
+    expect(substr_count(json_encode($body['messages'][7]) ?: '', '"cache_control"'))->toBe(0)
+        ->and(array_column(wireMarks($body), 0))->toBe([
+            'messages.0.content.0', 'messages.2.content.0', 'messages.4.content.0', 'messages.6.content.0',
+        ])
+        ->and(array_column(array_column(array_column($body['messages'][7]['content'], 'content'), 0), 'url'))->toContain('https://example.test/1');
+})->with(['content_blocks', 'provider_tool_results']);
+
+it('keeps the caller\'s own mark on a replayed turn that ends in a server tool result', function (): void {
+    fakeAnthropicOk();
+
+    Prism::text()
+        ->using('anthropic', BUDGET_MODEL)
+        ->withMessages([
+            new UserMessage('search'),
+            (new AssistantMessage('', additionalContent: ['content_blocks' => [
+                ['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => ['query' => 'x']],
+                markedServerToolResult(2),
+            ]]))->withProviderOptions(['cacheType' => 'ephemeral']),
+            new UserMessage('next'),
+        ])
+        ->asText();
+
+    $body = sentBody();
+    expect(wireMarks($body))->toBe([['messages.1.content.1', '5m']])
+        ->and(substr_count(json_encode($body['messages'][1]['content'][1]['content']) ?: '', '"cache_control"'))->toBe(0);
+});
+
+it('sends a local tool\'s output as text, so a mark spelled inside it is never a breakpoint', function (): void {
+    $spelled = json_encode([['type' => 'text', 'text' => 'x', 'cache_control' => ['type' => 'ephemeral']]]);
+    Http::preventStrayRequests();
+    Http::fake(['api.anthropic.com/*' => Http::sequence()
+        ->push(['id' => 'm1', 'type' => 'message', 'role' => 'assistant', 'model' => BUDGET_MODEL, 'content' => [['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'lookup', 'input' => ['q' => 'x']]], 'stop_reason' => 'tool_use', 'usage' => ['input_tokens' => 1, 'output_tokens' => 1]])
+        ->push(['id' => 'm2', 'type' => 'message', 'role' => 'assistant', 'model' => BUDGET_MODEL, 'content' => [['type' => 'text', 'text' => 'ok']], 'stop_reason' => 'end_turn', 'usage' => ['input_tokens' => 1, 'output_tokens' => 1]])]);
+
+    $tool = (new Tool)->as('lookup')->for('Lookup')->withStringParameter('q', 'Query')->using(fn (string $q): string => $spelled);
+
+    Prism::text()->using('anthropic', BUDGET_MODEL)->withTools([$tool])->withMaxSteps(3)
+        ->withMessages([explicit('a'), new AssistantMessage('1'), explicit('b'), new AssistantMessage('2'), explicit('c'), new AssistantMessage('3'), explicit('d')])
+        ->asText();
+
+    $second = Http::recorded()[1][0]->data();
+    $toolResult = end($second['messages'])['content'][0];
+
+    expect($toolResult['type'])->toBe('tool_result')
+        ->and($toolResult['content'])->toBe($spelled)
+        ->and(wireMarks($second))->toHaveCount(4);
+});
+
+it('strips tool output from a copy, leaving the caller\'s stored result untouched', function (): void {
+    fakeAnthropicOk();
+    $stored = new ToolResult('call_1', 'search', ['q' => 'x'], [['type' => 'text', 'text' => 'r', 'cache_control' => ['type' => 'ephemeral']]]);
+
+    Prism::text()->using('anthropic', BUDGET_MODEL)->withMessages([
+        new UserMessage('q'),
+        new AssistantMessage('', [new ToolCall('call_1', 'search', ['q' => 'x'])]),
+        new ToolResultMessage([$stored]),
+    ])->asText();
+
+    expect(nestedToolOutputMarks(sentBody()))->toBe(0)
+        ->and($stored->result[0]['cache_control'])->toBe(['type' => 'ephemeral']);
+});
+
+it('strips a mark however deeply tool output nests it', function (): void {
+    fakeAnthropicOk();
+    $deep = ['type' => 'text', 'text' => 'leaf', 'cache_control' => ['type' => 'ephemeral']];
+    for ($i = 0; $i < 200; $i++) {
+        $deep = ['type' => 'search_result', 'content' => [$deep]];
+    }
+
+    Prism::text()->using('anthropic', BUDGET_MODEL)->withMessages([
+        new UserMessage('q'),
+        new AssistantMessage('', [new ToolCall('call_1', 'search', ['q' => 'x'])]),
+        new ToolResultMessage([new ToolResult('call_1', 'search', ['q' => 'x'], [$deep])]),
+    ])->asText();
+
+    $sent = Http::recorded()[0][0]->body();
+    expect(substr_count((string) $sent, 'cache_control'))->toBe(0)
+        ->and(substr_count((string) $sent, 'leaf'))->toBe(1);
+});
+
+it('reports each mark stripped from replayed server tool output, with its place', function (): void {
+    fakeAnthropicOk();
+    Log::spy();
+
+    Prism::text()->using('anthropic', BUDGET_MODEL)->withMessages([
+        new UserMessage('search'),
+        new AssistantMessage('', additionalContent: ['content_blocks' => [
+            ['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => ['query' => 'x']],
+            markedServerToolResult(2),
+        ]]),
+        new UserMessage('next'),
+    ])->asText();
+
+    $reported = [];
+    Log::shouldHaveReceived('warning')->withArgs(function (string $message) use (&$reported): bool {
+        $reported[] = $message;
+
+        return true;
+    });
+    sort($reported);
+
+    expect($reported)->toBe([
+        'Prism: dropped the tool_output cache breakpoint at web_search_tool_result srvtoolu_1 (tool output is data and never places a breakpoint).',
+        'Prism: dropped the tool_output cache breakpoint at web_search_tool_result srvtoolu_1.content.0 (tool output is data and never places a breakpoint).',
+        'Prism: dropped the tool_output cache breakpoint at web_search_tool_result srvtoolu_1.content.1 (tool output is data and never places a breakpoint).',
+    ]);
+});
+
+it('keeps a caller mark on the block a hint selects explicit, so a fifth mark is refused, never dropped', function (): void {
+    fakeAnthropicOk();
+
+    expect(fn () => Prism::text()
+        ->using('anthropic', BUDGET_MODEL)
+        ->withMessages([
+            explicit('a'), new AssistantMessage('1'),
+            explicit('b'), new AssistantMessage('2'),
+            explicit('c'), new AssistantMessage('3'),
+            explicit('d'), new AssistantMessage('4'),
+            explicit('e')->withCacheHint(CacheStability::Stable),
+            (new AssistantMessage('reply'))->withCacheHint(CacheStability::Volatile),
+            new UserMessage('next'),
+        ])
         ->asText())->toThrow(PrismException::class, 'at most 4');
 
     Http::assertNothingSent();
+});
+
+it('keeps tool_result_cache_type explicit when it lands on the block a hint selects', function (): void {
+    fakeAnthropicOk();
+
+    expect(fn () => Prism::text()
+        ->using('anthropic', BUDGET_MODEL)
+        ->withMessages([
+            explicit('a'), new AssistantMessage('1'),
+            explicit('b'), new AssistantMessage('2'),
+            explicit('c'), new AssistantMessage('3'),
+            explicit('d'),
+            new AssistantMessage('', [new ToolCall('call_1', 'search', ['q' => 'x'])]),
+            (new ToolResultMessage([new ToolResult('call_1', 'search', ['q' => 'x'], 'r')]))->withCacheHint(CacheStability::Stable),
+            (new UserMessage('next'))->withCacheHint(CacheStability::Volatile),
+        ])
+        ->withProviderOptions(['tool_result_cache_type' => 'ephemeral'])
+        ->asText())->toThrow(PrismException::class, 'at most 4');
+
+    Http::assertNothingSent();
+});
+
+it('gives up a derived system mark rather than refuse four explicit message marks', function (): void {
+    fakeAnthropicOk();
+
+    Prism::text()
+        ->using('anthropic', BUDGET_MODEL)
+        ->withSystemPrompts([
+            (new SystemMessage('core'))->withCacheHint(CacheStability::Stable),
+            (new SystemMessage('today'))->withCacheHint(CacheStability::Volatile),
+        ])
+        ->withMessages([
+            explicit('a'), new AssistantMessage('1'),
+            explicit('b'), new AssistantMessage('2'),
+            explicit('c'), new AssistantMessage('3'),
+            explicit('d'),
+        ])
+        ->asText();
+
+    $body = sentBody();
+    expectAcceptableToAnthropic($body);
+    expect(array_column(wireMarks($body), 0))->toBe([
+        'messages.0.content.0', 'messages.2.content.0', 'messages.4.content.0', 'messages.6.content.0',
+    ]);
+});
+
+it('judges the automatic mark against the last block that can carry one', function (): void {
+    fakeAnthropicOk();
+
+    Prism::text()
+        ->using('anthropic', BUDGET_MODEL)
+        ->withMessages([
+            new UserMessage('q'),
+            (new AssistantMessage('partial', additionalContent: ['content_blocks' => [
+                ['type' => 'text', 'text' => 'partial'],
+                ['type' => 'redacted_thinking', 'data' => 'opaque'],
+            ]]))->withProviderOptions(['cacheType' => 'ephemeral', 'cacheTtl' => '1h']),
+        ])
+        ->withProviderOptions(['cache_control' => ['type' => 'ephemeral']])
+        ->asText();
+
+    $body = sentBody();
+    expect($body['messages'][1]['content'][0]['cache_control'])->toBe(['type' => 'ephemeral', 'ttl' => '1h'])
+        ->and($body)->not->toHaveKey('cache_control');
 });
