@@ -242,7 +242,7 @@ it('records nothing in the request when its payload is only projected', function
     expect(serialize($request))->toBe($before);
 });
 
-it('never treats a tool call block as a tool result, even with a tool_use_id', function (string $type): void {
+it('sends a tool call block\'s input as it ran, and treats the rest of a block with a tool_use_id as tool output', function (string $type): void {
     $call = ['type' => $type, 'id' => 'toolu_9', 'tool_use_id' => 'toolu_8', 'name' => 's', 'input' => ['q' => 'a', 'cache_control' => BOUNDARY_MARK], 'cache_control' => BOUNDARY_MARK];
 
     [$mapped, , $dropped] = boundaryMap(['content_blocks' => [$call]]);
@@ -250,8 +250,39 @@ it('never treats a tool call block as a tool result, even with a tool_use_id', f
     unset($expected['cache_control']);
 
     expect($mapped[1]['content'][0])->toBe($expected)
-        ->and($dropped)->toBe([]);
+        ->and(array_map(fn (DroppedCacheMark $mark): array => $mark->toArray(), $dropped))->toBe([
+            ['origin' => 'tool_output', 'reason' => 'tool_output', 'type' => $type, 'id' => 'toolu_8', 'step' => 0],
+        ]);
 })->with(['tool_use', 'server_tool_use', 'mcp_tool_use', 'odd_use']);
+
+it('strips and reports every mark in a block with a tool_use_id, whatever its type', function (string $type): void {
+    $block = ['type' => $type, 'tool_use_id' => 'x', 'content' => [['type' => 'text', 'text' => 't', 'cache_control' => BOUNDARY_MARK], ['Cache_Control' => BOUNDARY_MARK]]];
+
+    [$mapped, , $dropped] = boundaryMap(['content_blocks' => [$block]]);
+
+    expect($mapped[1]['content'][0])->toBe(['type' => $type, 'tool_use_id' => 'x', 'content' => [['type' => 'text', 'text' => 't'], new \stdClass]])
+        ->and($dropped)->toHaveCount(2);
+})->with(['evil_use', 'web_search_tool_result_use']);
+
+it('strips and reports marks in every key of a tool call block but its input', function (): void {
+    $block = ['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => ['a' => ['cache_control' => BOUNDARY_MARK]], 'content' => [['cache_control' => BOUNDARY_MARK, 'k' => 1]]];
+
+    [$mapped, , $dropped] = boundaryMap(['content_blocks' => [$block]]);
+
+    expect($mapped[1]['content'][0])->toBe(['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => ['a' => ['cache_control' => BOUNDARY_MARK]], 'content' => [['k' => 1]]])
+        ->and(array_map(fn (DroppedCacheMark $mark): array => $mark->toArray(), $dropped))->toBe([
+            ['origin' => 'tool_output', 'reason' => 'tool_output', 'type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'step' => 0],
+        ]);
+});
+
+it('removes a tool call block\'s own mark without reporting it, when it answers nothing', function (): void {
+    $call = ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 's', 'input' => ['cache_control' => BOUNDARY_MARK], 'cache_control' => BOUNDARY_MARK];
+
+    [$mapped, , $dropped] = boundaryMap(['content_blocks' => [$call]]);
+
+    expect($mapped[1]['content'][0])->toBe(['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 's', 'input' => ['cache_control' => BOUNDARY_MARK]])
+        ->and($dropped)->toBe([]);
+});
 
 it('reads tool output again on a second call, and sends and reports what it holds then', function (): void {
     Http::fakeSequence()
