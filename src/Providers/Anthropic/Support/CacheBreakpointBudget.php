@@ -54,6 +54,7 @@ class CacheBreakpointBudget
     public static function enforce(array $payload, array $derivedPaths = [], ?array &$dropped = null): array
     {
         $dropped = [];
+        $payload = static::withArrayMarks($payload);
 
         while (true) {
             $marks = static::marks($payload, $derivedPaths);
@@ -78,6 +79,62 @@ class CacheBreakpointBudget
     }
 
     /**
+     * The payload with every structural `cache_control` given as an object
+     * (a stdClass, an ArrayObject, a JsonSerializable value object, ...) in
+     * the array form it is sent as, so every container type is counted,
+     * ordered and dropped the same way. The value is read as JSON encodes
+     * it, which is what the provider receives; one JSON cannot encode is
+     * left for the send to refuse.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    public static function withArrayMarks(array $payload): array
+    {
+        $payload = static::withArrayMark($payload);
+
+        foreach (['tools', 'system'] as $section) {
+            foreach (is_array($payload[$section] ?? null) ? $payload[$section] : [] as $index => $block) {
+                if (is_array($block)) {
+                    $payload[$section][$index] = static::withArrayMark($block);
+                }
+            }
+        }
+
+        foreach (is_array($payload['messages'] ?? null) ? $payload['messages'] : [] as $m => $message) {
+            foreach (is_array($message) && is_array($message['content'] ?? null) ? $message['content'] : [] as $b => $block) {
+                if (is_array($block)) {
+                    $payload['messages'][$m]['content'][$b] = static::withArrayMark($block);
+                }
+            }
+        }
+
+        return $payload;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $node
+     * @return array<array-key, mixed>
+     */
+    protected static function withArrayMark(array $node): array
+    {
+        $control = $node['cache_control'] ?? null;
+
+        if (! is_object($control)) {
+            return $node;
+        }
+
+        $encoded = json_encode($control);
+        $decoded = $encoded === false ? null : json_decode($encoded, true);
+
+        if (is_array($decoded)) {
+            $node['cache_control'] = $decoded;
+        }
+
+        return $node;
+    }
+
+    /**
      * Every mark in render order, the automatic one last.
      *
      * @param  array<string, mixed>  $payload
@@ -86,6 +143,7 @@ class CacheBreakpointBudget
      */
     public static function marks(array $payload, array $derivedPaths = []): array
     {
+        $payload = static::withArrayMarks($payload);
         $found = [];
 
         foreach (['tools', 'system'] as $section) {
