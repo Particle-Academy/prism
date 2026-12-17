@@ -98,8 +98,8 @@ class ToolCallWireIds
                 $state->startMessage();
 
                 foreach ($toolCalls as $index => $call) {
-                    if (is_array($call) && is_string($call['id'] ?? null) && $call['id'] !== '') {
-                        $messages[$at]['tool_calls'][$index]['id'] = $state->call($call['id']);
+                    if (is_array($call) && is_string($call['id'] ?? null)) {
+                        $messages[$at]['tool_calls'][$index]['id'] = $state->call(self::present($call['id']));
                     }
                 }
 
@@ -111,14 +111,14 @@ class ToolCallWireIds
             }
 
             if (is_string($message['tool_call_id'] ?? null)) {
-                $messages[$at]['tool_call_id'] = $state->result($message['tool_call_id']);
+                $messages[$at]['tool_call_id'] = $state->result(self::present($message['tool_call_id']));
             }
 
             $content = $message['content'] ?? null;
 
             foreach (is_array($content) ? $content : [] as $index => $block) {
                 if (is_array($block) && is_string($block['tool_call_id'] ?? null)) {
-                    $messages[$at]['content'][$index]['tool_call_id'] = $state->result($block['tool_call_id']);
+                    $messages[$at]['content'][$index]['tool_call_id'] = $state->result(self::present($block['tool_call_id']));
                 }
             }
         }
@@ -154,6 +154,18 @@ class ToolCallWireIds
 
             if (! is_array($content)) {
                 continue;
+            }
+
+            foreach ($content as $block) {
+                if (! is_array($block)) {
+                    continue;
+                }
+
+                // An empty id is no id: a call or result without one pairs with nothing.
+                if ((self::isAnthropicCall($block['type'] ?? null) && ($block['id'] ?? '') === '' && ($block['type'] === 'tool_use' || array_key_exists('id', $block)))
+                    || (self::isAnthropicResult($block['type'] ?? null) && ($block['tool_use_id'] ?? '') === '' && ($block['type'] === 'tool_result' || array_key_exists('tool_use_id', $block)))) {
+                    throw PrismException::coded('invalid_tool_call_id', ToolCallIds::MESSAGE);
+                }
             }
 
             $calls = array_filter($content, fn (mixed $block): bool => is_array($block) && self::isAnthropicCall($block['type'] ?? null) && is_string($block['id'] ?? null) && $block['id'] !== '');
@@ -239,6 +251,20 @@ class ToolCallWireIds
     }
 
     /**
+     * $id, refused when empty: an empty id is no id.
+     *
+     * @throws PrismException with code invalid_tool_call_id
+     */
+    protected static function present(string $id): string
+    {
+        if ($id === '') {
+            throw PrismException::coded('invalid_tool_call_id', ToolCallIds::MESSAGE);
+        }
+
+        return $id;
+    }
+
+    /**
      * $positions (wire order) in the order their calls are named: a call with
      * a rank (its ToolCall's place in message order) takes the next ranked
      * slot in rank order; a call with none (a stored item or block no
@@ -298,8 +324,8 @@ class ToolCallWireIds
      * Refuses results that do not plainly answer the calls they pair with.
      * Results pair in message order, the k-th result naming an id with the
      * k-th call holding it; where a message holds an id more than once, a
-     * result whose tool name, or whose arguments (when it carries any),
-     * differ from its call's is ambiguous.
+     * result whose tool name or arguments differ from its call's is
+     * ambiguous. A result without a name or arguments contradicts nothing.
      *
      * @param  array<int, ToolCall>  $toolCalls  the calls of the message the results answer
      * @param  array<int, ToolResult>  $toolResults
@@ -334,12 +360,13 @@ class ToolCallWireIds
             $call = $calls[$k];
             $args = self::canonicalArguments($toolResult->args === [] ? null : $toolResult->args);
 
-            if ($toolResult->toolName !== $call->name
+            if (($toolResult->toolName !== '' && $toolResult->toolName !== $call->name)
                 || ($args !== null && $args !== self::canonicalArguments($call->hasMalformedArguments() ? null : $call->arguments()))) {
                 throw PrismException::coded('duplicate_tool_call_id', ToolCallIds::DUPLICATE_MESSAGE);
             }
         }
     }
+
     /**
      * One Responses turn's calls, named in message order.
      *
