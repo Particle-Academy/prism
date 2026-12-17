@@ -54,6 +54,9 @@ class Stream
 
     protected AnthropicStreamState $state;
 
+    /** The JSON of the event being handled. */
+    protected string $eventJson = '';
+
     public function __construct(protected PendingRequest $client)
     {
         $this->state = new AnthropicStreamState;
@@ -342,7 +345,9 @@ class Stream
             $event['index'] ?? 0,
             $contentBlock['type'] ?? ''
         );
-        $this->state->startContentBlock($event['index'] ?? 0, $contentBlock);
+        // Stored as the event sent it, empty objects kept, to be replayed.
+        $replayed = $this->replayedFromEvent('content_block');
+        $this->state->startContentBlock($event['index'] ?? 0, is_array($replayed) ? $replayed : $contentBlock);
 
         return match ($this->state->currentBlockType()) {
             'text' => new TextStartEvent(
@@ -391,7 +396,7 @@ class Stream
             'signature_delta' => $this->state->appendContentBlockField($index, 'signature', $delta['signature'] ?? ''),
             'input_json_delta' => $this->state->appendContentBlockInput($index, ToolCall::appendArgumentFragment('', $delta['partial_json'] ?? '')),
             'citations_delta' => is_array($delta['citation'] ?? null)
-                ? $this->state->appendContentBlockCitation($index, $delta['citation'])
+                ? $this->state->appendContentBlockCitation($index, (array) ($this->replayedFromEvent('delta.citation') ?? $delta['citation']))
                 : null,
             default => null,
         };
@@ -927,6 +932,19 @@ class Stream
     }
 
     /**
+     * The value at $path in the event being handled, decoded with its empty
+     * objects kept: content Prism stores to replay goes back as it came.
+     */
+    protected function replayedFromEvent(string $path): mixed
+    {
+        try {
+            return data_get(Json::decodeReply($this->eventJson), $path);
+        } catch (\JsonException) {
+            return null;
+        }
+    }
+
+    /**
      * @return array<string, mixed>|null
      */
     protected function parseJsonData(string $jsonDataLine, ?string $eventType = null): ?array
@@ -940,7 +958,8 @@ class Stream
         }
 
         try {
-            $data = Json::decodeReply($jsonData);
+            $data = json_decode($jsonData, true, flags: JSON_THROW_ON_ERROR);
+            $this->eventJson = $jsonData;
 
             if ($eventType) {
                 $data['type'] = $eventType;

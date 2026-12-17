@@ -19,18 +19,26 @@ trait ExtractsAdditionalContent
      * keys derived from it. A stream that failed after its `stop_reason` passes
      * the finish reason it actually ended with; `stop_reason` stays as sent.
      *
+     * $replayContent is the reply's `content` decoded with its empty objects
+     * kept (Json::replyBody()). What is stored for replay is read from it, so
+     * it goes back as it came: `{}` as `{}`. $data, decoded as arrays, is
+     * what everything else reads.
+     *
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>
      */
-    protected function extractAdditionalContent(array $data, ?FinishReason $finishReason = null): array
+    protected function extractAdditionalContent(array $data, ?FinishReason $finishReason = null, mixed $replayContent = null): array
     {
         $data = $this->withReplaySafeContent($data, $finishReason);
-        $contentBlocks = data_get($data, 'content');
+        $replay = is_array($replayContent)
+            ? $this->withReplaySafeContent([...$data, 'content' => $replayContent], $finishReason)
+            : $data;
+        $contentBlocks = data_get($replay, 'content');
 
         return Arr::whereNotNull([
             'citations' => $this->extractCitations($data),
-            ...$this->extractThinking($data),
-            ...$this->extractProviderToolContent($data),
+            ...$this->extractThinking($replay),
+            ...$this->extractProviderToolContent($replay),
             'content_blocks' => is_array($contentBlocks) ? array_values($contentBlocks) : null,
             'stop_reason' => data_get($data, 'stop_reason'),
             'stop_details' => data_get($data, 'stop_details'),

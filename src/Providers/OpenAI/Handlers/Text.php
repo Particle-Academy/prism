@@ -19,7 +19,6 @@ use Prism\Prism\Providers\OpenAI\Concerns\ValidatesResponse;
 use Prism\Prism\Providers\OpenAI\Maps\ProviderToolCallMap;
 use Prism\Prism\Providers\OpenAI\Maps\ToolCallMap;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
-use Prism\Prism\Support\Json;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response;
 use Prism\Prism\Text\ResponseBuilder;
@@ -60,7 +59,7 @@ class Text
 
         $this->validateResponse($response);
 
-        $data = Json::replyBody($response->body());
+        $data = $response->json();
 
         $this->citations = $this->extractCitations($data);
 
@@ -105,7 +104,7 @@ class Text
                     'citations' => $this->citations,
                     'provider_tool_calls' => $providerToolCalls === [] ? null : $providerToolCalls,
                 ]),
-                ...OutputItems::replayContent(data_get($data, 'output', []), FinishReason::ToolCalls),
+                ...OutputItems::replayContent(OutputItems::replayedOutput($clientResponse, data_get($data, 'output', [])), FinishReason::ToolCalls),
             ],
             toolApprovalRequests: $approvalRequests,
         ));
@@ -180,7 +179,7 @@ class Text
             systemPrompts: $request->systemPrompts(),
             additionalContent: [
                 ...$this->extractAdditionalContent($output),
-                ...OutputItems::replayContent($output, $finishReason),
+                ...OutputItems::replayContent(OutputItems::replayedOutput($clientResponse, $output), $finishReason),
             ],
             raw: $data,
             toolApprovalRequests: $toolApprovalRequests,

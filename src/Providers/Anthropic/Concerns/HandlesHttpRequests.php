@@ -31,9 +31,18 @@ trait HandlesHttpRequests
         $this->handleResponseErrors();
     }
 
+    /**
+     * The reply's `content` with its empty objects kept, for what is stored
+     * to be replayed.
+     */
+    protected function replayContent(): mixed
+    {
+        return data_get(Json::replyBody($this->httpResponse->body()), 'content');
+    }
+
     protected function handleResponseErrors(): void
     {
-        $data = Json::replyBody($this->httpResponse->body());
+        $data = $this->httpResponse->json();
 
         if (data_get($data, 'type') === 'error') {
             throw PrismException::providerResponseError(vsprintf(

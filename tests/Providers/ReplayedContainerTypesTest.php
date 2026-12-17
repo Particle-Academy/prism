@@ -39,6 +39,8 @@ const CONTAINER_ANTHROPIC_CONTENT = '['
     .'{"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[{"type":"web_search_result","url":"u","title":"t","encrypted_content":"e","meta":{}}]},'
     .'{"type":"mcp_tool_use","id":"mcptoolu_1","name":"m","server_name":"s","input":{}},'
     .'{"type":"mcp_tool_result","tool_use_id":"mcptoolu_1","is_error":false,"content":[{"type":"text","text":"r","meta":{}},{"type":"text","text":"","meta":{"k":[],"o":{}}}]},'
+    .'{"type":"mcp_tool_use","id":"mcptoolu_2","name":"m","server_name":"s","input":{"a":[]}},'
+    .'{"type":"mcp_tool_result","tool_use_id":"mcptoolu_2","is_error":false,"content":[]},'
     .'{"type":"tool_use","id":"toolu_1","name":"search","input":{"q":"x","o":{},"l":[]}}'
     .']';
 
@@ -186,3 +188,22 @@ it('replays OpenAI Responses output items with the container types they arrived 
 
     expect(containerShape($replayed))->toBe(containerShape(CONTAINER_OPENAI_OUTPUT));
 })->with(['text', 'structured', 'stream']);
+
+it('replays OpenRouter reasoning details with the container types they arrived with', function (): void {
+    config()->set('prism.providers.openrouter.api_key', 'k');
+    $details = '[{"type":"reasoning.text","text":"t","signature":"s","format":"anthropic-claude-v1","index":0,"meta":{},"list":[]}]';
+    $reply = fn (string $message, string $finish): string => '{"id":"gen_1","object":"chat.completion","created":1,"model":"anthropic/claude-sonnet-5-5","choices":[{"index":0,"message":'.$message.',"finish_reason":"'.$finish.'"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}';
+    Http::fakeSequence()
+        ->push($reply('{"role":"assistant","content":"","reasoning":"t","reasoning_details":'.$details.',"tool_calls":[{"id":"call_1","type":"function","function":{"name":"lookup","arguments":"{}"}}]}', 'tool_calls'))
+        ->push($reply('{"role":"assistant","content":"done"}', 'stop'));
+
+    $tool = Tool::as('lookup')->for('Look up')->withStringParameter('q', 'Query', required: false)->using(fn (mixed $q = null): string => 'found');
+    Prism::text()->using('openrouter', 'anthropic/claude-sonnet-5-5')->withPrompt('Find it.')->withTools([$tool])->withMaxSteps(3)->asText();
+
+    $calls = Http::recorded()->values();
+    expect($calls)->toHaveCount(2);
+    $assistant = array_values(array_filter(json_decode((string) $calls[1][0]->body())->messages, fn (object $message): bool => $message->role === 'assistant'));
+
+    expect($assistant)->toHaveCount(1)
+        ->and(containerShape($assistant[0]->reasoning_details))->toBe(containerShape($details));
+});

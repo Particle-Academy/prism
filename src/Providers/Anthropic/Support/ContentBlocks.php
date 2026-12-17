@@ -220,7 +220,8 @@ class ContentBlocks
      */
     protected static function normalizeForReplay(array $block): array
     {
-        if (! array_key_exists('input', $block)) {
+        // An empty object as it arrived is already what the API requires.
+        if (! array_key_exists('input', $block) || $block['input'] instanceof stdClass) {
             return $block;
         }
 

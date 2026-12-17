@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Prism\Prism\Providers\Anthropic\Parsers;
 
 use Prism\Prism\Exceptions\PrismStreamDecodeException;
-use Prism\Prism\Support\Json;
 use Psr\Http\Message\StreamInterface;
 use Throwable;
 
@@ -87,7 +86,7 @@ class StreamEventParser
         }
 
         try {
-            $data = Json::decodeReply($jsonData);
+            $data = json_decode($jsonData, true, flags: JSON_THROW_ON_ERROR);
 
             if ($eventType) {
                 $data['type'] = $eventType;

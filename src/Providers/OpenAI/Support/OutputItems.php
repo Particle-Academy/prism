@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Providers\OpenAI\Support;
 
+use Illuminate\Http\Client\Response as ClientResponse;
 use Illuminate\Support\Arr;
 use Prism\Prism\Enums\FinishReason;
+use Prism\Prism\Support\Json;
 
 class OutputItems
 {
@@ -151,6 +153,21 @@ class OutputItems
             'phase' => self::phase($output),
             'refusal' => self::refusal($output),
         ]);
+    }
+
+    /**
+     * The reply's `output` with its empty objects kept, for what is stored to
+     * be replayed: `{}` goes back as `{}`. $output, decoded as arrays, when
+     * the body holds none.
+     *
+     * @param  array<array-key, mixed>  $output
+     * @return array<array-key, mixed>
+     */
+    public static function replayedOutput(ClientResponse $response, array $output): array
+    {
+        $replayed = data_get(Json::replyBody($response->body()), 'output');
+
+        return is_array($replayed) ? $replayed : $output;
     }
 
     /**

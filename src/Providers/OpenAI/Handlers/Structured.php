@@ -26,7 +26,6 @@ use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Structured\ResponseBuilder;
 use Prism\Prism\Structured\Step;
-use Prism\Prism\Support\Json;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
@@ -64,7 +63,7 @@ class Structured
 
         $this->validateResponse($response);
 
-        $data = Json::replyBody($response->body());
+        $data = $response->json();
 
         /** @var array<array-key, mixed> $output */
         $output = data_get($data, 'output', []);
@@ -76,7 +75,7 @@ class Structured
             toolCalls: $finishReason === FinishReason::ToolCalls
                 ? ToolCallMap::map($this->extractFunctionCalls($data), $this->extractReasoningOutput($data))
                 : [],
-            additionalContent: OutputItems::replayContent($output, $finishReason),
+            additionalContent: OutputItems::replayContent(OutputItems::replayedOutput($response, $output), $finishReason),
         ));
 
         if ($this->exceededMaxOutputTokens($data, $finishReason)) {
@@ -176,7 +175,7 @@ class Structured
                 ...Arr::whereNotNull([
                     'citations' => $this->extractCitations($data),
                 ]),
-                ...OutputItems::replayContent($output, $finishReason),
+                ...OutputItems::replayContent(OutputItems::replayedOutput($clientResponse, $output), $finishReason),
             ],
             structured: $isStructuredStep && $finishReason !== FinishReason::Refusal ? $this->extractStructuredData($text) : [],
             toolCalls: $toolCalls,

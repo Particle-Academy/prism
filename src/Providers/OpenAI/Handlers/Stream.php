@@ -58,6 +58,9 @@ class Stream
 
     protected OpenAIStreamState $state;
 
+    /** The JSON of the event being handled. */
+    protected string $eventJson = '';
+
     public function __construct(protected PendingRequest $client)
     {
         $this->state = new OpenAIStreamState;
@@ -440,6 +443,19 @@ class Stream
     }
 
     /**
+     * The value at $path in the event being handled, decoded with its empty
+     * objects kept: content Prism stores to replay goes back as it came.
+     */
+    protected function replayedFromEvent(string $path): mixed
+    {
+        try {
+            return data_get(Json::decodeReply($this->eventJson), $path);
+        } catch (\JsonException) {
+            return null;
+        }
+    }
+
+    /**
      * @param  array<string, mixed>  $data
      */
     protected function captureOutputItem(array $data): void
@@ -449,6 +465,9 @@ class Stream
         }
 
         $item = data_get($data, 'item');
+        // Stored as the event sent it, empty objects kept, to be replayed.
+        $replayed = $this->replayedFromEvent('item');
+        $item = is_array($replayed) ? $replayed : $item;
 
         if (! OutputItems::isReplayable($item)) {
             return;
@@ -557,7 +576,9 @@ class Stream
         }
 
         try {
-            return Json::decodeReply($line);
+            $this->eventJson = $line;
+
+            return json_decode($line, true, flags: JSON_THROW_ON_ERROR);
         } catch (Throwable $e) {
             throw (new PrismStreamDecodeException('OpenAI', $e))->withStreamFailureUsage($this->streamFailureUsage());
         }
