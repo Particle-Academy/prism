@@ -61,6 +61,7 @@ class MessageMap
 
         return $this->mappedMessages;
     }
+
     /**
      * What this map refuses for a conversation, checked without building it.
      *
