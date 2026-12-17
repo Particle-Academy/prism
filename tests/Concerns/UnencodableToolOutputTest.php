@@ -13,7 +13,6 @@ use Prism\Prism\Facades\Prism;
 use Prism\Prism\Tool;
 use Prism\Prism\Tools\LaravelMcpTool;
 use Prism\Prism\ValueObjects\Artifact;
-use Prism\Prism\ValueObjects\ToolError;
 use Prism\Prism\ValueObjects\ToolOutput;
 use RuntimeException;
 
@@ -136,7 +135,7 @@ it('fails the call, tells the model, and goes on when a tool returns output JSON
                 $this->as('bad')->for('Bad')->withStringParameter('q', 'Query');
             }
 
-            public function handle(...$args): string|ToolOutput|ToolError
+            public function handle(...$args): ToolOutput
             {
                 return new ToolOutput($this->cache[$args['q'] ?? $args[0] ?? 'a'] ?? "miss \xff");
             }
