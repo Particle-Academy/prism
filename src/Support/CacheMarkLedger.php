@@ -70,6 +70,51 @@ class CacheMarkLedger
     }
 
     /**
+     * A request stays serialisable once it has been read: everything but the
+     * reads is kept, and the reads start again empty, so a restored request
+     * reads its tool output once more, the first time it needs it.
+     *
+     * @return array<string, mixed>
+     */
+    public function __serialize(): array
+    {
+        return [
+            'hook' => $this->hook,
+            'records' => $this->records,
+            'step' => $this->step,
+            'seen' => $this->seen,
+            'pending' => $this->pending,
+            'reported' => $this->reported,
+            'failed' => $this->failed,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    public function __unserialize(array $data): void
+    {
+        /** @var (Closure(list<DroppedCacheMark>): void)|null $hook */
+        $hook = $data['hook'] ?? null;
+        $this->hook = $hook;
+        $this->records = (bool) ($data['records'] ?? true);
+        $this->step = is_int($data['step'] ?? null) ? $data['step'] : 0;
+        /** @var array<string, true> $seen */
+        $seen = is_array($data['seen'] ?? null) ? $data['seen'] : [];
+        $this->seen = $seen;
+        /** @var list<DroppedCacheMark> $pending */
+        $pending = is_array($data['pending'] ?? null) ? $data['pending'] : [];
+        $this->pending = $pending;
+        /** @var list<DroppedCacheMark> $reported */
+        $reported = is_array($data['reported'] ?? null) ? $data['reported'] : [];
+        $this->reported = $reported;
+        $this->failed = ($data['failed'] ?? null) instanceof Throwable ? $data['failed'] : null;
+        /** @var WeakMap<ToolResult, array{0: ToolResult, 1: int}> $reads */
+        $reads = new WeakMap;
+        $this->reads = $reads;
+    }
+
+    /**
      * A ledger that records nothing: for a payload that is only projected.
      * Given $readsOf, it shares that ledger's tool output reads, so
      * projecting a request reads nothing a second time.
