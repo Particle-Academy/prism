@@ -142,11 +142,25 @@ it('refuses same-id results whose arguments differ from the calls they answer in
         ->and($error?->errorCode())->toBe('duplicate_tool_call_id');
 })->with(['openai', 'anthropic']);
 
-it('refuses a same-id result whose tool name differs from the call it answers in order', function (): void {
+it('puts same-id results in call order by their tool names', function (): void {
     [$body, $error] = cmoSend('anthropic', [
         new UserMessage('go'),
         new AssistantMessage('', [new ToolCall('toolu_t', 'probe', ['q' => 'p']), new ToolCall('toolu_t', 'other', ['q' => 'q'])]),
         new ToolResultMessage([new ToolResult('toolu_t', 'other', [], 'ok q'), new ToolResult('toolu_t', 'probe', [], 'ok p')]),
+    ]);
+
+    expect($error)->toBeNull()
+        ->and($body['messages'][2]['content'])->toBe([
+            ['type' => 'tool_result', 'tool_use_id' => 'toolu_t', 'content' => 'ok p'],
+            ['type' => 'tool_result', 'tool_use_id' => 'toolu_t_1', 'content' => 'ok q'],
+        ]);
+});
+
+it('refuses a same-id result whose tool name differs from the call it answers in order', function (): void {
+    [$body, $error] = cmoSend('anthropic', [
+        new UserMessage('go'),
+        new AssistantMessage('', [new ToolCall('toolu_t', 'probe', ['q' => 'p']), new ToolCall('toolu_t', 'probe', ['q' => 'q'])]),
+        new ToolResultMessage([new ToolResult('toolu_t', 'probe', [], 'ok p'), new ToolResult('toolu_t', 'other', [], 'ok q')]),
     ]);
 
     expect($body)->toBeNull()

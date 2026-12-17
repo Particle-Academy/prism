@@ -223,6 +223,85 @@ function wireIdVectors(): array
     return collect($file['vectors'])->keyBy('id')->all();
 }
 
+/**
+ * Sends a corpus vector's messages through the map for $shape and checks the
+ * call and result ids sent, or the refusal, against the vector.
+ *
+ * @param  array<string, mixed>  $vector
+ */
+function dupExpectSentThroughMap(string $shape, array $vector): void
+{
+    config()->set('prism.providers.openai.api_format', $shape === 'chat' ? 'chat_completions' : 'responses');
+    Http::fake(['*' => Http::response(['error' => ['message' => 'stop']], 400)]);
+
+    $messages = [new UserMessage('go')];
+
+    foreach ($vector['messages'] as $row) {
+        $messages[] = $row['role'] === 'assistant'
+            ? new AssistantMessage('', array_map(fn (array $call): ToolCall => new ToolCall($call['id'], $call['name'], $call['arguments'] ?? [], $call['call_id'] ?? null), $row['tool_calls']))
+            : new ToolResultMessage(array_map(fn (array $result): ToolResult => new ToolResult($result['id'], $result['name'] ?? '', $result['arguments'] ?? [], $result['content'], $result['call_id'] ?? null), $row['results']));
+    }
+
+    $error = null;
+
+    try {
+        Prism::text()->using($shape === 'anthropic' ? 'anthropic' : 'openai', 'm')->withMessages($messages)->asText();
+    } catch (PrismException $e) {
+        $error = $e;
+    }
+
+    if (isset($vector['expected']['refused'])) {
+        expect(Http::recorded())->toHaveCount(0)
+            ->and($error?->errorCode())->toBe($vector['expected']['refused']);
+
+        return;
+    }
+
+    $body = json_decode((string) Http::recorded()->values()[0][0]->body(), true);
+    $calls = [];
+    $results = [];
+
+    foreach ($body[$shape === 'responses' ? 'input' : 'messages'] as $row) {
+        foreach ($row['tool_calls'] ?? [] as $call) {
+            $calls[] = $call['id'];
+        }
+
+        if (($row['role'] ?? null) === 'tool') {
+            $results[] = [$row['tool_call_id'], $row['content']];
+        }
+
+        foreach ($shape === 'anthropic' && is_array($row['content'] ?? null) ? $row['content'] : [] as $block) {
+            match ($block['type'] ?? null) {
+                'tool_use' => $calls[] = $block['id'],
+                'tool_result' => $results[] = [$block['tool_use_id'], $block['content']],
+                default => null,
+            };
+        }
+
+        match ($row['type'] ?? null) {
+            'function_call' => $calls[] = $row['call_id'],
+            'function_call_output' => $results[] = [$row['call_id'], $row['output']],
+            default => null,
+        };
+    }
+
+    $expectedCalls = [];
+    $expectedResults = [];
+
+    foreach ($vector['expected']['sent'] as $row) {
+        foreach ($row['tool_calls'] ?? [] as $call) {
+            $expectedCalls[] = $call['call_id'] ?? $call['id'];
+        }
+
+        foreach ($row['results'] ?? [] as $result) {
+            $expectedResults[] = [$result['call_id'] ?? $result['id'], $result['content']];
+        }
+    }
+
+    expect($calls)->toBe($expectedCalls)
+        ->and($results)->toBe($expectedResults);
+}
+
 beforeEach(function (): void {
     Http::preventStrayRequests();
 });
@@ -230,7 +309,7 @@ beforeEach(function (): void {
 describe('the pinned corpus vectors', function (): void {
     it('pins the vectors file', function (): void {
         expect(hash_file('sha256', __DIR__.'/../Fixtures/wire-id-vectors.json'))
-            ->toBe('d6e85c60d2a22d969fabb6fb5bb8283852d4f5bc07d0f722efb498e4aaa89273');
+            ->toBe('81c1817aee3805caaef05694f0beb3e772a5fc45ff10e94b4bfcca480ab8ef29');
     });
 
     it('sends every vector as pinned', function (string $shape, string $name): void {
@@ -245,6 +324,17 @@ describe('the pinned corpus vectors', function (): void {
 
             return;
         }
+        // A vector whose results carry a name or arguments is about the
+        // messages, not the body: it is sent through the provider's map.
+        $named = collect($rows)->flatMap(fn (array $row): array => $row['results'] ?? [])
+            ->contains(fn (array $result): bool => isset($result['name']) || isset($result['arguments']));
+
+        if ($named) {
+            dupExpectSentThroughMap($shape, $vector);
+
+            return;
+        }
+
         // The call_id a result names its call by: the call's own, else its id.
         $callIdOf = [];
         $body = [];
