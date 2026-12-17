@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\Providers\Gemini;
 
-use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\Gemini\Maps\MessageMap;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
@@ -263,7 +262,7 @@ it('maps system prompt', function (): void {
     ]);
 });
 
-it('throws an exception of multiple system prompts are given', function (): void {
+it('maps several system prompts to one system instruction, one part each, in order', function (): void {
     $messageMap = new MessageMap(
         messages: [],
         systemPrompts: [
@@ -272,8 +271,11 @@ it('throws an exception of multiple system prompts are given', function (): void
         ]
     );
 
-    $messageMap();
-})->throws(PrismException::class, 'Gemini only supports one system instruction.');
+    expect($messageMap()['system_instruction'])->toBe(['parts' => [
+        ['text' => 'MODEL ADOPTS ROLE of [PERSONA: Nyx the Cthulhu]'],
+        ['text' => 'But my friends call my Nyx.'],
+    ]]);
+});
 
 describe('content that is exactly "0"', function (): void {
     it('keeps a user message of "0"', function (): void {
