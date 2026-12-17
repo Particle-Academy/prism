@@ -9,6 +9,8 @@ use Exception;
 use Prism\Prism\Concerns\FiltersEmptyValues;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Providers\Support\Payload;
+use Prism\Prism\Support\ToolCallIds;
+use Prism\Prism\Support\ToolCallWireIds;
 use Prism\Prism\ValueObjects\Media\Audio;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
@@ -50,6 +52,9 @@ class MessageMap
             $this->mapMessage(...),
             $this->messages
         );
+
+        $this->mappedMessages = ToolCallWireIds::chat($this->mappedMessages);
+        ToolCallIds::refuseDuplicatesInChat($this->mappedMessages);
 
         return $this->mappedMessages;
     }

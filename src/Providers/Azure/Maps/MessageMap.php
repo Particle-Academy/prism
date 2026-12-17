@@ -7,6 +7,8 @@ namespace Prism\Prism\Providers\Azure\Maps;
 use Exception;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Providers\Support\Payload;
+use Prism\Prism\Support\ToolCallIds;
+use Prism\Prism\Support\ToolCallWireIds;
 use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
@@ -42,6 +44,9 @@ class MessageMap
             $this->mapMessage(...),
             $this->messages
         );
+
+        $this->mappedMessages = ToolCallWireIds::chat($this->mappedMessages);
+        ToolCallIds::refuseDuplicatesInChat($this->mappedMessages);
 
         return $this->mappedMessages;
     }

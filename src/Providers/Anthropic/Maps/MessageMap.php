@@ -20,6 +20,7 @@ use Prism\Prism\Support\CacheHints;
 use Prism\Prism\Support\Json;
 use Prism\Prism\Support\StoredContentTypes;
 use Prism\Prism\Support\ToolCallIds;
+use Prism\Prism\Support\ToolCallWireIds;
 use Prism\Prism\Support\ToolOutputMarks;
 use Prism\Prism\ValueObjects\DroppedCacheMark;
 use Prism\Prism\ValueObjects\Media\Document;
@@ -70,6 +71,8 @@ class MessageMap
 
         try {
             [$mapped, $derived] = self::mapAndDerive($messages, $requestProviderOptions, $model);
+            $mapped = ToolCallWireIds::anthropic($mapped);
+            ToolCallIds::refuseDuplicatesInBlocks($mapped);
 
             return [$mapped, $derived, static::$dropped];
         } finally {

@@ -9,6 +9,7 @@ use Prism\Prism\Contracts\Message;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
 use Prism\Prism\Support\StoredContentTypes;
 use Prism\Prism\Support\ToolCallIds;
+use Prism\Prism\Support\ToolCallWireIds;
 use Prism\Prism\Support\ToolOutputMarks;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
@@ -46,6 +47,9 @@ class MessageMap
             $this->mapMessage(...),
             $this->messages
         );
+
+        $this->mappedMessages = ToolCallWireIds::responses($this->mappedMessages);
+        ToolCallIds::refuseDuplicatesInItems($this->mappedMessages);
 
         return $this->mappedMessages;
     }

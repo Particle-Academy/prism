@@ -6,6 +6,8 @@ namespace Prism\Prism\Providers\Z\Maps;
 
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Providers\Z\Enums\DocumentType;
+use Prism\Prism\Support\ToolCallIds;
+use Prism\Prism\Support\ToolCallWireIds;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Media;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -42,6 +44,9 @@ class MessageMap
             $this->mapMessage(...),
             $this->messages
         );
+
+        $this->mappedMessages = ToolCallWireIds::chat($this->mappedMessages);
+        ToolCallIds::refuseDuplicatesInChat($this->mappedMessages);
 
         return $this->mappedMessages;
     }
