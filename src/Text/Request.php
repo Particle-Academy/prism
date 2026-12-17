@@ -60,6 +60,9 @@ class Request implements PrismRequest
     ) {
         // The deprecated tools-array form of CallsTools finds the hook through the tools.
         ToolDispatchHooks::register($this, $tools);
+        // Made here, not on first read, so that reading or projecting the
+        // request leaves it as it was.
+        $this->cacheMarkLedger = new CacheMarkLedger($cacheMarksReport);
         $this->providerOptions = $providerOptions;
         $this->reasoningEnabled = $reasoningEnabled;
     }
@@ -149,7 +152,9 @@ class Request implements PrismRequest
     public function withoutCacheMarksReport(): static
     {
         $copy = clone $this;
-        $copy->cacheMarkLedger = CacheMarkLedger::silent($this->cacheMarkLedger());
+        // Shares the reads only of a ledger that exists: projecting must not
+        // change the request it projects.
+        $copy->cacheMarkLedger = CacheMarkLedger::silent($this->cacheMarkLedger);
 
         return $copy;
     }

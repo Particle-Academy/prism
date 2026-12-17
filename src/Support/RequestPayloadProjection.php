@@ -19,7 +19,8 @@ class RequestPayloadProjection
      */
     public static function assertProjectable(TextRequest|StructuredRequest $request): void
     {
-        $messages = $request->messages();
+        // Read through the silent copy: a projection reports and records nothing.
+        $messages = $request->withoutCacheMarksReport()->messages();
         $assistant = null;
         $assistantIndex = null;
         for ($i = count($messages) - 1; $i >= 0; $i--) {
