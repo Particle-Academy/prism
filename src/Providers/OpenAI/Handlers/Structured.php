@@ -26,6 +26,7 @@ use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Structured\ResponseBuilder;
 use Prism\Prism\Structured\Step;
+use Prism\Prism\Support\Json;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
@@ -63,7 +64,7 @@ class Structured
 
         $this->validateResponse($response);
 
-        $data = $response->json();
+        $data = Json::replyBody($response->body());
 
         /** @var array<array-key, mixed> $output */
         $output = data_get($data, 'output', []);

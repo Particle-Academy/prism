@@ -17,6 +17,7 @@ use Prism\Prism\Providers\OpenRouter\Maps\MessageMap;
 use Prism\Prism\Providers\OpenRouter\Maps\ToolCallMap;
 use Prism\Prism\Providers\OpenRouter\ResponseBuilders\TextResponseBuilder as ResponseBuilder;
 use Prism\Prism\Providers\OpenRouter\ValueObjects\Billing;
+use Prism\Prism\Support\Json;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\Text\Step;
@@ -114,7 +115,7 @@ class Text
             ], $this->buildRequestOptions($request))
         );
 
-        return $response->json() ?? [];
+        return Json::replyBody($response->body()) ?? [];
     }
 
     /**

@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\Anthropic\Concerns;
 use Illuminate\Http\Client\Response;
 use Prism\Prism\Contracts\PrismRequest;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Support\Json;
 
 trait HandlesHttpRequests
 {
@@ -32,7 +33,7 @@ trait HandlesHttpRequests
 
     protected function handleResponseErrors(): void
     {
-        $data = $this->httpResponse->json();
+        $data = Json::replyBody($this->httpResponse->body());
 
         if (data_get($data, 'type') === 'error') {
             throw PrismException::providerResponseError(vsprintf(

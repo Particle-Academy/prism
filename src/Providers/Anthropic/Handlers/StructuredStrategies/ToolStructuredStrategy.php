@@ -10,6 +10,7 @@ use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\Anthropic\Concerns\ResolvesThinking;
 use Prism\Prism\Providers\Anthropic\Maps\ToolChoiceMap;
 use Prism\Prism\Structured\Response as PrismResponse;
+use Prism\Prism\Support\Json;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
 
 class ToolStructuredStrategy extends AnthropicStructuredStrategy
@@ -72,7 +73,7 @@ class ToolStructuredStrategy extends AnthropicStructuredStrategy
         $structured = [];
         $additionalContent = $prismResponse->additionalContent;
 
-        $data = $httpResponse->json();
+        $data = Json::replyBody($httpResponse->body());
 
         $toolCalls = array_values(array_filter(
             data_get($data, 'content', []),

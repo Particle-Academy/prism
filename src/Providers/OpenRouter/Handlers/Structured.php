@@ -22,6 +22,7 @@ use Prism\Prism\Providers\OpenRouter\ValueObjects\Billing;
 use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Structured\Step;
+use Prism\Prism\Support\Json;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
@@ -84,7 +85,7 @@ class Structured
             ]))
         );
 
-        return $response->json() ?? [];
+        return Json::replyBody($response->body()) ?? [];
     }
 
     /**

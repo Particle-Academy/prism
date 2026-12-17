@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prism\Prism\Providers\Anthropic\ValueObjects;
 
 use Prism\Prism\Streaming\StreamState;
+use Prism\Prism\Support\Json;
 use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\Usage;
 
@@ -154,7 +155,9 @@ class AnthropicStreamState extends StreamState
                 // The API requires an object here. Unusable input replays as
                 // empty; the tool result beside it reports the error.
                 $call = new ToolCall('', '', $json);
-                $blocks[$index]['input'] = $call->hasMalformedArguments() ? [] : $call->arguments();
+                // Decoded as the reply's other content is: an empty object
+                // inside the input stays an object.
+                $blocks[$index]['input'] = $call->hasMalformedArguments() ? [] : Json::decode($json, preservingContainerTypes: true);
             }
         }
 

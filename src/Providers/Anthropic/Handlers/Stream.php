@@ -36,6 +36,7 @@ use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallDeltaEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
+use Prism\Prism\Support\Json;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Citation;
 use Prism\Prism\ValueObjects\MessagePartWithCitations;
@@ -939,7 +940,7 @@ class Stream
         }
 
         try {
-            $data = json_decode($jsonData, true, flags: JSON_THROW_ON_ERROR);
+            $data = Json::decodeReply($jsonData);
 
             if ($eventType) {
                 $data['type'] = $eventType;

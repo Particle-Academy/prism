@@ -34,6 +34,7 @@ use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\ToolCallId;
+use Prism\Prism\Support\Json;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -314,7 +315,7 @@ class Stream
         }
 
         try {
-            return json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+            return Json::decodeReply($line);
         } catch (Throwable $e) {
             throw (new PrismStreamDecodeException('OpenRouter', $e))->withStreamFailureUsage($this->streamFailureUsage());
         }

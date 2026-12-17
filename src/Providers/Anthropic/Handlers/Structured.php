@@ -24,6 +24,7 @@ use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response;
 use Prism\Prism\Structured\ResponseBuilder;
 use Prism\Prism\Structured\Step;
+use Prism\Prism\Support\Json;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
@@ -56,7 +57,7 @@ class Structured
 
         $this->sendRequest();
 
-        $data = $this->httpResponse->json();
+        $data = Json::replyBody($this->httpResponse->body());
 
         $tempResponse = $this->buildTempResponse();
 
@@ -274,7 +275,7 @@ class Structured
      */
     protected function addStep(array $toolCalls, Response $tempResponse, array $toolResults = [], array $toolApprovalRequests = []): void
     {
-        $data = $this->httpResponse->json();
+        $data = Json::replyBody($this->httpResponse->body());
         $isStructuredStep = $this->determineIfStructuredStep($toolCalls, $toolResults);
 
         $this->responseBuilder->addStep(new Step(
@@ -336,7 +337,7 @@ class Structured
 
     protected function buildTempResponse(): Response
     {
-        $data = $this->httpResponse->json();
+        $data = Json::replyBody($this->httpResponse->body());
 
         $baseResponse = new Response(
             steps: new Collection,

@@ -19,6 +19,7 @@ use Prism\Prism\Providers\Anthropic\Concerns\ProcessesRateLimits;
 use Prism\Prism\Providers\Anthropic\Concerns\ResolvesThinking;
 use Prism\Prism\Providers\Anthropic\Maps\FinishReasonMap;
 use Prism\Prism\Providers\Anthropic\Maps\RequestPayloadMap;
+use Prism\Prism\Support\Json;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response;
 use Prism\Prism\Text\ResponseBuilder;
@@ -139,7 +140,7 @@ class Text
      */
     protected function addStep(array $toolResults = [], array $toolApprovalRequests = []): void
     {
-        $data = $this->httpResponse->json();
+        $data = Json::replyBody($this->httpResponse->body());
 
         $this->responseBuilder->addStep(new Step(
             text: $this->tempResponse->text,
@@ -159,7 +160,7 @@ class Text
 
     protected function prepareTempResponse(): void
     {
-        $data = $this->httpResponse->json();
+        $data = Json::replyBody($this->httpResponse->body());
 
         $this->tempResponse = new Response(
             steps: new Collection,
