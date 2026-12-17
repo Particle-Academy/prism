@@ -211,12 +211,15 @@ class ToolCallWireIds
                     $inCalls = true;
                 }
 
-                if (is_string($item['call_id'] ?? null) && $item['call_id'] !== '') {
-                    $items[$at]['call_id'] = $state->call($item['call_id']);
+                $callId = is_string($item['call_id'] ?? null) && $item['call_id'] !== '' ? $item['call_id'] : null;
+
+                if ($callId !== null) {
+                    $items[$at]['call_id'] = $state->call($callId);
                 }
 
                 if (is_string($item['id'] ?? null) && $item['id'] !== '') {
-                    $items[$at]['id'] = $state->name($item['id']);
+                    // An item id equal to its call_id stays equal to it.
+                    $items[$at]['id'] = $item['id'] === $callId ? $items[$at]['call_id'] : $state->name($item['id']);
                 }
             } elseif ($type === 'function_call_output') {
                 $inCalls = false;
