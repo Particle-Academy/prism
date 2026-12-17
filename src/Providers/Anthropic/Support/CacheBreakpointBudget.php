@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\Anthropic\Support;
 use Illuminate\Support\Facades\Log;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Support\ToolOutputMarks;
+use Prism\Prism\ValueObjects\DroppedCacheMark;
 
 /**
  * Keeps a request inside Anthropic's cache-breakpoint rules, across every
@@ -45,10 +46,15 @@ class CacheBreakpointBudget
     /**
      * @param  array<string, mixed>  $payload
      * @param  list<string>  $derivedPaths  dotted paths of marks Prism derived from hints
+     * @param  list<DroppedCacheMark>|null  $dropped  receives one entry per breakpoint dropped
      * @return array<string, mixed>
+     *
+     * @param-out list<DroppedCacheMark> $dropped
      */
-    public static function enforce(array $payload, array $derivedPaths = []): array
+    public static function enforce(array $payload, array $derivedPaths = [], ?array &$dropped = null): array
     {
+        $dropped = [];
+
         while (true) {
             $marks = static::marks($payload, $derivedPaths);
             $victim = static::nextVictim($payload, $marks);
@@ -57,7 +63,8 @@ class CacheBreakpointBudget
                 return $payload;
             }
 
-            [$mark, $rule] = $victim;
+            [$mark, $rule, $reason] = $victim;
+            $dropped[] = DroppedCacheMark::breakpoint($mark['kind'], $mark['path'], $reason);
 
             Log::warning(sprintf(
                 'Prism: dropped the %s cache breakpoint at %s (%s).',
@@ -141,7 +148,7 @@ class CacheBreakpointBudget
     /**
      * @param  array<string, mixed>  $payload
      * @param  list<array{path: string, kind: string, rank: int|null, ttl: string|null}>  $marks
-     * @return array{0: array{path: string, kind: string, rank: int|null, ttl: string|null}, 1: string}|null
+     * @return array{0: array{path: string, kind: string, rank: int|null, ttl: string|null}, 1: string, 2: 'ttl_order'|'breakpoint_limit'}|null
      */
     protected static function nextVictim(array $payload, array $marks): ?array
     {
@@ -160,7 +167,7 @@ class CacheBreakpointBudget
 
             foreach ($marks as $mark) {
                 if ($mark['path'] === $last && $mark['ttl'] !== $automatic['ttl']) {
-                    return [$automatic, 'its TTL differs from the mark on the last block'];
+                    return [$automatic, 'its TTL differs from the mark on the last block', 'ttl_order'];
                 }
             }
         }
@@ -177,11 +184,11 @@ class CacheBreakpointBudget
                     continue;
                 }
                 if (static::droppable($marks[$j])) {
-                    return [$marks[$j], "a 1h breakpoint may not follow the 5m one at {$marks[$i]['path']}"];
+                    return [$marks[$j], "a 1h breakpoint may not follow the 5m one at {$marks[$i]['path']}", 'ttl_order'];
                 }
 
                 if (static::droppable($marks[$i])) {
-                    return [$marks[$i], "it is 5m and precedes the 1h breakpoint at {$marks[$j]['path']}"];
+                    return [$marks[$i], "it is 5m and precedes the 1h breakpoint at {$marks[$j]['path']}", 'ttl_order'];
                 }
 
                 throw PrismException::coded('cache_breakpoint_conflict', sprintf(
@@ -195,12 +202,12 @@ class CacheBreakpointBudget
         // 3. At most four.
         if ($count > self::MAX_BREAKPOINTS) {
             if ($automatic !== null) {
-                return [$automatic, 'more than '.self::MAX_BREAKPOINTS.' breakpoints'];
+                return [$automatic, 'more than '.self::MAX_BREAKPOINTS.' breakpoints', 'breakpoint_limit'];
             }
 
             foreach (array_reverse($marks) as $mark) {
                 if ($mark['kind'] === self::KIND_DERIVED) {
-                    return [$mark, 'more than '.self::MAX_BREAKPOINTS.' breakpoints'];
+                    return [$mark, 'more than '.self::MAX_BREAKPOINTS.' breakpoints', 'breakpoint_limit'];
                 }
             }
 

@@ -624,7 +624,24 @@ Tool output is data, so it never places a prompt-cache breakpoint. When a `ToolR
 
 Your `ToolResult` keeps its marks; Prism sends a copy without them. It reads the output when the request is sent, so a mark added after `withMessages()` is removed too. A tool that returns a string is sent as that string.
 
-Objects in the output are sent the way `json_encode` sends them: a backed enum as its value, a date or an `ArrayObject` as `json_encode` writes it. An object that appears in several places is read once each time the request is sent, and every place gets the same copy. Output that JSON cannot send fails before anything is sent, with the error code `invalid_tool_output`. That covers an enum with no value, `INF` or `NAN`, output that refers to itself, output nested more than 480 levels deep, and output that would be more than a million JSON values, which only happens when the same objects or arrays appear in it many times over.
+Tool output may hold plain objects (a `stdClass`, or a class of your own), `JsonSerializable` objects such as collections, backed enums, dates, `ArrayObject` and `ArrayIterator`. They are sent the way `json_encode` sends them: a backed enum as its value, a date or an `ArrayObject` as `json_encode` writes it. Any other built-in PHP object (a closure, an `SplObjectStorage`, a `DOMDocument`, an exception, a time zone) fails before anything is sent, with `invalid_tool_output`; convert it to an array first. An object that appears in several places is read once each time the request is sent, and every place gets the same copy. Output that JSON cannot send fails before anything is sent, with the error code `invalid_tool_output`. That covers an enum with no value, `INF` or `NAN`, output that refers to itself, output nested more than 480 levels deep, and output that would be more than a million JSON values, which only happens when the same objects or arrays appear in it many times over. On Gemini and Ollama, which send tool output as a JSON string, output that is not valid UTF-8 fails the same way.
+
+To hear what a request dropped, pass a closure to `onCacheMarksDropped()`. It receives a list of `DroppedCacheMark`, one per mark, before anything is sent: each mark stripped from tool output (`origin` and `reason` `tool_output`, with the block `type` and the tool call `id`), and on Anthropic each breakpoint the budget dropped (`origin` `derived` or `automatic`, with its `location` and a `reason` of `breakpoint_limit` or `ttl_order`). It is complete on every send, however often the same tool result was sent before; only the log warning is written once. It is called only when something was dropped, and may be called more than once for one send. `$request->droppedCacheMarks()` gives the tool output part of the same list without reporting or logging anything.
+
+```php
+use Prism\Prism\ValueObjects\DroppedCacheMark;
+
+$response = Prism::text()
+    ->using('anthropic', 'claude-sonnet-5-5')
+    ->withMessages($messages)
+    ->onCacheMarksDropped(function (array $dropped): void {
+        foreach ($dropped as $mark) {
+            /** @var DroppedCacheMark $mark */
+            logger()->info('cache mark dropped', $mark->toArray());
+        }
+    })
+    ->asText();
+```
 
 When the output holds objects, `cache_control` marks or PHP references, the tool results in `$response->steps` and `$response->messages` hold the copy Prism sent, not your objects: objects become `stdClass` or arrays, a top-level associative array left empty by removing a mark becomes `[]`, and a subclass of `ToolResult` or `ToolResultMessage` comes back as the base class. Output that is only arrays, strings and numbers is returned as it was.
 

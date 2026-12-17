@@ -15,7 +15,9 @@ use Prism\Prism\Enums\StructuredMode;
 use Prism\Prism\Enums\ToolChoice;
 use Prism\Prism\Support\ReplayableMessages;
 use Prism\Prism\Support\ToolDispatchHooks;
+use Prism\Prism\Support\ToolOutputMarks;
 use Prism\Prism\Tool;
+use Prism\Prism\ValueObjects\DroppedCacheMark;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
 use Prism\Prism\ValueObjects\ProviderTool;
 use Prism\Prism\ValueObjects\ToolDispatch;
@@ -54,6 +56,7 @@ class Request implements PrismRequest
         protected array $providerTools = [],
         ?bool $reasoningEnabled = null,
         protected ?Closure $toolDispatchHook = null,
+        protected ?Closure $cacheMarksReport = null,
     ) {
         // The deprecated tools-array form of CallsTools finds the hook through the tools.
         ToolDispatchHooks::register($this, $tools);
@@ -164,6 +167,49 @@ class Request implements PrismRequest
         $this->messages = $messages;
 
         return $this;
+    }
+
+    /**
+     * The send's report of dropped cache marks, if one was set.
+     *
+     * @return (Closure(list<DroppedCacheMark>): void)|null
+     */
+    public function cacheMarksReport(): ?Closure
+    {
+        return $this->cacheMarksReport;
+    }
+
+    /**
+     * The marks this request's tool output drops, one per mark. Complete on
+     * every read; reading them reports and logs nothing.
+     *
+     * @return list<DroppedCacheMark>
+     */
+    public function droppedCacheMarks(): array
+    {
+        return ToolOutputMarks::droppedIn($this->messages);
+    }
+
+    /**
+     * Hands $dropped to the send's report, when one is set and something was
+     * dropped.
+     *
+     * @param  list<DroppedCacheMark>  $dropped
+     */
+    public function reportCacheMarks(array $dropped): void
+    {
+        if ($this->cacheMarksReport instanceof Closure && $dropped !== []) {
+            ($this->cacheMarksReport)($dropped);
+        }
+    }
+
+    /** A copy that reports nothing: for a payload that is only projected. */
+    public function withoutCacheMarksReport(): static
+    {
+        $copy = clone $this;
+        $copy->cacheMarksReport = null;
+
+        return $copy;
     }
 
     /**

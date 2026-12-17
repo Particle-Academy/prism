@@ -20,6 +20,7 @@ use Prism\Prism\Concerns\HasProviderTools;
 use Prism\Prism\Concerns\HasReasoning;
 use Prism\Prism\Concerns\HasTelemetryMetadata;
 use Prism\Prism\Concerns\HasTools;
+use Prism\Prism\Concerns\ReportsDroppedCacheMarks;
 use Prism\Prism\Enums\TelemetryOperation;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Streaming\Adapters\BroadcastAdapter;
@@ -49,6 +50,7 @@ class PendingRequest
     use HasReasoning;
     use HasTelemetryMetadata;
     use HasTools;
+    use ReportsDroppedCacheMarks;
 
     /**
      * @deprecated Use `asText` instead.
@@ -66,6 +68,11 @@ class PendingRequest
     public function asText(?callable $callback = null): Response
     {
         $request = $this->toRequest();
+
+        // Before anything is sent: every mark this send's tool output drops.
+        if ($request->cacheMarksReport() instanceof \Closure) {
+            $request->reportCacheMarks($request->droppedCacheMarks());
+        }
 
         $context = Telemetry::start(TelemetryOperation::Text, $this->providerKey(), $request->model(), $request, $this->telemetryUserId, $this->telemetrySessionId);
 
@@ -95,6 +102,11 @@ class PendingRequest
     {
         $failureUsage = null;
         $request = $this->toRequest();
+
+        // Before anything is sent: every mark this send's tool output drops.
+        if ($request->cacheMarksReport() instanceof \Closure) {
+            $request->reportCacheMarks($request->droppedCacheMarks());
+        }
 
         $context = Telemetry::start(TelemetryOperation::Stream, $this->providerKey(), $request->model(), $request, $this->telemetryUserId, $this->telemetrySessionId);
 
@@ -203,6 +215,7 @@ class PendingRequest
             providerTools: $this->providerTools,
             reasoningEnabled: $this->reasoningEnabled,
             toolDispatchHook: $this->toolDispatchHook,
+            cacheMarksReport: $this->cacheMarksReport,
         );
     }
 }

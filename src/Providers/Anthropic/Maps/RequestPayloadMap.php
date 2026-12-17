@@ -14,6 +14,7 @@ use Prism\Prism\Providers\Anthropic\Support\CacheBreakpointBudget;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Support\RequestPayloadProjection;
 use Prism\Prism\Text\Request as TextRequest;
+use Prism\Prism\ValueObjects\DroppedCacheMark;
 use Prism\Prism\ValueObjects\ProviderTool;
 
 /** @internal */
@@ -28,6 +29,8 @@ class RequestPayloadMap
     public static function project(TextRequest|StructuredRequest $request, string $mode): array
     {
         RequestPayloadProjection::assertProjectable($request);
+        // A projected payload is never sent, so its send's report hears nothing.
+        $request = $request->withoutCacheMarksReport();
 
         if ($mode === 'structured' && $request instanceof StructuredRequest) {
             $request = clone $request;
@@ -53,9 +56,9 @@ class RequestPayloadMap
      */
     public static function text(TextRequest $request, array $tools, mixed $thinking): array
     {
-        [$system, $messages, $derived] = self::mapPrompts($request);
+        [$system, $messages, $derived, $stripped] = self::mapPrompts($request);
 
-        return CacheBreakpointBudget::enforce(Arr::whereNotNull([
+        $payload = CacheBreakpointBudget::enforce(Arr::whereNotNull([
             'model' => $request->model(),
             'system' => $system ?: null,
             'messages' => $messages,
@@ -87,7 +90,11 @@ class RequestPayloadMap
                 ? ['effort' => $request->providerOptions('effort')]
                 : null,
             'fallbacks' => $request->providerOptions('fallbacks'),
-        ]), $derived);
+        ]), $derived, $budget);
+
+        $request->reportCacheMarks([...$stripped, ...$budget]);
+
+        return $payload;
     }
 
     /** @return array<string, mixed> */
@@ -104,7 +111,7 @@ class RequestPayloadMap
     {
         $structuredStrategy = self::createStrategy($request);
 
-        [$system, $messages, $derived] = self::mapPrompts($request);
+        [$system, $messages, $derived, $stripped] = self::mapPrompts($request);
 
         $basePayload = Arr::whereNotNull([
             'model' => $request->model(),
@@ -140,7 +147,11 @@ class RequestPayloadMap
             'fallbacks' => $request->providerOptions('fallbacks'),
         ]);
 
-        return CacheBreakpointBudget::enforce($structuredStrategy->mutatePayload($basePayload), $derived);
+        $payload = CacheBreakpointBudget::enforce($structuredStrategy->mutatePayload($basePayload), $derived, $budget);
+
+        $request->reportCacheMarks([...$stripped, ...$budget]);
+
+        return $payload;
     }
 
     public static function createStrategy(StructuredRequest $request): AnthropicStructuredStrategy
@@ -172,15 +183,16 @@ class RequestPayloadMap
     }
 
     /**
-     * The system blocks and messages, and the paths of every mark derived
-     * from a stability hint -- the marks the breakpoint budget may give up.
+     * The system blocks and messages, the paths of every mark derived from
+     * a stability hint -- the marks the breakpoint budget may give up -- and
+     * the marks stripped from replayed tool output.
      *
-     * @return array{0: array<int, mixed>, 1: array<int, mixed>, 2: list<string>}
+     * @return array{0: array<int, mixed>, 1: array<int, mixed>, 2: list<string>, 3: list<DroppedCacheMark>}
      */
     protected static function mapPrompts(TextRequest|StructuredRequest $request): array
     {
         [$system, $systemDerived] = MessageMap::mapSystemMessagesWithDerivedMarks($request->systemPrompts());
-        [$messages, $messageDerived] = MessageMap::mapWithDerivedMarks($request->messages(), $request->providerOptions(), $request->model());
+        [$messages, $messageDerived, $stripped] = MessageMap::mapWithDerivedMarks($request->messages(), $request->providerOptions(), $request->model());
 
         return [
             $system,
@@ -189,6 +201,7 @@ class RequestPayloadMap
                 ...array_map(fn (string $path): string => 'system.'.$path, $systemDerived),
                 ...array_map(fn (string $path): string => 'messages.'.$path, $messageDerived),
             ],
+            $stripped,
         ];
     }
 }

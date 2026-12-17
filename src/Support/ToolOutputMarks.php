@@ -13,6 +13,8 @@ use Illuminate\Support\Facades\Log;
 use JsonException;
 use JsonSerializable;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\ValueObjects\DroppedCacheMark;
+use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\ToolResult;
 use ReflectionClass;
 use ReflectionMethod;
@@ -276,6 +278,42 @@ class ToolOutputMarks
             $parent['out'][$frame['key']] = $built;
             $frame = $parent;
         }
+    }
+
+    /**
+     * One entry per mark the tool results in $messages would have stripped,
+     * as `tool_output` drops. Complete on every call, and reports and logs
+     * nothing: the log line is written where the marks are stripped.
+     *
+     * @param  array<int, mixed>  $messages
+     * @return list<DroppedCacheMark>
+     *
+     * @throws PrismException with code invalid_tool_output
+     */
+    public static function droppedIn(array $messages): array
+    {
+        $dropped = [];
+
+        foreach ($messages as $message) {
+            if (! $message instanceof ToolResultMessage) {
+                continue;
+            }
+
+            foreach ($message->toolResults as $toolResult) {
+                if (! is_array($toolResult->result)) {
+                    continue;
+                }
+
+                $removed = 0;
+                self::strip($toolResult->result, $removed);
+
+                for ($i = 0; $i < $removed; $i++) {
+                    $dropped[] = DroppedCacheMark::toolOutput('tool_result', $toolResult->toolCallId);
+                }
+            }
+        }
+
+        return $dropped;
     }
 
     /**

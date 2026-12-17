@@ -21,6 +21,7 @@ use Prism\Prism\Support\Json;
 use Prism\Prism\Support\StoredContentTypes;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Support\ToolOutputMarks;
+use Prism\Prism\ValueObjects\DroppedCacheMark;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -32,6 +33,9 @@ use Prism\Prism\ValueObjects\ToolResult;
 
 class MessageMap
 {
+    /** @var list<DroppedCacheMark>|null the drops of the mapping in progress */
+    protected static ?array $dropped = null;
+
     use FiltersEmptyValues;
     use NormalizesCacheControl;
 
@@ -48,64 +52,29 @@ class MessageMap
     }
 
     /**
-     * The mapped messages, and the paths (relative to `messages`, e.g.
-     * `3.content.1`) of every mark derived from a stability hint.
+     * The mapped messages, the paths (relative to `messages`, e.g.
+     * `3.content.1`) of every mark derived from a stability hint, and one
+     * entry per mark stripped from replayed tool output.
      *
      * @param  array<int, Message>  $messages
      * @param  array<string, mixed>  $requestProviderOptions
-     * @return array{0: array<int, mixed>, 1: list<string>}
+     * @return array{0: array<int, mixed>, 1: list<string>, 2: list<DroppedCacheMark>}
      */
     public static function mapWithDerivedMarks(array $messages, array $requestProviderOptions = [], ?string $model = null): array
     {
         $messages = array_values($messages);
+        // Every replayed tool output mark this mapping strips, for the send's
+        // report; set for this call only.
+        $outer = static::$dropped;
+        static::$dropped = [];
 
-        self::assertConversationSystemMessages($messages, $model);
+        try {
+            [$mapped, $derived] = self::mapAndDerive($messages, $requestProviderOptions, $model);
 
-        // Cache hints are placed before empty assistant turns are dropped: the
-        // hint reads a message's position, and dropping first would shift it.
-        $hinted = self::applyCacheHints($messages, array_map(
-            fn (Message $message): array => self::mapMessage($message, $requestProviderOptions),
-            $messages
-        ), $breakpoint);
-
-        // Where the hint's mark landed is known HERE, out of band. Nothing in
-        // the payload marks it, so no content -- tool output included -- can
-        // pass for a mark Prism placed, and nothing in the payload is rewritten.
-        $derivedPath = $breakpoint === null ? null : self::derivedMarkPath($hinted, $breakpoint);
-        $mappedMessages = self::withoutEmptyAssistantMessages($hinted);
-
-        if (isset($requestProviderOptions['tool_result_cache_type'])) {
-            $lastToolResultIndex = null;
-
-            for ($i = count($mappedMessages) - 1; $i >= 0; $i--) {
-                if ($mappedMessages[$i]['role'] === 'user' &&
-                    isset($mappedMessages[$i]['content'][0]['type']) &&
-                    $mappedMessages[$i]['content'][0]['type'] === 'tool_result') {
-                    $lastToolResultIndex = $i;
-                    break;
-                }
-            }
-
-            if ($lastToolResultIndex !== null) {
-                $lastContent = &$mappedMessages[$lastToolResultIndex]['content'];
-                $lastBlock = count($lastContent) - 1;
-                $lastContent[$lastBlock]['cache_control'] = [
-                    'type' => $requestProviderOptions['tool_result_cache_type'],
-                ];
-                unset($lastContent);
-
-                // An explicit option that lands on the hinted block replaces it.
-                if ($derivedPath === $lastToolResultIndex.'.content.'.$lastBlock) {
-                    $derivedPath = null;
-                }
-            }
+            return [$mapped, $derived, static::$dropped];
+        } finally {
+            static::$dropped = $outer;
         }
-
-        // Judged on the FINAL list: dropping an empty assistant turn changes
-        // what a system message follows.
-        self::assertSystemMessagePlacement($mappedMessages);
-
-        return [$mappedMessages, $derivedPath === null ? [] : [$derivedPath]];
     }
 
     /**
@@ -155,6 +124,63 @@ class MessageMap
         ]);
 
         return [$blocks, [(string) $breakpoint]];
+    }
+
+    /**
+     * @param  array<int, Message>  $messages
+     * @param  array<string, mixed>  $requestProviderOptions
+     * @return array{0: array<int, mixed>, 1: list<string>}
+     */
+    protected static function mapAndDerive(array $messages, array $requestProviderOptions, ?string $model): array
+    {
+
+        self::assertConversationSystemMessages($messages, $model);
+
+        // Cache hints are placed before empty assistant turns are dropped: the
+        // hint reads a message's position, and dropping first would shift it.
+        $hinted = self::applyCacheHints($messages, array_map(
+            fn (Message $message): array => self::mapMessage($message, $requestProviderOptions),
+            $messages
+        ), $breakpoint);
+
+        // Where the hint's mark landed is known HERE, out of band. Nothing in
+        // the payload marks it, so no content -- tool output included -- can
+        // pass for a mark Prism placed, and nothing in the payload is rewritten.
+        $derivedPath = $breakpoint === null ? null : self::derivedMarkPath($hinted, $breakpoint);
+        $mappedMessages = self::withoutEmptyAssistantMessages($hinted);
+
+        if (isset($requestProviderOptions['tool_result_cache_type'])) {
+            $lastToolResultIndex = null;
+
+            for ($i = count($mappedMessages) - 1; $i >= 0; $i--) {
+                if ($mappedMessages[$i]['role'] === 'user' &&
+                    isset($mappedMessages[$i]['content'][0]['type']) &&
+                    $mappedMessages[$i]['content'][0]['type'] === 'tool_result') {
+                    $lastToolResultIndex = $i;
+                    break;
+                }
+            }
+
+            if ($lastToolResultIndex !== null) {
+                $lastContent = &$mappedMessages[$lastToolResultIndex]['content'];
+                $lastBlock = count($lastContent) - 1;
+                $lastContent[$lastBlock]['cache_control'] = [
+                    'type' => $requestProviderOptions['tool_result_cache_type'],
+                ];
+                unset($lastContent);
+
+                // An explicit option that lands on the hinted block replaces it.
+                if ($derivedPath === $lastToolResultIndex.'.content.'.$lastBlock) {
+                    $derivedPath = null;
+                }
+            }
+        }
+
+        // Judged on the FINAL list: dropping an empty assistant turn changes
+        // what a system message follows.
+        self::assertSystemMessagePlacement($mappedMessages);
+
+        return [$mappedMessages, $derivedPath === null ? [] : [$derivedPath]];
     }
 
     /**
@@ -410,7 +436,12 @@ class MessageMap
             $removed = 0;
             $blocks[$index] = ToolOutputMarks::strip($block, $removed);
             $id = $block['tool_use_id'] ?? null;
-            ToolOutputMarks::reportOnce($owner, $type, is_scalar($id) ? (string) $id : '', $removed);
+            $id = is_scalar($id) ? (string) $id : '';
+            ToolOutputMarks::reportOnce($owner, $type, $id, $removed);
+
+            for ($i = 0; $i < $removed && is_array(static::$dropped); $i++) {
+                static::$dropped[] = DroppedCacheMark::toolOutput($type, $id);
+            }
         }
 
         return $blocks;
