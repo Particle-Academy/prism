@@ -102,7 +102,8 @@ class StepResultOrder
             }
 
             if ($message instanceof ToolResultMessage && $steps !== []) {
-                $steps[array_key_last($steps)]['answers'][] = $index;
+                $last = array_key_last($steps);
+                $steps[$last] = ['calls' => $steps[$last]['calls'], 'answers' => [...$steps[$last]['answers'], $index]];
             }
         }
 

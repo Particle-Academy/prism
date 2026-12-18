@@ -144,7 +144,7 @@ class MessageMap
     /**
      * @param  array<int, Message>  $messages
      * @param  array<string, mixed>  $requestProviderOptions
-     * @return array{0: array<int, mixed>, 1: list<string>, 2: array<string, int>}
+     * @return array{0: array<int, mixed>, 1: list<string>, 2: array<string, int>, 3: array<string, true>}
      */
     protected static function mapAndDerive(array $messages, array $requestProviderOptions, ?string $model): array
     {
@@ -208,7 +208,7 @@ class MessageMap
      *
      * @param  array<int, Message>  $messages
      * @param  array<int, array<string, mixed>>  $hinted  one mapped message per message
-     * @return array<string, int>
+     * @return array{0: array<string, int>, 1: array<string, true>} the ranks, and the paths of appended blocks
      *
      * @throws PrismException with code duplicate_tool_call_id
      */
@@ -974,7 +974,12 @@ class MessageMap
             ];
         }
 
-        self::$appendedBlocks ??= new WeakMap;
+        if (! self::$appendedBlocks instanceof WeakMap) {
+            /** @var WeakMap<AssistantMessage, array<int, true>> $blocks */
+            $blocks = new WeakMap;
+            self::$appendedBlocks = $blocks;
+        }
+
         self::$appendedBlocks[$owner] = $appended;
 
         // A client tool_result is never part of an assistant turn; a stored
