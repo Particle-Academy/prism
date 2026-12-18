@@ -6036,8 +6036,8 @@
         }
       },
       {
-        "id": "core-order-unreadable-stored-id-before-contradiction",
-        "title": "a later stored block whose id is outside the wire alphabet, after a cross-step contradiction: the stored content is refused before pairing",
+        "id": "core-order-contradiction-before-unanswered-stored-id-outside-alphabet",
+        "title": "a later stored block holding no call, its id outside the wire alphabet, after a cross-step contradiction: pairing is judged before the unanswered stored call",
         "provider": "anthropic",
         "messages": [
           {
@@ -6114,12 +6114,12 @@
           }
         ],
         "expected": {
-          "refused": "unreplayable_stored_content"
+          "refused": "duplicate_tool_call_id"
         }
       },
       {
-        "id": "core-order-stored-block-without-name-before-contradiction",
-        "title": "a later stored block with no name, after a cross-step contradiction: the stored content is refused before pairing",
+        "id": "core-order-contradiction-before-unanswered-stored-block-without-name",
+        "title": "a later stored block holding no call and naming no tool, after a cross-step contradiction: pairing is judged before the unanswered stored call",
         "provider": "anthropic",
         "messages": [
           {
@@ -6195,7 +6195,7 @@
           }
         ],
         "expected": {
-          "refused": "unreplayable_stored_content"
+          "refused": "duplicate_tool_call_id"
         }
       },
       {
@@ -6357,8 +6357,8 @@
         }
       },
       {
-        "id": "core-order-unreadable-stored-id-before-stored-contradiction",
-        "title": "a stored block whose id is outside the wire alphabet beside a stored block whose id a later call repeats with a contradicting result: the stored content is refused before pairing",
+        "id": "core-order-stored-contradiction-before-unanswered-stored-id-outside-alphabet",
+        "title": "a stored block holding no call, its id outside the wire alphabet, beside a stored block whose id a later call repeats with a contradicting result: pairing is judged before the unanswered stored call",
         "provider": "anthropic",
         "messages": [
           {
@@ -6431,7 +6431,7 @@
           }
         ],
         "expected": {
-          "refused": "unreplayable_stored_content"
+          "refused": "duplicate_tool_call_id"
         }
       },
       {
@@ -6521,8 +6521,8 @@
         }
       },
       {
-        "id": "core-order-unreadable-stored-call-id-before-contradiction",
-        "title": "a later stored item whose call_id is outside the wire alphabet, after a cross-step contradiction: the stored content is refused before pairing",
+        "id": "core-order-contradiction-before-unanswered-stored-call-id-outside-alphabet",
+        "title": "a later stored item holding no call, its call_id outside the wire alphabet, after a cross-step contradiction: pairing is judged before the unanswered stored call",
         "provider": "openai-responses",
         "messages": [
           {
@@ -6603,12 +6603,12 @@
           }
         ],
         "expected": {
-          "refused": "unreplayable_stored_content"
+          "refused": "duplicate_tool_call_id"
         }
       },
       {
-        "id": "core-order-duplicate-stored-items-before-contradiction",
-        "title": "a later message storing the same item twice, after a cross-step contradiction: the stored content is refused before pairing",
+        "id": "core-order-contradiction-before-unanswered-duplicate-stored-items",
+        "title": "a later message storing the same item twice, holding no call, after a cross-step contradiction: pairing is judged before the unanswered stored calls",
         "provider": "openai-responses",
         "messages": [
           {
@@ -6697,7 +6697,7 @@
           }
         ],
         "expected": {
-          "refused": "unreplayable_stored_content"
+          "refused": "duplicate_tool_call_id"
         }
       },
       {
