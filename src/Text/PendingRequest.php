@@ -76,6 +76,8 @@ class PendingRequest
             // Every request the call sends reports what it dropped first.
             $response = $request->whileSending(fn (): Response => $this->provider->text($request));
             // The caller reads back its own messages, not the copies sent.
+            // A Response subclass that carries a replay copy is rebuilt as the
+            // base Response class.
             $response = ReplayableMessages::restoreTextOriginals($response);
 
             Telemetry::completed($context, $response, $response->finishReason, $response->usage);
