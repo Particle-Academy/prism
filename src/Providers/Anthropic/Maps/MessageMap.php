@@ -366,6 +366,12 @@ class MessageMap
      */
     protected static function mapAssistantContentBlocks(AssistantMessage $message, array $contentBlocks, ?array $cacheControl): array
     {
+        foreach ($contentBlocks as $block) {
+            if (! is_array($block)) {
+                throw PrismException::unreplayableStoredContent();
+            }
+        }
+
         $content = ContentBlocks::forReplay($contentBlocks);
 
         $unclaimed = array_map(
@@ -386,7 +392,10 @@ class MessageMap
                 continue;
             }
 
-            $input = ReplayGuards::canonical($block['input'] ?? null);
+            // Read as a call reads its arguments, so both sides are in one form.
+            $input = ReplayGuards::canonical(ReplayGuards::callArguments(
+                new ToolCall('', '', ToolCall::storableArguments($block['input'] ?? null))
+            ));
             $held = null;
 
             foreach ($unclaimed as $key => [$toolCall, $arguments]) {

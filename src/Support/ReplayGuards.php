@@ -20,9 +20,15 @@ class ReplayGuards
     /** Deeper than any request a provider accepts; json_encode stops at 512. */
     public const MAX_DEPTH = 512;
 
+    /** 2^53: every whole float below it is exactly one integer. */
+    protected const EXACT_INTEGER_LIMIT = 9007199254740992.0;
+
     /**
      * A value as the request writes it, so equal values compare equal however
-     * they are held (key order of objects aside, which a decoder ignores).
+     * they are held (key order of objects aside, which a decoder ignores) and
+     * however a number was written: a whole number held as a float (10.0,
+     * 1e2, -0.0) is the same number as the integer. This form is only ever
+     * compared; what is sent is the call's own arguments.
      * A value that cannot be written whole (invalid text, a non-finite
      * number, nesting deeper than a request holds) has no such form.
      *
@@ -43,6 +49,10 @@ class ReplayGuards
                 $value = get_object_vars($value);
             }
 
+            if (is_float($value) && is_finite($value) && floor($value) === $value && abs($value) < self::EXACT_INTEGER_LIMIT) {
+                return (int) $value;
+            }
+
             if (! is_array($value)) {
                 return $value;
             }
@@ -57,7 +67,7 @@ class ReplayGuards
         };
 
         try {
-            return json_encode($normalize($value, 0), JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
+            return json_encode($normalize($value, 0), JSON_THROW_ON_ERROR);
         } catch (JsonException) {
             throw PrismException::unreplayableStoredContent();
         }
