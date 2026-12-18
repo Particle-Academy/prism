@@ -143,12 +143,10 @@ it('re-sends the messages of a completed response, however the model wrote a num
 it('replays its own streamed Responses turn when the finished call item leaves out what the deltas carried', function (): void {
     [$first, $second] = storedRoundTripBodies('openai', '{"amount":10.0}', true);
     $bare = '{"id":"fc_1","type":"function_call","status":"completed","call_id":"call_1"}';
-    $first = (string) preg_replace(
-        '/"type":"response\.output_item\.done","output_index":0,"item":\{[^}]*\}/',
-        '"type":"response.output_item.done","output_index":0,"item":'.$bare,
-        $first,
-    );
-    expect($first)->toContain($bare);
+    $call = '{"id":"fc_1","type":"function_call","status":"completed","call_id":"call_1","name":"probe","arguments":'.json_encode('{"amount":10.0}').'}';
+    $done = '"type":"response.output_item.done","output_index":0,"item":';
+    expect($first)->toContain($done.$call);
+    $first = str_replace($done.$call, $done.$bare, $first);
 
     $headers = ['Content-Type' => 'text/event-stream'];
     Http::fake(['*' => Http::sequence()->push($first, 200, $headers)->push($second, 200, $headers)])->preventStrayRequests();
