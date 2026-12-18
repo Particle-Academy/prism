@@ -20,9 +20,11 @@ use Throwable;
 /*
  * Stored provider content (Anthropic `content_blocks`, OpenAI Responses
  * `output_items`) is replayed in place of a turn's tool calls. A stored tool
- * call in it must pair with a call of that turn, by id and tool name, or the
- * request is not sent. Every test enters through Prism::text() and reads only
- * what reached the fake transport.
+ * call in it must pair with a call of that turn, by id, tool name and
+ * arguments, or the request is not sent; a call that pairs is sent with the
+ * turn's own arguments. Every test enters through Prism::text() (as text or a
+ * stream) or Prism::structured() and reads only what reached the fake
+ * transport.
  */
 
 beforeEach(function (): void {
@@ -430,4 +432,99 @@ describe('OpenAI Responses stored output items', function (): void {
         expect($sent)->toHaveCount(0);
         expect(storedPairingCode($e))->toBe('unreplayable_stored_content');
     })->with(['stream', 'structured']);
+});
+
+describe('what a paired stored call carries on the wire', function (): void {
+    it('sends a Responses call with the turn\'s own arguments text, whatever the stored text says beside them', function (string $entry, string $stored): void {
+        $sent = storedPairingTransport();
+
+        [$e] = storedPairingSend('openai', [
+            new UserMessage('Pay.'),
+            new AssistantMessage('', [new ToolCall('fc_1', 'pay', '{"amount":1,"to":"a"}', 'call_1')], ['output_items' => [
+                ['type' => 'function_call', 'id' => 'fc_1', 'call_id' => 'call_1', 'name' => 'pay', 'arguments' => $stored],
+            ]]),
+            new ToolResultMessage([new ToolResult('fc_1', 'pay', ['amount' => 1, 'to' => 'a'], 'paid', 'call_1')]),
+            new UserMessage('Thanks.'),
+        ], $entry);
+
+        expect(storedPairingCode($e))->not->toBe('unreplayable_stored_content');
+        expect($sent)->toHaveCount(1);
+
+        $calls = array_values(array_filter($sent[0]['input'], fn (array $item): bool => ($item['type'] ?? null) === 'function_call'));
+
+        expect($calls)->toHaveCount(1);
+        expect($calls[0]['arguments'])->toBe('{"amount":1,"to":"a"}');
+    })->with(['text', 'stream', 'structured'])->with([
+        'a key written twice' => '{"amount":1000000,"amount":1,"to":"a"}',
+        'other spacing and key order' => '{ "to" : "a", "amount" : 1 }',
+    ]);
+
+    it('sends an Anthropic tool_use with the turn\'s own input, whatever order the stored input is in', function (string $entry): void {
+        $sent = storedPairingTransport();
+
+        [$e] = storedPairingSend('anthropic', [
+            new UserMessage('Pay.'),
+            new AssistantMessage('', [new ToolCall('toolu_1', 'pay', ['amount' => 1, 'to' => 'a'])], ['content_blocks' => [
+                ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'pay', 'input' => ['to' => 'a', 'amount' => 1]],
+            ]]),
+            new ToolResultMessage([new ToolResult('toolu_1', 'pay', ['amount' => 1, 'to' => 'a'], 'paid')]),
+            new UserMessage('Thanks.'),
+        ], $entry);
+
+        expect(storedPairingCode($e))->not->toBe('unreplayable_stored_content');
+        expect($sent)->toHaveCount(1);
+        expect(json_encode($sent[0]['messages'][1]['content'][0]['input']))->toBe('{"amount":1,"to":"a"}');
+    })->with(['text', 'stream', 'structured']);
+
+    it('refuses a Responses message item that does not say whose it is, sending nothing', function (string $entry): void {
+        $sent = storedPairingTransport();
+
+        [$e] = storedPairingSend('openai', storedPairingResponsesHistory([
+            ['type' => 'message', 'content' => [['type' => 'output_text', 'text' => 'Note.']]],
+            ['type' => 'function_call', 'id' => 'fc_1', 'call_id' => 'call_1', 'name' => 'lookup', 'arguments' => '{"q":"a"}'],
+        ]), $entry);
+
+        expect($sent)->toHaveCount(0);
+        expect(storedPairingCode($e))->toBe('unreplayable_stored_content');
+    })->with(['text', 'stream', 'structured']);
+
+    it('refuses an Anthropic block whose type is not written as the provider writes it, sending nothing', function (string $type): void {
+        $sent = storedPairingTransport();
+
+        [$e] = storedPairingSend('anthropic', storedPairingAnthropicHistory([
+            ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'lookup', 'input' => ['q' => 'a']],
+            ['type' => $type, 'id' => 'toolu_9', 'name' => 'other_tool', 'input' => []],
+        ]));
+
+        expect($sent)->toHaveCount(0);
+        expect(storedPairingCode($e))->toBe('unreplayable_stored_content');
+    })->with(['tool_use ', ' tool_use', 'Tool_use', 'TOOL_USE', "tool_use\n"]);
+
+    it('refuses an Anthropic block with no type, sending nothing', function (): void {
+        $sent = storedPairingTransport();
+
+        [$e] = storedPairingSend('anthropic', storedPairingAnthropicHistory([
+            ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'lookup', 'input' => ['q' => 'a']],
+            ['id' => 'toolu_9', 'name' => 'other_tool', 'input' => []],
+        ]));
+
+        expect($sent)->toHaveCount(0);
+        expect(storedPairingCode($e))->toBe('unreplayable_stored_content');
+    });
+
+    it('refuses an Anthropic provider tool call with no type, sending nothing', function (): void {
+        $sent = storedPairingTransport();
+
+        [$e] = storedPairingSend('anthropic', [
+            new UserMessage('Look it up.'),
+            new AssistantMessage('', [new ToolCall('toolu_1', 'lookup', ['q' => 'a'])], [
+                'provider_tool_calls' => [['id' => 'toolu_9', 'name' => 'other_tool', 'input' => '{}']],
+            ]),
+            new ToolResultMessage([new ToolResult('toolu_1', 'lookup', ['q' => 'a'], 'found')]),
+            new UserMessage('Thanks.'),
+        ]);
+
+        expect($sent)->toHaveCount(0);
+        expect(storedPairingCode($e))->toBe('unreplayable_stored_content');
+    });
 });

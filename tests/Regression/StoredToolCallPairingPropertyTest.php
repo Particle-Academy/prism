@@ -30,7 +30,9 @@ use Throwable;
  *   `unreplayable_stored_content`;
  * - not altered: exactly one request is sent;
  * - whenever a request is sent, every client tool call on it is one the
- *   generator made (same id, tool name and arguments), and each appears once.
+ *   generator made, with the same id, tool name and arguments written
+ *   exactly as that call writes them (stored arguments that read the same
+ *   but are written differently are drawn too), and each appears once.
  *
  * Inputs are drawn with Randomizer::getInt() only, so the run is the same on
  * every supported PHP version.
@@ -67,9 +69,10 @@ function storedPairingShuffle(Randomizer $random, array $list): array
 
 /**
  * One random history for a provider, whether its stored content was altered,
- * and the calls it really made as [id, name, arguments] (Responses: call_id).
+ * and the calls it really made as [id, name, arguments as the call writes
+ * them] (Responses: call_id).
  *
- * @return array{messages: array<int, mixed>, altered: bool, calls: array<int, array{0: string, 1: string, 2: array<string, int>}>}
+ * @return array{messages: array<int, mixed>, altered: bool, calls: array<int, array{0: string, 1: string, 2: string}>}
  */
 function storedPairingHistory(Randomizer $random, string $provider): array
 {
@@ -86,20 +89,29 @@ function storedPairingHistory(Randomizer $random, string $provider): array
 
         for ($i = 0, $k = $random->getInt(1, 3); $i < $k; $i++) {
             $name = storedPairingPick($random, STORED_PAIRING_NAMES);
-            $arguments = ['n' => $random->getInt(0, 9)];
+            $arguments = ['n' => $random->getInt(0, 9), 'm' => $random->getInt(0, 9)];
+            $json = (string) json_encode($arguments);
+            // The same arguments written another way: keys reordered, and for
+            // Responses text also other spacing or a key written twice.
+            $variant = $random->getInt(0, 3);
 
             if ($anthropic) {
                 $id = "toolu_{$t}_{$i}";
                 $toolCalls[] = new ToolCall($id, $name, $arguments);
-                $stored[] = ['type' => 'tool_use', 'id' => $id, 'name' => $name, 'input' => $arguments];
+                $stored[] = ['type' => 'tool_use', 'id' => $id, 'name' => $name, 'input' => $variant === 0 ? array_reverse($arguments, true) : $arguments];
                 $results[] = new ToolResult($id, $name, $arguments, 'ok');
-                $realCalls[] = [$id, $name, $arguments];
+                $realCalls[] = [$id, $name, $json];
             } else {
                 $id = "fc_{$t}_{$i}";
                 $callId = "call_{$t}_{$i}";
-                $json = (string) json_encode($arguments);
                 $toolCalls[] = new ToolCall($id, $name, $json, $callId);
-                $item = ['type' => 'function_call', 'id' => $id, 'call_id' => $callId, 'name' => $name, 'arguments' => $json];
+                $text = match ($variant) {
+                    0 => (string) json_encode(array_reverse($arguments, true)),
+                    1 => "{ \"n\" : {$arguments['n']} , \"m\" : {$arguments['m']} }",
+                    2 => '{"n":'.(100 + $random->getInt(0, 9)).','.substr($json, 1),
+                    default => $json,
+                };
+                $item = ['type' => 'function_call', 'id' => $id, 'call_id' => $callId, 'name' => $name, 'arguments' => $text];
 
                 // A streamed item may be kept without an item id.
                 if ($random->getInt(0, 3) === 0) {
@@ -108,7 +120,7 @@ function storedPairingHistory(Randomizer $random, string $provider): array
 
                 $stored[] = $item;
                 $results[] = new ToolResult($id, $name, $arguments, 'ok', $callId);
-                $realCalls[] = [$callId, $name, $arguments];
+                $realCalls[] = [$callId, $name, $json];
             }
         }
 
@@ -124,12 +136,12 @@ function storedPairingHistory(Randomizer $random, string $provider): array
 
             if ($random->getInt(0, 1) === 1) {
                 $altered = true;
-                $forged = ['type' => 'tool_use', 'id' => 'toolu_x'.$fresh++, 'name' => storedPairingPick($random, STORED_PAIRING_NAMES), 'input' => []];
+                $stray = ['type' => 'tool_use', 'id' => 'toolu_x'.$fresh++, 'name' => storedPairingPick($random, STORED_PAIRING_NAMES), 'input' => []];
 
                 if ($random->getInt(0, 1) === 0) {
-                    $additional['thinking_blocks'] = [...$additional['thinking_blocks'] ?? [], $forged];
+                    $additional['thinking_blocks'] = [...$additional['thinking_blocks'] ?? [], $stray];
                 } else {
-                    $additional['provider_tool_calls'] = [[...$forged, 'input' => '{}']];
+                    $additional['provider_tool_calls'] = [[...$stray, 'input' => '{}']];
                 }
             }
         } elseif ($random->getInt(0, 1) === 1) {
@@ -155,7 +167,7 @@ function storedPairingHistory(Randomizer $random, string $provider): array
                     $stored[] = $stored[$target];
                     break;
                 case 4: // the call's own id and tool with other arguments
-                    $changed = ['n' => 10 + $random->getInt(0, 9)];
+                    $changed = ['n' => 10 + $random->getInt(0, 9), 'm' => 0];
 
                     if ($anthropic) {
                         $stored[$target]['input'] = $changed;
@@ -190,8 +202,8 @@ function storedPairingHistory(Randomizer $random, string $provider): array
 }
 
 /**
- * The client tool calls on one request body, as [id, name, arguments]
- * (Responses: [call_id, name, decoded arguments]).
+ * The client tool calls on one request body, as [id, name, arguments as
+ * written on the wire] (Responses: call_id, and the arguments text as sent).
  *
  * @param  array<string, mixed>  $body
  * @return array<int, array{0: mixed, 1: mixed, 2: mixed}>
@@ -204,7 +216,7 @@ function storedPairingWireCalls(string $provider, array $body): array
         foreach ($body['messages'] ?? [] as $message) {
             foreach (is_array($message['content'] ?? null) ? $message['content'] : [] as $block) {
                 if (($block['type'] ?? null) === 'tool_use') {
-                    $calls[] = [$block['id'] ?? null, $block['name'] ?? null, $block['input'] ?? null];
+                    $calls[] = [$block['id'] ?? null, $block['name'] ?? null, json_encode($block['input'] ?? null)];
                 }
             }
         }
@@ -214,7 +226,7 @@ function storedPairingWireCalls(string $provider, array $body): array
 
     foreach ($body['input'] ?? [] as $item) {
         if (($item['type'] ?? null) === 'function_call') {
-            $calls[] = [$item['call_id'] ?? null, $item['name'] ?? null, json_decode((string) ($item['arguments'] ?? ''), true)];
+            $calls[] = [$item['call_id'] ?? null, $item['name'] ?? null, $item['arguments'] ?? null];
         }
     }
 
