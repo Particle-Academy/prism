@@ -165,3 +165,34 @@ it('sends calls without item ids whose call_id repeats, renamed', function (bool
         ->and($outputs['one'])->toBe($byArguments['{"q":1}'])
         ->and($outputs['two'])->toBe($byArguments['{"q":2}']);
 })->with(['across turns' => [false], 'within a step' => [true]]);
+
+/*
+ * A result that reaches a lone call only by its call_id (its own id names no
+ * call, or is empty) answers that call if it names the call's tool. Its
+ * arguments are never compared with the call's.
+ */
+dataset('a result id naming no call', ['an id naming no call' => ['ghost'], 'an empty id' => ['']]);
+
+it('sends a lone call\'s result reached by call_id whatever arguments it states', function (string $id): void {
+    [$input, $error] = runSend([
+        new UserMessage('go'),
+        new AssistantMessage('', [new ToolCall('fc_a', 'f', ['q' => '1'], 'call_a')]),
+        new ToolResultMessage([new ToolResult($id, 'f', ['q' => '2'], 'r', 'call_a')]),
+        new UserMessage('again'),
+    ]);
+
+    expect($error)->toBeNull()
+        ->and(array_column(runItems($input, 'function_call_output'), 'call_id', 'output'))->toBe(['r' => 'call_a']);
+})->with('a result id naming no call');
+
+it('refuses a lone call\'s result reached by call_id that names another tool', function (string $id): void {
+    [$input, $error] = runSend([
+        new UserMessage('go'),
+        new AssistantMessage('', [new ToolCall('fc_a', 'delete', ['q' => '1'], 'call_a')]),
+        new ToolResultMessage([new ToolResult($id, 'lookup', [], 'r', 'call_a')]),
+        new UserMessage('again'),
+    ]);
+
+    expect($input)->toBeNull()
+        ->and($error?->code())->toBe('duplicate_tool_call_id');
+})->with('a result id naming no call');
