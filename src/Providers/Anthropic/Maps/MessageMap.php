@@ -12,6 +12,7 @@ use Prism\Prism\Contracts\DeclaresCacheStability;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Enums\CacheStability;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Exceptions\PrismStoredContentRefused;
 use Prism\Prism\Providers\Anthropic\Concerns\NormalizesCacheControl;
 use Prism\Prism\Providers\Anthropic\Support\ContentBlocks;
 use Prism\Prism\Providers\Support\Payload;
@@ -239,7 +240,7 @@ class MessageMap
                 $toolCall += ['type' => 'server_tool_use'];
 
                 if (! in_array($toolCall['type'], ContentBlocks::SERVER_TOOL_USE_TYPES, true)) {
-                    throw PrismException::unreplayableStoredContent();
+                    throw new PrismStoredContentRefused;
                 }
 
                 $content[] = Payload::compact([
@@ -255,7 +256,7 @@ class MessageMap
             foreach (self::storedList($message->additionalContent['provider_tool_results']) as $toolResult) {
                 // A server tool's result only, never a client `tool_result`.
                 if (! self::isServerToolResultType($toolResult['type'] ?? null)) {
-                    throw PrismException::unreplayableStoredContent();
+                    throw new PrismStoredContentRefused;
                 }
 
                 $content[] = Payload::compact([
@@ -362,13 +363,13 @@ class MessageMap
      * @param  array<string, mixed>|null  $cacheControl
      * @return array<string, mixed>
      *
-     * @throws PrismException `unreplayable_stored_content`
+     * @throws PrismStoredContentRefused
      */
     protected static function mapAssistantContentBlocks(AssistantMessage $message, array $contentBlocks, ?array $cacheControl): array
     {
         foreach ($contentBlocks as $block) {
             if (! is_array($block)) {
-                throw PrismException::unreplayableStoredContent();
+                throw new PrismStoredContentRefused;
             }
         }
 
@@ -386,7 +387,7 @@ class MessageMap
             // Block types are lower-case words; a type written any other way
             // (padded, cased) would pass by every check that names one.
             if (! is_string($type) || preg_match('/\A[a-z][a-z0-9_]*\z/', $type) !== 1 || $type === 'tool_result') {
-                throw PrismException::unreplayableStoredContent();
+                throw new PrismStoredContentRefused;
             }
 
             if ($type !== 'tool_use') {
@@ -410,7 +411,7 @@ class MessageMap
             }
 
             if ($held === null) {
-                throw PrismException::unreplayableStoredContent();
+                throw new PrismStoredContentRefused;
             }
 
             // What was compared is what is sent: the call's own arguments.
@@ -427,17 +428,17 @@ class MessageMap
     /**
      * @return list<array<string, mixed>>
      *
-     * @throws PrismException `unreplayable_stored_content` for anything but a list of objects
+     * @throws PrismStoredContentRefused for anything but a list of objects
      */
     protected static function storedList(mixed $stored): array
     {
         if (! is_array($stored) || ! array_is_list($stored)) {
-            throw PrismException::unreplayableStoredContent();
+            throw new PrismStoredContentRefused;
         }
 
         foreach ($stored as $item) {
             if (! is_array($item)) {
-                throw PrismException::unreplayableStoredContent();
+                throw new PrismStoredContentRefused;
             }
         }
 
@@ -462,7 +463,7 @@ class MessageMap
 
             foreach ($blocks as $block) {
                 if (! is_array($block) || ! in_array($block['type'] ?? null, ContentBlocks::THINKING_TYPES, true)) {
-                    throw PrismException::unreplayableStoredContent();
+                    throw new PrismStoredContentRefused;
                 }
             }
 

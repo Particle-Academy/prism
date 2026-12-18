@@ -14,8 +14,6 @@ class PrismException extends Exception implements JsonSerializable
 {
     private ?StreamFailureUsage $streamFailureUsage = null;
 
-    private ?string $stableCode = null;
-
     public function streamFailureUsage(): ?StreamFailureUsage
     {
         return $this->streamFailureUsage;
@@ -162,33 +160,5 @@ class PrismException extends Exception implements JsonSerializable
             ucfirst($method),
             $provider,
         ));
-    }
-
-    /** Names no id, tool or content. */
-    public static function unreplayableStoredContent(): self
-    {
-        return (new self(
-            'Stored provider content in this request holds a tool call that is not one of the '
-            .'calls of its turn, or a block or item that does not belong where it is, so the '
-            .'request was not sent.'
-        ))->withErrorCode('unreplayable_stored_content');
-    }
-
-    /**
-     * The stable code of a refusal, or null: the same string the TypeScript
-     * and Python ports carry. A METHOD, as on `PrismUrlRefused` and
-     * `PrismRunException`, which narrow it to a string: `Exception::$code` is
-     * an int.
-     */
-    public function code(): ?string
-    {
-        return $this->stableCode;
-    }
-
-    private function withErrorCode(string $code): static
-    {
-        $this->stableCode = $code;
-
-        return $this;
     }
 }

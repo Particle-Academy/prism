@@ -7,6 +7,7 @@ namespace Tests\Regression;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Exceptions\PrismStoredContentRefused;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
@@ -551,4 +552,17 @@ describe('what a paired stored call carries on the wire', function (): void {
         expect(storedPairingCode($e))->not->toBe('unreplayable_stored_content');
         expect($sent)->toHaveCount(1);
     })->with(['anthropic', 'openai'])->with(['{"amount":10.0}', '{"amount":1e2}', '{"amount":-0.0}', '{"amount":0.1}', '{"amount":[1.0,{"x":2.50}]}']);
+});
+
+it('refuses as a PrismException subclass carrying the code, leaving PrismException itself as it was', function (): void {
+    storedPairingTransport();
+
+    [$e] = storedPairingSend('anthropic', storedPairingAnthropicHistory([
+        ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'other_tool', 'input' => ['q' => 'a']],
+    ]));
+
+    expect($e)->toBeInstanceOf(PrismStoredContentRefused::class)
+        ->and($e)->toBeInstanceOf(PrismException::class)
+        ->and($e?->getCode())->toBe(0)
+        ->and(method_exists(PrismException::class, 'code'))->toBeFalse();
 });

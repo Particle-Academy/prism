@@ -6,7 +6,7 @@ namespace Prism\Prism\Providers\OpenAI\Maps;
 
 use Exception;
 use Prism\Prism\Contracts\Message;
-use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Exceptions\PrismStoredContentRefused;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
 use Prism\Prism\Support\ReplayGuards;
 use Prism\Prism\ValueObjects\Media\Document;
@@ -214,7 +214,7 @@ class MessageMap
      * @param  array<array-key, ToolCall>  $toolCalls
      * @return array<array-key, ToolCall> per stored function_call (by its key), the call it holds
      *
-     * @throws PrismException `unreplayable_stored_content`
+     * @throws PrismStoredContentRefused
      */
     protected static function pairFunctionCalls(array $outputItems, array $toolCalls): array
     {
@@ -231,7 +231,7 @@ class MessageMap
 
             /** @var array<string, mixed> $item */
             if ($item['type'] === 'message' && ($item['role'] ?? null) !== 'assistant') {
-                throw PrismException::unreplayableStoredContent();
+                throw new PrismStoredContentRefused;
             }
 
             if ($item['type'] !== 'function_call') {
@@ -254,7 +254,7 @@ class MessageMap
             }
 
             if ($held === null) {
-                throw PrismException::unreplayableStoredContent();
+                throw new PrismStoredContentRefused;
             }
 
             $pairs[$itemKey] = $unclaimed[$held][0];

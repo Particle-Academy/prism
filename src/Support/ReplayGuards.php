@@ -6,7 +6,7 @@ namespace Prism\Prism\Support;
 
 use JsonException;
 use JsonSerializable;
-use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Exceptions\PrismStoredContentRefused;
 use Prism\Prism\ValueObjects\ToolCall;
 use stdClass;
 
@@ -32,13 +32,13 @@ class ReplayGuards
      * A value that cannot be written whole (invalid text, a non-finite
      * number, nesting deeper than a request holds) has no such form.
      *
-     * @throws PrismException `unreplayable_stored_content`
+     * @throws PrismStoredContentRefused
      */
     public static function canonical(mixed $value): string
     {
         $normalize = function (mixed $value, int $depth) use (&$normalize): mixed {
             if ($depth > self::MAX_DEPTH) {
-                throw PrismException::unreplayableStoredContent();
+                throw new PrismStoredContentRefused;
             }
 
             if ($value instanceof JsonSerializable) {
@@ -69,7 +69,7 @@ class ReplayGuards
         try {
             return json_encode($normalize($value, 0), JSON_THROW_ON_ERROR);
         } catch (JsonException) {
-            throw PrismException::unreplayableStoredContent();
+            throw new PrismStoredContentRefused;
         }
     }
 
@@ -78,14 +78,14 @@ class ReplayGuards
      * as none), so stored content is compared with, and replaced by, exactly
      * what the call itself would send.
      *
-     * @throws PrismException `unreplayable_stored_content`
+     * @throws PrismStoredContentRefused
      */
     public static function callArguments(ToolCall $toolCall): stdClass
     {
         try {
             $decoded = json_decode($toolCall->replayableArgumentsText(), false, self::MAX_DEPTH, JSON_THROW_ON_ERROR);
         } catch (JsonException) {
-            throw PrismException::unreplayableStoredContent();
+            throw new PrismStoredContentRefused;
         }
 
         return $decoded instanceof stdClass ? $decoded : new stdClass;
