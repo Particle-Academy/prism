@@ -1011,7 +1011,11 @@ class MessageMap
             $input = $block['input'] ?? null;
 
             if (! is_array($input) && ! is_object($input) && (! is_string($input) || (new ToolCall('', '', $input))->hasMalformedArguments())) {
-                throw PrismException::unreplayableStoredContent();
+                // Under a call's own id it is a second, different record of
+                // that id; under no call's id, a record with nothing to send.
+                throw in_array($block['id'] ?? null, $callIds, true)
+                    ? PrismException::duplicateToolCallId()
+                    : PrismException::unreplayableStoredContent();
             }
         }
 

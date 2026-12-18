@@ -162,10 +162,10 @@ class ToolCallWireIds
                     continue;
                 }
 
-                // An empty id is no id: a call or result without one pairs
-                // with nothing. A result, client or server, answers a call by
-                // its tool_use_id, so one without that as text has none.
-                if ((self::isAnthropicCall($block['type'] ?? null) && ($block['id'] ?? '') === '' && ($block['type'] === 'tool_use' || array_key_exists('id', $block)))
+                // An empty id is no id: a call or result without one as text
+                // pairs with nothing, client or server. A result answers a
+                // call by its tool_use_id.
+                if ((self::isAnthropicCall($block['type'] ?? null) && (! is_string($block['id'] ?? null) || $block['id'] === ''))
                     || (self::isAnthropicResult($block['type'] ?? null) && (! is_string($block['tool_use_id'] ?? null) || $block['tool_use_id'] === ''))) {
                     throw PrismException::coded('invalid_tool_call_id', ToolCallIds::MESSAGE);
                 }

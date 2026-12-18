@@ -316,6 +316,7 @@ class MessageMap
 
         $taken = [];
         $unreadable = false;
+        $contradicted = false;
 
         foreach ($outputItems as $item) {
             // Read by key whether it is replayed or dropped.
@@ -360,6 +361,10 @@ class MessageMap
                     // no call, have nothing to send in their place: refused,
                     // after any call left unheld is.
                     $unreadable = $unreadable || ($held === null && (new ToolCall('', '', $text))->hasMalformedArguments());
+                    // Such an item under a call's own call_id is a second,
+                    // different record of that id.
+                    $contradicted = $contradicted || ($held === null && (new ToolCall('', '', $text))->hasMalformedArguments()
+                        && in_array($item['call_id'], array_map(self::callIdOf(...), $toolCalls), true));
 
                     if ($held !== null) {
                         $taken[$held] = true;
@@ -378,6 +383,10 @@ class MessageMap
                 $toolCall->assertUsableArguments();
                 $this->mappedMessages[] = $this->functionCallItem($toolCall);
             }
+        }
+
+        if ($contradicted) {
+            throw PrismException::duplicateToolCallId();
         }
 
         if ($unreadable) {

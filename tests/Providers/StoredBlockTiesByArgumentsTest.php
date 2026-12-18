@@ -228,9 +228,10 @@ it('refuses a stored server tool call with no usable id', function (string $type
 })->with(['server_tool_use', 'mcp_tool_use'])->with(['content blocks', 'provider tool calls'])->with('server calls without an id');
 
 /*
- * A stored entry whose arguments cannot be read, holding no call, stands in
- * for nothing a result can answer with arguments: a result with arguments
- * paired with it contradicts it. A result with none claims nothing.
+ * A stored entry whose arguments cannot be read, holding no call, under a
+ * call's own id is a second, different record of that id: results with
+ * arguments paired by that id contradict it. Only the provider's identical
+ * record of a malformed call ties, and replays.
  */
 it('refuses results with arguments where an unreadable stored entry holding no call shares their id', function (string $provider): void {
     $stored = $provider === 'anthropic'
