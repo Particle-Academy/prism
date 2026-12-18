@@ -16,6 +16,7 @@ use Prism\Prism\Providers\Anthropic\Concerns\NormalizesCacheControl;
 use Prism\Prism\Providers\Anthropic\Support\ContentBlocks;
 use Prism\Prism\Providers\Support\Payload;
 use Prism\Prism\Support\Json;
+use Prism\Prism\Support\ReplayGuards;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -231,9 +232,17 @@ class MessageMap
             : [];
 
         if (isset($message->additionalContent['provider_tool_calls'])) {
-            foreach ($message->additionalContent['provider_tool_calls'] as $toolCall) {
+            foreach (self::storedList($message->additionalContent['provider_tool_calls']) as $toolCall) {
+                // Server-executed tool use only. A client `tool_use` here would
+                // be a call none of the turn's tool calls made.
+                $toolCall += ['type' => 'server_tool_use'];
+
+                if (! in_array($toolCall['type'], ContentBlocks::SERVER_TOOL_USE_TYPES, true)) {
+                    throw PrismException::unreplayableStoredContent();
+                }
+
                 $content[] = Payload::compact([
-                    'type' => $toolCall['type'] ?? 'server_tool_use',
+                    'type' => $toolCall['type'],
                     'id' => $toolCall['id'] ?? null,
                     'name' => $toolCall['name'] ?? null,
                     'input' => self::providerToolInput($toolCall['input'] ?? null),
@@ -242,7 +251,12 @@ class MessageMap
         }
 
         if (isset($message->additionalContent['provider_tool_results'])) {
-            foreach ($message->additionalContent['provider_tool_results'] as $toolResult) {
+            foreach (self::storedList($message->additionalContent['provider_tool_results']) as $toolResult) {
+                // A server tool's result only, never a client `tool_result`.
+                if (! self::isServerToolResultType($toolResult['type'] ?? null)) {
+                    throw PrismException::unreplayableStoredContent();
+                }
+
                 $content[] = Payload::compact([
                     'type' => $toolResult['type'],
                     'tool_use_id' => $toolResult['tool_use_id'] ?? null,
@@ -336,9 +350,11 @@ class MessageMap
 
     /**
      * The stored blocks are sent in place of the turn's calls, so each stored
-     * tool_use must BE one of those calls: same id, same tool name, and no two
-     * blocks claiming one call. Anything else would tell the provider a tool
-     * was called that no call of the turn made, and the request is refused.
+     * tool_use must BE one of those calls: same id, same tool name and same
+     * input, with no two blocks claiming one call. A client tool_result never
+     * belongs in an assistant turn. Anything else would tell the provider
+     * something about the turn's tool calls that is not what they were, and
+     * the request is refused.
      *
      * @param  array<int, array<string, mixed>>  $contentBlocks
      * @param  array<string, mixed>|null  $cacheControl
@@ -350,17 +366,29 @@ class MessageMap
     {
         $content = ContentBlocks::forReplay($contentBlocks);
 
-        $unclaimed = $message->toolCalls;
+        $unclaimed = array_map(
+            fn (ToolCall $toolCall): array => [$toolCall, ReplayGuards::canonical($toolCall->argumentsAsObject())],
+            $message->toolCalls,
+        );
 
         foreach ($content as $block) {
-            if (($block['type'] ?? null) !== 'tool_use') {
+            $type = $block['type'] ?? null;
+
+            if ($type === 'tool_result') {
+                throw PrismException::unreplayableStoredContent();
+            }
+
+            if ($type !== 'tool_use') {
                 continue;
             }
 
+            $input = ReplayGuards::canonical($block['input'] ?? null);
             $held = null;
 
-            foreach ($unclaimed as $key => $toolCall) {
-                if (($block['id'] ?? null) === $toolCall->id && ($block['name'] ?? null) === $toolCall->name) {
+            foreach ($unclaimed as $key => [$toolCall, $arguments]) {
+                if (($block['id'] ?? null) === $toolCall->id
+                    && ($block['name'] ?? null) === $toolCall->name
+                    && $input === $arguments) {
                     $held = $key;
 
                     break;
@@ -381,12 +409,48 @@ class MessageMap
     }
 
     /**
+     * @return list<array<string, mixed>>
+     *
+     * @throws PrismException `unreplayable_stored_content` for anything but a list of objects
+     */
+    protected static function storedList(mixed $stored): array
+    {
+        if (! is_array($stored) || ! array_is_list($stored)) {
+            throw PrismException::unreplayableStoredContent();
+        }
+
+        foreach ($stored as $item) {
+            if (! is_array($item)) {
+                throw PrismException::unreplayableStoredContent();
+            }
+        }
+
+        /** @var list<array<string, mixed>> $stored */
+        return $stored;
+    }
+
+    protected static function isServerToolResultType(mixed $type): bool
+    {
+        return is_string($type) && $type !== 'tool_result' && str_ends_with($type, '_tool_result');
+    }
+
+    /**
      * @return array<int, array<string, mixed>>
      */
     protected static function mapAssistantThinking(AssistantMessage $message): array
     {
         if (is_array($message->additionalContent['thinking_blocks'] ?? null)) {
-            return array_values($message->additionalContent['thinking_blocks']);
+            // Replayed as stored, so only what may be there: thinking and
+            // redacted thinking. Anything else would reach the provider unchecked.
+            $blocks = array_values($message->additionalContent['thinking_blocks']);
+
+            foreach ($blocks as $block) {
+                if (! is_array($block) || ! in_array($block['type'] ?? null, ContentBlocks::THINKING_TYPES, true)) {
+                    throw PrismException::unreplayableStoredContent();
+                }
+            }
+
+            return $blocks;
         }
 
         if (isset($message->additionalContent['thinking']) && isset($message->additionalContent['thinking_signature'])) {

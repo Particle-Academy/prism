@@ -169,7 +169,8 @@ class PrismException extends Exception implements JsonSerializable
     {
         return (new self(
             'Stored provider content in this request holds a tool call that is not one of the '
-            .'calls of its turn, so the request was not sent.'
+            .'calls of its turn, or a block or item that does not belong where it is, so the '
+            .'request was not sent.'
         ))->withErrorCode('unreplayable_stored_content');
     }
 
