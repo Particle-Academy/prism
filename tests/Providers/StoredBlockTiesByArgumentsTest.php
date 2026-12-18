@@ -1,0 +1,204 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Providers;
+
+use Illuminate\Support\Facades\Http;
+use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Facades\Prism;
+use Prism\Prism\ValueObjects\Messages\AssistantMessage;
+use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
+use Prism\Prism\ValueObjects\Messages\UserMessage;
+use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\ToolResult;
+
+/*
+|--------------------------------------------------------------------------
+| A stored block ties to its call by id and arguments
+|--------------------------------------------------------------------------
+|
+| Arguments that cannot be read are not arguments. A call holding them is
+| tied only by the provider's own record of it: the same id, stored tool
+| name and identical raw text. An empty placeholder, another name or other
+| text never ties; the call is then appended after the stored content and
+| refused for its arguments, so a stored block can never lend one call's
+| name to another call's result.
+|
+| A server tool's stored result answers its call by tool_use_id; one with
+| no usable tool_use_id is refused like a client result with none.
+|
+*/
+
+/** @return array{0: bool, 1: ?PrismException} whether a request was sent, and the refusal */
+function tieSend(string $provider, array $messages): array
+{
+    Http::preventStrayRequests();
+    Http::fake(['*' => Http::response([], 500)]);
+
+    $error = null;
+
+    try {
+        Prism::text()->using($provider, $provider === 'anthropic' ? 'claude-opus-5-5' : 'gpt-5')->withMessages($messages)->asText();
+    } catch (PrismException $e) {
+        $error = $e;
+    } catch (\Throwable) {
+    }
+
+    return [Http::recorded()->isNotEmpty(), $error];
+}
+
+/** @return list<ToolCall> two calls share call_b; the first one's arguments cannot be read */
+function tieCalls(bool $malformed = true): array
+{
+    return [
+        new ToolCall('call_b', 'g', $malformed ? '{bad' : ['q' => '0.1.0']),
+        new ToolCall('call_a', 'f', ['x' => 1]),
+        new ToolCall('call_b', 'g', ['q' => '0.2.0']),
+    ];
+}
+
+function tieResults(): ToolResultMessage
+{
+    return new ToolResultMessage([
+        new ToolResult('call_b', 'g', [], 'g first'),
+        new ToolResult('call_a', 'f', ['x' => 1], 'f'),
+        new ToolResult('call_b', 'g', ['q' => '0.2.0'], 'g second'),
+    ]);
+}
+
+it('never ties a stored tool_use with unreadable input to a call with unreadable arguments (Anthropic)', function (): void {
+    [$sent, $error] = tieSend('anthropic', [
+        new UserMessage('go'),
+        new AssistantMessage('', tieCalls(), ['content_blocks' => [
+            ['type' => 'tool_use', 'id' => 'call_b', 'name' => 'f', 'input' => '{bad'],
+        ]]),
+        tieResults(),
+    ]);
+
+    expect($sent)->toBeFalse()
+        ->and($error?->code())->toBe('malformed_tool_call_arguments');
+});
+
+it('never ties a stored function_call with unreadable arguments to a call with unreadable arguments (Responses)', function (): void {
+    [$sent, $error] = tieSend('openai', [
+        new UserMessage('go'),
+        new AssistantMessage('', tieCalls(), ['output_items' => [
+            ['type' => 'function_call', 'id' => 'fc_1', 'call_id' => 'call_b', 'name' => 'f', 'arguments' => '{bad'],
+        ]]),
+        tieResults(),
+    ]);
+
+    expect($sent)->toBeFalse()
+        ->and($error?->code())->toBe('malformed_tool_call_arguments');
+});
+
+it('refuses a stored tool_use with unreadable input even where a call has its id (Anthropic)', function (): void {
+    [$sent, $error] = tieSend('anthropic', [
+        new UserMessage('go'),
+        new AssistantMessage('', tieCalls(false), ['content_blocks' => [
+            ['type' => 'tool_use', 'id' => 'call_b', 'name' => 'f', 'input' => '{bad'],
+        ]]),
+        tieResults(),
+    ]);
+
+    expect($sent)->toBeFalse()
+        ->and($error)->toBeInstanceOf(PrismException::class);
+});
+
+it('refuses a stored function_call with unreadable arguments even where a call has its call_id (Responses)', function (): void {
+    [$sent, $error] = tieSend('openai', [
+        new UserMessage('go'),
+        new AssistantMessage('', tieCalls(false), ['output_items' => [
+            ['type' => 'function_call', 'id' => 'fc_1', 'call_id' => 'call_b', 'name' => 'f', 'arguments' => '{bad'],
+        ]]),
+        tieResults(),
+    ]);
+
+    expect($sent)->toBeFalse()
+        ->and($error)->toBeInstanceOf(PrismException::class);
+});
+
+/** @return list<mixed> a call whose arguments cannot be read, answered, with $stored as its stored record */
+function tieOwnRecord(string $provider, array $stored): array
+{
+    return [
+        new UserMessage('go'),
+        new AssistantMessage('', [new ToolCall('call_m', 'g', '{"q":')], [$provider === 'anthropic' ? 'content_blocks' : 'output_items' => [$stored]]),
+        new ToolResultMessage([new ToolResult('call_m', 'g', [], 'The arguments could not be read.')]),
+    ];
+}
+
+it('replays the provider\'s own record of a call whose arguments cannot be read', function (string $provider, array $stored): void {
+    [$sent, $error] = tieSend($provider, tieOwnRecord($provider, $stored));
+
+    expect($error)->toBeNull()
+        ->and($sent)->toBeTrue();
+})->with([
+    'Anthropic' => ['anthropic', ['type' => 'tool_use', 'id' => 'call_m', 'name' => 'g', 'input' => '{"q":']],
+    'Responses' => ['openai', ['type' => 'function_call', 'id' => 'fc_m', 'call_id' => 'call_m', 'name' => 'g', 'arguments' => '{"q":']],
+]);
+
+it('never ties a placeholder, another name or other text to a call whose arguments cannot be read', function (string $provider, array $stored): void {
+    [$sent, $error] = tieSend($provider, tieOwnRecord($provider, $stored));
+
+    expect($sent)->toBeFalse()
+        ->and($error?->code())->toBe('malformed_tool_call_arguments');
+})->with([
+    'Anthropic, an empty placeholder' => ['anthropic', ['type' => 'tool_use', 'id' => 'call_m', 'name' => 'g', 'input' => []]],
+    'Anthropic, another name' => ['anthropic', ['type' => 'tool_use', 'id' => 'call_m', 'name' => 'f', 'input' => '{"q":']],
+    'Anthropic, other text' => ['anthropic', ['type' => 'tool_use', 'id' => 'call_m', 'name' => 'g', 'input' => '{"q":1']],
+    'Responses, an empty placeholder' => ['openai', ['type' => 'function_call', 'id' => 'fc_m', 'call_id' => 'call_m', 'name' => 'g', 'arguments' => '{}']],
+    'Responses, another name' => ['openai', ['type' => 'function_call', 'id' => 'fc_m', 'call_id' => 'call_m', 'name' => 'f', 'arguments' => '{"q":']],
+    'Responses, other text' => ['openai', ['type' => 'function_call', 'id' => 'fc_m', 'call_id' => 'call_m', 'name' => 'g', 'arguments' => '{"q":1']],
+]);
+
+it('refuses a stored content block that is not an object', function (): void {
+    [$sent, $error] = tieSend('anthropic', [
+        new UserMessage('go'),
+        new AssistantMessage('', [], ['content_blocks' => ['text']]),
+        new UserMessage('more'),
+    ]);
+
+    expect($sent)->toBeFalse()
+        ->and($error?->code())->toBe('unreplayable_stored_content');
+});
+
+dataset('server results without an id', [
+    'no tool_use_id' => [[]],
+    'an empty tool_use_id' => [['tool_use_id' => '']],
+    'a tool_use_id that is not text' => [['tool_use_id' => 5]],
+]);
+
+it('refuses a stored server tool result with no usable tool_use_id in content blocks', function (array $id): void {
+    [$sent, $error] = tieSend('anthropic', [
+        new UserMessage('go'),
+        new AssistantMessage('', [], ['content_blocks' => [
+            ['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => ['query' => 'q']],
+            ['type' => 'web_search_tool_result', ...$id, 'content' => []],
+            ['type' => 'text', 'text' => 'found'],
+        ]]),
+        new UserMessage('more'),
+    ]);
+
+    expect($sent)->toBeFalse()
+        ->and($error?->code())->toBe('invalid_tool_call_id');
+})->with('server results without an id');
+
+it('refuses a stored server tool result with no usable tool_use_id in provider tool results', function (array $id): void {
+    [$sent, $error] = tieSend('anthropic', [
+        new UserMessage('go'),
+        new AssistantMessage('found', [], [
+            'provider_tool_calls' => [
+                ['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => ['query' => 'q']],
+            ],
+            'provider_tool_results' => [
+                ['type' => 'web_search_tool_result', ...$id, 'content' => []],
+            ],
+        ]),
+        new UserMessage('more'),
+    ]);
+
+    expect($sent)->toBeFalse()
+        ->and($error?->code())->toBe('invalid_tool_call_id');
+})->with('server results without an id');
