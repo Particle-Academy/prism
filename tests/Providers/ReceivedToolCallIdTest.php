@@ -257,3 +257,32 @@ it('gives a Responses call received without a call_id a fresh one, and sends it 
     'not streamed' => [false],
     'streamed' => [true],
 ]);
+
+// Two Responses calls in one reply, both without an item id: each is given
+// its own, and the wire carries none, pairing them by their call_ids.
+it('gives parallel Responses calls received without item ids distinct ids', function (): void {
+    receivedIdConfigure('openai');
+    $usage = ['input_tokens' => 1, 'output_tokens' => 1, 'total_tokens' => 2];
+    $call = fn (string $callId, string $q): array => ['type' => 'function_call', 'call_id' => $callId, 'name' => 'probe', 'arguments' => json_encode(['q' => $q]), 'status' => 'completed'];
+    Http::fake(['*' => Http::sequence()
+        ->push(['id' => 'resp_1', 'object' => 'response', 'status' => 'completed', 'model' => 'm', 'output' => [$call('call_1', 'a'), $call('call_2', 'b')], 'usage' => $usage])
+        ->push(['id' => 'resp_2', 'object' => 'response', 'status' => 'completed', 'model' => 'm', 'output' => [['id' => 'msg_1', 'type' => 'message', 'status' => 'completed', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'annotations' => [], 'text' => 'done']]]], 'usage' => $usage])]);
+
+    $tool = (new Tool)->as('probe')->for('probe')->withStringParameter('q', 'q')->using(fn (string $q): string => 'ran '.$q);
+    $response = Prism::text()->using('openai', 'm')->withPrompt('p')->withTools([$tool])->withMaxSteps(3)->asText();
+
+    $ids = array_map(fn ($toolCall): string => $toolCall->id, $response->steps[0]->toolCalls);
+
+    expect($ids)->toHaveCount(2)
+        ->and($ids[0])->toMatch('/\Aopenai_[0-9A-Z]{26}\z/')
+        ->and($ids[1])->toMatch('/\Aopenai_[0-9A-Z]{26}\z/')
+        ->and($ids[0])->not->toBe($ids[1]);
+
+    $input = Http::recorded()[1][0]->data()['input'];
+    $calls = array_values(array_filter($input, fn (array $item): bool => ($item['type'] ?? null) === 'function_call'));
+    $outputs = array_column(array_values(array_filter($input, fn (array $item): bool => ($item['type'] ?? null) === 'function_call_output')), 'output', 'call_id');
+
+    expect(array_column($calls, 'call_id'))->toBe(['call_1', 'call_2'])
+        ->and(array_column($calls, 'id'))->toBe([])
+        ->and($outputs)->toBe(['call_1' => 'ran a', 'call_2' => 'ran b']);
+});

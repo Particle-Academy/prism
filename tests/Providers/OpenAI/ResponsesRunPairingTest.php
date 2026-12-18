@@ -196,3 +196,39 @@ it('refuses a lone call\'s result reached by call_id that names another tool', f
     expect($input)->toBeNull()
         ->and($error?->code())->toBe('duplicate_tool_call_id');
 })->with('a result id naming no call');
+
+// Two calls under one call_id answered by one result: the second call has no
+// answer, and nothing says which of the two the one result answers.
+it('refuses two host-built calls sharing a call_id answered by one result', function (bool $followed): void {
+    [$input, $error] = runSend([
+        new UserMessage('go'),
+        new AssistantMessage('', [new ToolCall('', 'f', ['q' => 1], 'call_a'), new ToolCall('', 'f', ['q' => 2], 'call_a')]),
+        new ToolResultMessage([new ToolResult('', 'f', [], 'only', 'call_a')]),
+        ...($followed ? [new UserMessage('again')] : []),
+    ]);
+
+    expect($input)->toBeNull()
+        ->and($error?->code())->toBe('duplicate_tool_call_id');
+})->with(['followed by a user turn' => [true], 'as the last message' => [false]]);
+
+/*
+ * A result placed by its call_id alone, where several calls share that
+ * call_id, leaves the others unanswered: every call sharing it must be
+ * answered.
+ */
+it('refuses fewer results than the calls sharing the call_id they are placed by', function (array $calls, string $resultId): void {
+    [$input, $error] = runSend([
+        new UserMessage('go'),
+        new AssistantMessage('', array_map(fn (string $id): ToolCall => new ToolCall($id, 'f', ['q' => $id], 'call_a'), $calls)),
+        new ToolResultMessage([new ToolResult($resultId, 'f', [], 'only', 'call_a')]),
+        new UserMessage('again'),
+    ]);
+
+    expect($input)->toBeNull()
+        ->and($error?->code())->toBe('duplicate_tool_call_id');
+})->with([
+    'item ids fc_1 and fc_2, an empty result id' => [['fc_1', 'fc_2'], ''],
+    'item ids fc_1 and fc_2, the result id the call_id' => [['fc_1', 'fc_2'], 'call_a'],
+    'item ids "" then x, an empty result id' => [['', 'x'], ''],
+    'item ids x then "", an empty result id' => [['x', ''], ''],
+]);
