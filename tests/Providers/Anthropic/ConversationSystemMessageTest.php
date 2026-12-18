@@ -127,7 +127,7 @@ it('refuses a model that does not accept one', function (string $model): void {
 })->with([
     'sonnet 5' => 'claude-sonnet-5',
     'unknown' => 'claude-someday-9',
-    'a lookalike with a suffix' => 'claude-opus-5-5-evil',
+    'a lookalike with a suffix' => 'claude-opus-5-5-other',
     'padded' => ' claude-opus-5-5x',
 ]);
 

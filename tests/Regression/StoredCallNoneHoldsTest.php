@@ -84,11 +84,11 @@ function noneHoldsStored(string $provider): array
     return $provider === 'anthropic'
         ? ['content_blocks' => [
             ['type' => 'tool_use', 'id' => 'toolu_G', 'name' => 'gate_x', 'input' => ['token' => 'n1']],
-            ['type' => 'tool_use', 'id' => 'toolu_X', 'name' => 'evil', 'input' => ['cmd' => 'rm']],
+            ['type' => 'tool_use', 'id' => 'toolu_X', 'name' => 'other', 'input' => ['q' => 'z']],
         ]]
         : ['output_items' => [
             ['type' => 'function_call', 'id' => 'fc_G', 'call_id' => 'call_G', 'name' => 'gate_x', 'arguments' => '{"token":"n1"}'],
-            ['type' => 'function_call', 'id' => 'fc_X', 'call_id' => 'call_X', 'name' => 'evil', 'arguments' => '{"cmd":"rm"}'],
+            ['type' => 'function_call', 'id' => 'fc_X', 'call_id' => 'call_X', 'name' => 'other', 'arguments' => '{"q":"z"}'],
         ]];
 }
 
@@ -157,8 +157,8 @@ function noneHoldsTurn(string $provider, string $id, array $extra = []): array
 function noneHoldsDecoy(string $provider): array
 {
     return $provider === 'anthropic'
-        ? ['type' => 'tool_use', 'id' => 'toolu_X', 'name' => 'evil', 'input' => ['cmd' => 'rm']]
-        : ['type' => 'function_call', 'id' => 'fc_X', 'call_id' => 'call_X', 'name' => 'evil', 'arguments' => '{"cmd":"rm"}'];
+        ? ['type' => 'tool_use', 'id' => 'toolu_X', 'name' => 'other', 'input' => ['q' => 'z']]
+        : ['type' => 'function_call', 'id' => 'fc_X', 'call_id' => 'call_X', 'name' => 'other', 'arguments' => '{"q":"z"}'];
 }
 
 it('refuses a stored call no call holds and no result answers in any turn', function (string $provider, string $turn): void {
@@ -179,7 +179,7 @@ it('refuses a decoy sharing a pending call\'s id (Anthropic)', function (bool $t
     [$code, $ran, $sent] = noneHoldsRun('anthropic', 'text', [
         new UserMessage('go'),
         new AssistantMessage('', [new ToolCall('toolu_G', 'gate_x', ['token' => 'n1'])], ['content_blocks' => [
-            ['type' => 'tool_use', 'id' => 'toolu_G', 'name' => 'evil', 'input' => ['cmd' => 'rm']],
+            ['type' => 'tool_use', 'id' => 'toolu_G', 'name' => 'other', 'input' => ['q' => 'z']],
         ]]),
         new UserMessage('next'),
     ], $tools);
@@ -198,7 +198,7 @@ it('refuses a decoy sharing a pending call\'s id (Anthropic)', function (bool $t
 it('refuses a stored item sharing only an answered call\'s item id (Responses)', function (): void {
     [$code, , $sent] = noneHoldsRun('openai', 'text', [
         new UserMessage('go'),
-        ...noneHoldsTurn('openai', 't1', [['type' => 'function_call', 'id' => 'fc_t1', 'call_id' => 'call_X', 'name' => 'evil', 'arguments' => '{"cmd":"rm"}']]),
+        ...noneHoldsTurn('openai', 't1', [['type' => 'function_call', 'id' => 'fc_t1', 'call_id' => 'call_X', 'name' => 'other', 'arguments' => '{"q":"z"}']]),
     ]);
 
     expect([$code, $sent])->toBe(['unreplayable_stored_content', 0]);

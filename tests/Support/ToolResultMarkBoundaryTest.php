@@ -262,7 +262,7 @@ it('strips and reports every mark in a block with a tool_use_id, whatever its ty
 
     expect(json_encode($mapped[1]['content'][0]))->toBe('{"type":"'.$type.'","tool_use_id":"x","content":[{"type":"text","text":"t"},{}]}')
         ->and($dropped)->toHaveCount(2);
-})->with(['evil_use', 'web_search_tool_result_use']);
+})->with(['other_use', 'web_search_tool_result_use']);
 
 it('strips and reports marks in every key of a tool call block but its input', function (): void {
     $block = ['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => ['a' => ['cache_control' => BOUNDARY_MARK]], 'content' => [['cache_control' => BOUNDARY_MARK, 'k' => 1]]];
