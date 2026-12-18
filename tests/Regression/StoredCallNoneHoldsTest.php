@@ -200,3 +200,23 @@ it('refuses a stored item sharing only an answered call\'s item id (Responses)',
 
     expect([$code, $sent])->toBe(['unreplayable_stored_content', 0]);
 });
+
+it('refuses a stored call naming another tool that its call holds by id and arguments when nothing answers it', function (string $provider, string $path): void {
+    $messages = $provider === 'anthropic'
+        ? [
+            new UserMessage('go'),
+            new AssistantMessage('', [new ToolCall('toolu_g', 'gate_x', ['token' => 'n1'])], ['content_blocks' => [
+                ['type' => 'tool_use', 'id' => 'toolu_g', 'name' => 'other', 'input' => ['token' => 'n1']],
+            ]]),
+            new UserMessage('next'),
+        ]
+        : [
+            new UserMessage('go'),
+            new AssistantMessage('', [new ToolCall('fc_g', 'gate_x', ['token' => 'n1'], 'call_g')], ['output_items' => [
+                ['type' => 'function_call', 'id' => 'fc_g', 'call_id' => 'call_g', 'name' => 'other', 'arguments' => '{"token":"n1"}'],
+            ]]),
+            new UserMessage('next'),
+        ];
+
+    expect(noneHoldsRun($provider, $path, $messages, false))->toBe(['unreplayable_stored_content', 0, 0]);
+})->with(['anthropic', 'openai'])->with(['text', 'stream', 'structured']);
