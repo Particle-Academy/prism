@@ -58,12 +58,12 @@ class MessageMap
     protected static ?WeakMap $heldBlocks = null;
 
     /**
-     * Per stored turn, its sent stored `tool_use` blocks: [id, whether a
-     * result can answer it, whether it holds a call]. Each must be answered
-     * by a result; one under a call's id that holds none takes none. One
-     * that holds a call may be left for the run at the end of the request.
+     * Per stored turn, its sent stored `tool_use` blocks that hold no call,
+     * or hold one under another tool's name: [id, whether a result can
+     * answer it]. Each must be answered by a result; one under a call's id
+     * that holds none takes none.
      *
-     * @var WeakMap<AssistantMessage, list<array{0: string, 1: bool, 2: bool}>>|null
+     * @var WeakMap<AssistantMessage, list<array{0: string, 1: bool}>>|null
      */
     protected static ?WeakMap $unheldCalls = null;
 
@@ -1143,23 +1143,22 @@ class MessageMap
             // One under a call's id takes no result, so nothing answers it.
             if (($block['type'] ?? null) === 'tool_use' && isset($sent[$from]) && ! isset($holding[$from])
                 && is_string($block['id'] ?? null) && $block['id'] !== '') {
-                $unheld[] = [$block['id'], ! in_array($block['id'], $callIds, true), false];
+                $unheld[] = [$block['id'], ! in_array($block['id'], $callIds, true)];
             }
 
             // A block that holds a call under another tool's name sends a
             // call its call does not: answered by that call's result, and
-            // one nothing answers before the conversation moves on is
-            // refused like a block that holds none. Left for the run, at the
-            // end of the request, it is answered when its call runs.
+            // one nothing answers is refused like a block that holds none,
+            // at the end of the request too, where its call is still to run.
             if (($block['type'] ?? null) === 'tool_use' && isset($sent[$from], $holding[$from])
                 && ($block['name'] ?? null) !== $holding[$from]
                 && is_string($block['id'] ?? null) && $block['id'] !== '') {
-                $unheld[] = [$block['id'], true, true];
+                $unheld[] = [$block['id'], true];
             }
         }
 
         if (! self::$unheldCalls instanceof WeakMap) {
-            /** @var WeakMap<AssistantMessage, list<array{0: string, 1: bool, 2: bool}>> $unheldMap */
+            /** @var WeakMap<AssistantMessage, list<array{0: string, 1: bool}>> $unheldMap */
             $unheldMap = new WeakMap;
             self::$unheldCalls = $unheldMap;
         }
@@ -1253,7 +1252,7 @@ class MessageMap
             }
         }
 
-        if (array_filter($pending, fn (array $block): bool => ! $block[2]) !== []) {
+        if ($pending !== []) {
             throw PrismException::unreplayableStoredContent();
         }
     }

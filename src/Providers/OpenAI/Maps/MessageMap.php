@@ -48,11 +48,11 @@ class MessageMap
 
     /**
      * The stored function_call items of the latest run that hold no call,
-     * not yet answered: [call_id, whether a result can answer it, whether
-     * it holds a call]. One under a call's call_id that holds none takes no
-     * result.
+     * or hold one under another tool's name, not yet answered: [call_id,
+     * whether a result can answer it]. One under a call's call_id that holds
+     * none takes no result.
      *
-     * @var list<array{0: string, 1: bool, 2: bool}>
+     * @var list<array{0: string, 1: bool}>
      */
     protected array $unheld = [];
 
@@ -140,7 +140,7 @@ class MessageMap
             $this->messages
         );
 
-        $this->refuseUnanswered(atEnd: true);
+        $this->refuseUnanswered();
 
         // An unreadable stored item under a call's call_id takes no result,
         // so nothing answers it: refused once the calls and results have
@@ -189,12 +189,9 @@ class MessageMap
      * here, and refused (`unreplayable_stored_content`) once every other
      * check has passed, before anything runs or is sent.
      */
-    protected function refuseUnanswered(bool $atEnd = false): void
+    protected function refuseUnanswered(): void
     {
-        // At the end of the request, an item that holds a call is answered
-        // when its call runs.
-        $left = $atEnd ? array_filter($this->unheld, fn (array $item): bool => ! $item[2]) : $this->unheld;
-        $this->unanswered = $this->unanswered || $left !== [];
+        $this->unanswered = $this->unanswered || $this->unheld !== [];
         $this->unheld = [];
     }
 
@@ -490,16 +487,16 @@ class MessageMap
                     $this->standIn = $this->standIn || ($standsIn && $underCall);
 
                     if ($held === null && ! $standsIn) {
-                        $this->unheld[] = [$item['call_id'], ! $underCall, false];
+                        $this->unheld[] = [$item['call_id'], ! $underCall];
                     }
 
                     if ($held !== null) {
                         // Under another tool's name it sends a call its call
                         // does not: answered by that call's result, and one
-                        // nothing answers before the conversation moves on is
-                        // refused like an item that holds none.
+                        // nothing answers is refused like an item that holds
+                        // none, at the end of the request too.
                         if (($item['name'] ?? null) !== $toolCalls[$held]->name) {
-                            $this->unheld[] = [$item['call_id'], true, true];
+                            $this->unheld[] = [$item['call_id'], true];
                         }
 
                         $taken[$held] = true;
