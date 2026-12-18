@@ -511,20 +511,4 @@ describe('what a paired stored call carries on the wire', function (): void {
         expect($sent)->toHaveCount(0);
         expect(storedPairingCode($e))->toBe('unreplayable_stored_content');
     });
-
-    it('refuses an Anthropic provider tool call with no type, sending nothing', function (): void {
-        $sent = storedPairingTransport();
-
-        [$e] = storedPairingSend('anthropic', [
-            new UserMessage('Look it up.'),
-            new AssistantMessage('', [new ToolCall('toolu_1', 'lookup', ['q' => 'a'])], [
-                'provider_tool_calls' => [['id' => 'toolu_9', 'name' => 'other_tool', 'input' => '{}']],
-            ]),
-            new ToolResultMessage([new ToolResult('toolu_1', 'lookup', ['q' => 'a'], 'found')]),
-            new UserMessage('Thanks.'),
-        ]);
-
-        expect($sent)->toHaveCount(0);
-        expect(storedPairingCode($e))->toBe('unreplayable_stored_content');
-    });
 });

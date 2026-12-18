@@ -171,7 +171,8 @@ describe('fallback echo projection', function (): void {
         // The served tool_use is the step's tool call; the declined ones are not.
         $mapped = MessageMap::map([new AssistantMessage('', [new ToolCall('toolu_served', 'get_weather', ['city' => 'Paris'])], ['content_blocks' => $blocks])]);
 
-        expect($mapped[0]['content'])->toBe([
+        // As written on the wire: the served call goes out with its own arguments.
+        expect(json_encode($mapped[0]['content']))->toBe(json_encode([
             $blocks[0],
             $blocks[3],
             $blocks[4],
@@ -181,7 +182,7 @@ describe('fallback echo projection', function (): void {
             $blocks[12],
             $blocks[13],
             $blocks[14],
-        ]);
+        ]));
     });
 
     it('replays a turn without fallback blocks unchanged', function (): void {
@@ -191,6 +192,6 @@ describe('fallback echo projection', function (): void {
             ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'get_weather', 'input' => ['city' => 'Paris']],
         ];
 
-        expect(MessageMap::map([new AssistantMessage('', [new ToolCall('toolu_1', 'get_weather', ['city' => 'Paris'])], ['content_blocks' => $blocks])])[0]['content'])->toBe($blocks);
+        expect(json_encode(MessageMap::map([new AssistantMessage('', [new ToolCall('toolu_1', 'get_weather', ['city' => 'Paris'])], ['content_blocks' => $blocks])])[0]['content']))->toBe(json_encode($blocks));
     });
 });

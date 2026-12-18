@@ -234,8 +234,11 @@ class MessageMap
         if (isset($message->additionalContent['provider_tool_calls'])) {
             foreach (self::storedList($message->additionalContent['provider_tool_calls']) as $toolCall) {
                 // Server-executed tool use only. A client `tool_use` here would
-                // be a call none of the turn's tool calls made.
-                if (! in_array($toolCall['type'] ?? null, ContentBlocks::SERVER_TOOL_USE_TYPES, true)) {
+                // be a call none of the turn's tool calls made. An entry with
+                // no type is server tool use, as it always has been.
+                $toolCall += ['type' => 'server_tool_use'];
+
+                if (! in_array($toolCall['type'], ContentBlocks::SERVER_TOOL_USE_TYPES, true)) {
                     throw PrismException::unreplayableStoredContent();
                 }
 
