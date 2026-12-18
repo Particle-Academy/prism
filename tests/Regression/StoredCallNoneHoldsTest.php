@@ -220,3 +220,21 @@ it('refuses a stored call naming another tool that its call holds by id and argu
 
     expect(noneHoldsRun($provider, $path, $messages, false))->toBe(['unreplayable_stored_content', 0, 0]);
 })->with(['anthropic', 'openai'])->with(['text', 'stream', 'structured']);
+
+it('refuses a stored call naming another tool beside its pending call at the end of the request', function (string $provider, string $path, bool $tools): void {
+    $messages = $provider === 'anthropic'
+        ? [
+            new UserMessage('go'),
+            new AssistantMessage('', [new ToolCall('toolu_g', 'gate_x', ['token' => 'n1'])], ['content_blocks' => [
+                ['type' => 'tool_use', 'id' => 'toolu_g', 'name' => 'other', 'input' => ['token' => 'n1']],
+            ]]),
+        ]
+        : [
+            new UserMessage('go'),
+            new AssistantMessage('', [new ToolCall('fc_g', 'gate_x', ['token' => 'n1'], 'call_g')], ['output_items' => [
+                ['type' => 'function_call', 'id' => 'fc_g', 'call_id' => 'call_g', 'name' => 'other', 'arguments' => '{"token":"n1"}'],
+            ]]),
+        ];
+
+    expect(noneHoldsRun($provider, $path, $messages, $tools))->toBe(['unreplayable_stored_content', 0, 0]);
+})->with(['anthropic', 'openai'])->with(['text', 'stream', 'structured'])->with(['no tools' => false, 'the call\'s tool' => true]);
