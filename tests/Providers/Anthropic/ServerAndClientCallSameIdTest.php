@@ -141,3 +141,39 @@ it('refuses a client result with only a server call of its id to answer', functi
     expect($body)->toBeNull()
         ->and($error?->errorCode())->toBe('duplicate_tool_call_id');
 });
+
+it('pairs each result with its own kind when the server call is stored as a provider tool call', function (string $name): void {
+    [$body, $error] = sameIdSend([
+        new UserMessage('go'),
+        new AssistantMessage('', [new ToolCall('x', 'a', ['q' => 'p'])], [
+            'provider_tool_calls' => [['type' => 'server_tool_use', 'id' => 'x', 'name' => 'web_search', 'input' => '{"query":"q"}']],
+            'provider_tool_results' => [['type' => 'web_search_tool_result', 'tool_use_id' => 'x', 'content' => []]],
+        ]),
+        new ToolResultMessage([new ToolResult('x', $name, [], 'client output')]),
+    ]);
+
+    expect($error)->toBeNull();
+
+    $sent = sameIdSent($body);
+
+    expect($sent['client result'])->toBe($sent['client call'])
+        ->and($sent['server result'])->toBe($sent['server call'])
+        ->and($sent['client call'])->not->toBe($sent['server call']);
+})->with([
+    'unnamed' => [''],
+    'named for its call' => ['a'],
+]);
+
+it('refuses a result named for a server call stored as a provider tool call under its id', function (): void {
+    [$body, $error] = sameIdSend([
+        new UserMessage('go'),
+        new AssistantMessage('', [new ToolCall('x', 'a', ['q' => 'p'])], [
+            'provider_tool_calls' => [['type' => 'server_tool_use', 'id' => 'x', 'name' => 'web_search', 'input' => '{"query":"q"}']],
+            'provider_tool_results' => [['type' => 'web_search_tool_result', 'tool_use_id' => 'x', 'content' => []]],
+        ]),
+        new ToolResultMessage([new ToolResult('x', 'web_search', [], 'client output')]),
+    ]);
+
+    expect($body)->toBeNull()
+        ->and($error?->errorCode())->toBe('duplicate_tool_call_id');
+});
