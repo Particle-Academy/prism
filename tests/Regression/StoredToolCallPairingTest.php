@@ -523,7 +523,7 @@ describe('what a paired stored call carries on the wire', function (): void {
 
         expect($sent)->toHaveCount(0);
         expect(storedPairingCode($e))->toBe('unreplayable_stored_content');
-    })->with(['a string' => 'tool_use', 'a number' => 7, 'null' => null]);
+    })->with(['a string' => 'tool_use', 'a number' => 7, 'null' => null, 'a block whose type is a list' => [['type' => ['tool_use'], 'id' => 'toolu_9', 'name' => 'other_tool', 'input' => []]], 'a block whose type is a number' => [['type' => 7, 'id' => 'toolu_9']]]);
 
     it('sends a restored turn whose call holds its arguments as a map, however a number was written', function (string $provider, string $text): void {
         $sent = storedPairingTransport();

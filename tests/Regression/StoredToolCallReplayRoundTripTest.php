@@ -139,3 +139,27 @@ it('re-sends the messages of a completed response, however the model wrote a num
     expect($error)->toBeNull();
     Http::assertSentCount(3);
 })->with(['anthropic', 'openai'])->with('numbers as models write them');
+
+it('replays its own streamed Responses turn when the finished call item leaves out what the deltas carried', function (): void {
+    [$first, $second] = storedRoundTripBodies('openai', '{"amount":10.0}', true);
+    $bare = '{"id":"fc_1","type":"function_call","status":"completed","call_id":"call_1"}';
+    $first = (string) preg_replace(
+        '/"type":"response\.output_item\.done","output_index":0,"item":\{[^}]*\}/',
+        '"type":"response.output_item.done","output_index":0,"item":'.$bare,
+        $first,
+    );
+    expect($first)->toContain($bare);
+
+    $headers = ['Content-Type' => 'text/event-stream'];
+    Http::fake(['*' => Http::sequence()->push($first, 200, $headers)->push($second, 200, $headers)])->preventStrayRequests();
+    $error = null;
+
+    try {
+        iterator_to_array(Prism::text()->using('openai', 'gpt-6.1-sol')->withPrompt('Pay.')->withTools([storedRoundTripTool()])->withMaxSteps(3)->asStream(), false);
+    } catch (Throwable $e) {
+        $error = $e::class.': '.$e->getMessage();
+    }
+
+    expect($error)->toBeNull();
+    Http::assertSentCount(2);
+});
