@@ -108,7 +108,7 @@ it('changes nothing for a caller who sets no hints', function (): void {
 });
 
 it('merges a derived breakpoint with an explicit cacheType instead of standing aside', function (): void {
-    // G-391.2: the derived mark is placed beside the caller's marks, and the
+    // The derived mark is placed beside the caller's marks, and the
     // breakpoint budget -- which sees every source at once -- gives it up
     // first when the request would exceed Anthropic's limits.
     $messages = [

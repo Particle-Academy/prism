@@ -160,9 +160,9 @@ function noneHoldsDecoy(string $provider): array
 
 it('refuses a stored call no call holds and no result answers in any turn', function (string $provider, string $turn): void {
     $turns = [
-        noneHoldsTurn($provider, 'g1', $turn === 'earlier' ? [noneHoldsDecoy($provider)] : []),
-        noneHoldsTurn($provider, 'g2', $turn === 'middle' ? [noneHoldsDecoy($provider)] : []),
-        noneHoldsTurn($provider, 'g3', $turn === 'later' ? [noneHoldsDecoy($provider)] : []),
+        noneHoldsTurn($provider, 't1', $turn === 'earlier' ? [noneHoldsDecoy($provider)] : []),
+        noneHoldsTurn($provider, 't2', $turn === 'middle' ? [noneHoldsDecoy($provider)] : []),
+        noneHoldsTurn($provider, 't3', $turn === 'later' ? [noneHoldsDecoy($provider)] : []),
     ];
 
     [$code, , $sent] = noneHoldsRun($provider, 'text', [new UserMessage('go'), ...array_merge(...$turns)]);
@@ -195,7 +195,7 @@ it('refuses a decoy sharing a pending call\'s id (Anthropic)', function (bool $t
 it('refuses a stored item sharing only an answered call\'s item id (Responses)', function (): void {
     [$code, , $sent] = noneHoldsRun('openai', 'text', [
         new UserMessage('go'),
-        ...noneHoldsTurn('openai', 'g1', [['type' => 'function_call', 'id' => 'fc_g1', 'call_id' => 'call_X', 'name' => 'evil', 'arguments' => '{"cmd":"rm"}']]),
+        ...noneHoldsTurn('openai', 't1', [['type' => 'function_call', 'id' => 'fc_t1', 'call_id' => 'call_X', 'name' => 'evil', 'arguments' => '{"cmd":"rm"}']]),
     ]);
 
     expect([$code, $sent])->toBe(['unreplayable_stored_content', 0]);

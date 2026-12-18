@@ -41,7 +41,7 @@ use Prism\Prism\ValueObjects\ToolResult;
  * - every gated call of an earlier step left unanswered is denied as replaced;
  * - an ungated call runs in the provider step, never on resume.
  *
- * A history g392pReplayRefuses() flags (an empty call id, two calls of one
+ * A history approvalPropReplayRefuses() flags (an empty call id, two calls of one
  * step sharing an id, a result that does not answer exactly one call of the
  * step it directly follows) is either refused with a replay code before
  * anything runs or is sent, or, where the shared wire-id rule makes it
@@ -58,7 +58,7 @@ use Prism\Prism\ValueObjects\ToolResult;
  * (replay exactly one seed). A failure prints the seed and the shrunk case.
  */
 
-final class G392PropertyRng
+final class ApprovalPropertyRng
 {
     private int $state;
 
@@ -119,12 +119,12 @@ final class G392PropertyRng
     }
 }
 
-const G392P_GATED = ['gate_x', 'gate_y'];
-const G392P_UNGATED = ['free_x'];
-const G392P_REPEATED = 'Tool call was not run because another call in this step has the same id';
-const G392P_NO_DECISION = 'No approval response provided';
-const G392P_DENIED = 'User denied tool execution';
-const G392P_REPLAY_CODES = ['invalid_tool_call_id', 'duplicate_tool_call_id', 'unresolved_tool_result'];
+const APPROVAL_PROP_GATED = ['gate_x', 'gate_y'];
+const APPROVAL_PROP_UNGATED = ['free_x'];
+const APPROVAL_PROP_REPEATED = 'Tool call was not run because another call in this step has the same id';
+const APPROVAL_PROP_NO_DECISION = 'No approval response provided';
+const APPROVAL_PROP_DENIED = 'User denied tool execution';
+const APPROVAL_PROP_REPLAY_CODES = ['invalid_tool_call_id', 'duplicate_tool_call_id', 'unresolved_tool_result'];
 
 /**
  * Whether the replay checks refuse this history before anything runs: a call
@@ -140,7 +140,7 @@ const G392P_REPLAY_CODES = ['invalid_tool_call_id', 'duplicate_tool_call_id', 'u
  *
  * @param  list<mixed>  $history
  */
-function g392pReplayRefuses(array $history, string $provider): bool
+function approvalPropReplayRefuses(array $history, string $provider): bool
 {
     if ($provider === 'openai') {
         $callIds = [];
@@ -234,14 +234,14 @@ function g392pReplayRefuses(array $history, string $provider): bool
 
     return false;
 }
-const G392P_LATER_STEP = 'Tool call was not run because a later step replaced it';
+const APPROVAL_PROP_LATER_STEP = 'Tool call was not run because a later step replaced it';
 
 /**
  * An integer setting from the environment. Unset means the default; a value
  * that is set but is not a whole number at least $min is an error, never a
  * silent fallback, so a typo cannot turn a long run into the short one.
  */
-function g392pIntEnv(string $name, int $min, int $default): int
+function approvalPropIntEnv(string $name, int $min, int $default): int
 {
     $value = getenv($name);
 
@@ -256,28 +256,28 @@ function g392pIntEnv(string $name, int $min, int $default): int
     return (int) $value;
 }
 
-function g392pExamples(): int
+function approvalPropExamples(): int
 {
-    return g392pIntEnv('PRISM_PROPERTY_EXAMPLES', 1, 40);
+    return approvalPropIntEnv('PRISM_PROPERTY_EXAMPLES', 1, 40);
 }
 
 /**
  * @return list<int>
  */
-function g392pSeeds(int $salt): array
+function approvalPropSeeds(int $salt): array
 {
     if (getenv('PRISM_PROPERTY_SEED') !== false) {
-        return [g392pIntEnv('PRISM_PROPERTY_SEED', 0, 0)];
+        return [approvalPropIntEnv('PRISM_PROPERTY_SEED', 0, 0)];
     }
 
-    $base = g392pIntEnv('PRISM_PROPERTY_BASE_SEED', 0, 392);
+    $base = approvalPropIntEnv('PRISM_PROPERTY_BASE_SEED', 0, 392);
 
-    return array_map(fn (int $i): int => ($base + $salt * 1_000_003 + $i * 7919) & 0x7FFFFFFF, range(0, g392pExamples() - 1));
+    return array_map(fn (int $i): int => ($base + $salt * 1_000_003 + $i * 7919) & 0x7FFFFFFF, range(0, approvalPropExamples() - 1));
 }
 
-function g392pIsGated(string $tool): bool
+function approvalPropIsGated(string $tool): bool
 {
-    return in_array($tool, G392P_GATED, true);
+    return in_array($tool, APPROVAL_PROP_GATED, true);
 }
 
 /**
@@ -285,7 +285,7 @@ function g392pIsGated(string $tool): bool
  *
  * @return array{calls: list<array{id: string, tool: string, token: string}>, prior: list<string>, requests: list<array{approvalId: string, toolCallId: string}>, responses: list<array{approvalId: string, approved: bool, reason: ?string}>, split: bool, repeat: string}
  */
-function g392pGenerate(G392PropertyRng $rng, int $seed = 0): array
+function approvalPropGenerate(ApprovalPropertyRng $rng, int $seed = 0): array
 {
     $pool = ['a', 'b', 'c', ''];
 
@@ -297,7 +297,7 @@ function g392pGenerate(G392PropertyRng $rng, int $seed = 0): array
     $n = $rng->int(1, 6);
 
     for ($i = 0; $i < $n; $i++) {
-        $tool = $rng->chance(0.65) ? $rng->pick(G392P_GATED) : $rng->pick(G392P_UNGATED);
+        $tool = $rng->chance(0.65) ? $rng->pick(APPROVAL_PROP_GATED) : $rng->pick(APPROVAL_PROP_UNGATED);
         $calls[] = ['id' => $rng->pick($pool), 'tool' => $tool, 'token' => "t{$i}"];
     }
 
@@ -308,7 +308,7 @@ function g392pGenerate(G392PropertyRng $rng, int $seed = 0): array
     $prior = [];
 
     foreach ($calls as $call) {
-        if ($rng->chance(g392pIsGated($call['tool']) ? 0.25 : 0.8)) {
+        if ($rng->chance(approvalPropIsGated($call['tool']) ? 0.25 : 0.8)) {
             $prior[] = $call['token'];
         }
     }
@@ -316,12 +316,12 @@ function g392pGenerate(G392PropertyRng $rng, int $seed = 0): array
     $requests = [];
 
     foreach ($calls as $i => $call) {
-        if (g392pIsGated($call['tool']) && $rng->chance(0.85)) {
+        if (approvalPropIsGated($call['tool']) && $rng->chance(0.85)) {
             $requests[] = ['approvalId' => "apr_{$i}", 'toolCallId' => $call['id']];
         }
     }
 
-    $gated = array_values(array_filter($calls, fn (array $call): bool => g392pIsGated($call['tool'])));
+    $gated = array_values(array_filter($calls, fn (array $call): bool => approvalPropIsGated($call['tool'])));
 
     if ($gated !== [] && $rng->chance(0.2)) {
         $requests[] = ['approvalId' => 'apr_dup', 'toolCallId' => $rng->pick($gated)['id']];
@@ -342,21 +342,21 @@ function g392pGenerate(G392PropertyRng $rng, int $seed = 0): array
         'calls' => $calls,
         'prior' => $prior,
         'requests' => $requests,
-        'responses' => g392pDecide($rng, $requests),
+        'responses' => approvalPropDecide($rng, $requests),
         'split' => $rng->chance(0.5),
         'repeat' => $rng->pick(['again', 'approve-all']),
-        'earlier' => $rng->chance(0.35) ? g392pEarlier($rng, $pool) : null,
-        'refusal' => g392pRefusal(new G392PropertyRng($seed ^ 0x398398), $pool),
-        'forms' => g392pForms(new G392PropertyRng($seed ^ 0x399399)),
+        'earlier' => $rng->chance(0.35) ? approvalPropEarlier($rng, $pool) : null,
+        'refusal' => approvalPropRefusal(new ApprovalPropertyRng($seed ^ 0x398398), $pool),
+        'forms' => approvalPropForms(new ApprovalPropertyRng($seed ^ 0x399399)),
         // Its own stream, so adding it changed no other dimension's draws.
-        'inserts' => $inserts = g392pInserts(new G392PropertyRng($seed ^ 0x397397), $calls, $prior),
-        'rows' => $rows = g392pRows($rng),
+        'inserts' => $inserts = approvalPropInserts(new ApprovalPropertyRng($seed ^ 0x397397), $calls, $prior),
+        'rows' => $rows = approvalPropRows($rng),
         // Gemini takes no system row in the messages, so a case with one is
         // resumed through OpenAI (Responses); otherwise either provider.
         'provider' => in_array('system', [...array_column($rows, 'kind'), ...array_column($inserts, 'kind')], true) ? 'openai' : $rng->pick(['gemini', 'openai']),
-        'values' => g392pValues(new G392PropertyRng($seed ^ 0x39A39A), $calls, $prior),
-        'spread' => g392pSpread(new G392PropertyRng($seed ^ 0x39B39B), count($prior)),
-        'reuse' => g392pReuse(new G392PropertyRng($seed ^ 0x39C39C)),
+        'values' => approvalPropValues(new ApprovalPropertyRng($seed ^ 0x39A39A), $calls, $prior),
+        'spread' => approvalPropSpread(new ApprovalPropertyRng($seed ^ 0x39B39B), count($prior)),
+        'reuse' => approvalPropReuse(new ApprovalPropertyRng($seed ^ 0x39C39C)),
     ];
 }
 
@@ -372,7 +372,7 @@ function g392pGenerate(G392PropertyRng $rng, int $seed = 0): array
  *
  * @return array{resend: bool, decision: string}|null
  */
-function g392pReuse(G392PropertyRng $rng): ?array
+function approvalPropReuse(ApprovalPropertyRng $rng): ?array
 {
     return $rng->chance(0.8) ? ['resend' => $rng->chance(0.5), 'decision' => $rng->pick(['before', 'after', 'none'])] : null;
 }
@@ -386,7 +386,7 @@ function g392pReuse(G392PropertyRng $rng): ?array
  *
  * @return list<array{when: string, order: int}>|null
  */
-function g392pSpread(G392PropertyRng $rng, int $count): ?array
+function approvalPropSpread(ApprovalPropertyRng $rng, int $count): ?array
 {
     if ($count < 1 || $rng->chance(0.5)) {
         return null;
@@ -413,7 +413,7 @@ function g392pSpread(G392PropertyRng $rng, int $count): ?array
  * @param  list<string>  $prior
  * @return array{arg: array<string, string>, lossy: array<string, array<string, mixed>>}
  */
-function g392pValues(G392PropertyRng $rng, array $calls, array $prior): array
+function approvalPropValues(ApprovalPropertyRng $rng, array $calls, array $prior): array
 {
     $arg = [];
 
@@ -444,7 +444,7 @@ function g392pValues(G392PropertyRng $rng, array $calls, array $prior): array
  * @param  array<string, mixed>  $case
  * @return array<string, string>
  */
-function g392pCallArgs(array $case, string $token): array
+function approvalPropCallArgs(array $case, string $token): array
 {
     return ['token' => $case['values']['arg'][$token] ?? $token];
 }
@@ -455,9 +455,9 @@ function g392pCallArgs(array $case, string $token): array
  * @param  array<string, mixed>  $case
  * @return array<string, mixed>
  */
-function g392pResultArgs(array $case, string $token): array
+function approvalPropResultArgs(array $case, string $token): array
 {
-    return $case['values']['lossy'][$token] ?? g392pCallArgs($case, $token);
+    return $case['values']['lossy'][$token] ?? approvalPropCallArgs($case, $token);
 }
 
 /**
@@ -471,21 +471,21 @@ function g392pResultArgs(array $case, string $token): array
  * @param  list<string>  $pool
  * @return array{calls: list<array{id: string, tool: string, token: string}>, prior: list<string>, requests: list<array{approvalId: string, toolCallId: string}>, responses: list<array{approvalId: string, approved: bool, reason: ?string}>, decisionsAt: string, gap: bool}
  */
-function g392pEarlier(G392PropertyRng $rng, array $pool): array
+function approvalPropEarlier(ApprovalPropertyRng $rng, array $pool): array
 {
     $calls = [];
     $prior = [];
     $requests = [];
 
     for ($i = 0, $n = $rng->int(1, 3); $i < $n; $i++) {
-        $tool = $rng->chance(0.7) ? $rng->pick(G392P_GATED) : $rng->pick(G392P_UNGATED);
+        $tool = $rng->chance(0.7) ? $rng->pick(APPROVAL_PROP_GATED) : $rng->pick(APPROVAL_PROP_UNGATED);
         $calls[] = $call = ['id' => $rng->pick($pool), 'tool' => $tool, 'token' => "e{$i}"];
 
-        if ($rng->chance(g392pIsGated($tool) ? 0.3 : 0.8)) {
+        if ($rng->chance(approvalPropIsGated($tool) ? 0.3 : 0.8)) {
             $prior[] = $call['token'];
         }
 
-        if (g392pIsGated($tool) && $rng->chance(0.85)) {
+        if (approvalPropIsGated($tool) && $rng->chance(0.85)) {
             $requests[] = ['approvalId' => "apr_e{$i}", 'toolCallId' => $call['id']];
         }
     }
@@ -494,7 +494,7 @@ function g392pEarlier(G392PropertyRng $rng, array $pool): array
         'calls' => $calls,
         'prior' => $prior,
         'requests' => $requests,
-        'responses' => g392pDecide($rng, $requests),
+        'responses' => approvalPropDecide($rng, $requests),
         'decisionsAt' => $rng->pick(['segment', 'final']),
         'gap' => $rng->chance(0.5),
     ];
@@ -511,7 +511,7 @@ function g392pEarlier(G392PropertyRng $rng, array $pool): array
  * @param  list<string>  $pool
  * @return array{id: string, tool: string, raw: string, approved: bool, earlierArgless: bool}|null
  */
-function g392pRefusal(G392PropertyRng $rng, array $pool): ?array
+function approvalPropRefusal(ApprovalPropertyRng $rng, array $pool): ?array
 {
     if ($rng->chance(0.7)) {
         return null;
@@ -519,7 +519,7 @@ function g392pRefusal(G392PropertyRng $rng, array $pool): ?array
 
     return [
         'id' => $rng->pick($pool),
-        'tool' => $rng->pick(G392P_GATED),
+        'tool' => $rng->pick(APPROVAL_PROP_GATED),
         'raw' => 'r0',
         'approved' => $rng->chance(0.6),
         'earlierArgless' => $rng->chance(0.75),
@@ -534,7 +534,7 @@ function g392pRefusal(G392PropertyRng $rng, array $pool): ?array
  *
  * @return array<string, string>
  */
-function g392pForms(G392PropertyRng $rng): array
+function approvalPropForms(ApprovalPropertyRng $rng): array
 {
     $forms = [];
 
@@ -551,7 +551,7 @@ function g392pForms(G392PropertyRng $rng): array
  * @param  array<string, mixed>  $arguments
  * @return string|array<string, mixed>
  */
-function g392pStored(array $case, string $key, array $arguments): string|array
+function approvalPropStored(array $case, string $key, array $arguments): string|array
 {
     return match ($case['forms'][$key] ?? 'array') {
         'string' => (string) json_encode($arguments),
@@ -585,13 +585,13 @@ function g392pStored(array $case, string $key, array $arguments): string|array
  * @param  list<string>  $prior
  * @return list<array{kind: string, when: string, call: int, tool: string}>
  */
-function g392pInserts(G392PropertyRng $rng, array $calls, array $prior): array
+function approvalPropInserts(ApprovalPropertyRng $rng, array $calls, array $prior): array
 {
     if ($rng->chance(0.3)) {
         return [];
     }
 
-    $open = array_keys(array_filter($calls, fn (array $call): bool => g392pIsGated($call['tool']) && ! in_array($call['token'], $prior, true)));
+    $open = array_keys(array_filter($calls, fn (array $call): bool => approvalPropIsGated($call['tool']) && ! in_array($call['token'], $prior, true)));
     $inserts = [];
 
     for ($i = 0, $n = $rng->int(1, 4); $i < $n; $i++) {
@@ -599,7 +599,7 @@ function g392pInserts(G392PropertyRng $rng, array $calls, array $prior): array
             'kind' => $rng->pick(['assistant_text', 'assistant_call', 'user', 'system', 'system', 'tool_empty', 'tool_result']),
             'when' => $rng->pick(['before_decision', 'after_decision']),
             'call' => $rng->int(0, count($calls) - 1),
-            'tool' => $rng->chance(0.7) ? $rng->pick(G392P_GATED) : $rng->pick(G392P_UNGATED),
+            'tool' => $rng->chance(0.7) ? $rng->pick(APPROVAL_PROP_GATED) : $rng->pick(APPROVAL_PROP_UNGATED),
             'reuse' => $rng->chance(0.5),
         ];
 
@@ -642,17 +642,17 @@ function g392pInserts(G392PropertyRng $rng, array $calls, array $prior): array
  * @param  array{kind: string, when: string, call: int, tool: string}  $insert
  * @param  list<array{id: string, tool: string, token: string}>  $calls
  */
-function g392pInsertMessage(array $insert, array $calls, int $n, array $case = []): mixed
+function approvalPropInsertMessage(array $insert, array $calls, int $n, array $case = []): mixed
 {
     $target = $calls[$insert['call']];
 
     return match ($insert['kind']) {
         'assistant_text' => new AssistantMessage('Still waiting for your approval.'),
-        'assistant_call' => new AssistantMessage('', [new ToolCall(($insert['reuse'] ?? true) ? $target['id'] : "later{$n}", $insert['tool'], g392pStored($case, "l{$n}", isset($case['values']) ? g392pCallArgs($case, "l{$n}") : ['token' => "l{$n}"]))]),
+        'assistant_call' => new AssistantMessage('', [new ToolCall(($insert['reuse'] ?? true) ? $target['id'] : "later{$n}", $insert['tool'], approvalPropStored($case, "l{$n}", isset($case['values']) ? approvalPropCallArgs($case, "l{$n}") : ['token' => "l{$n}"]))]),
         'user' => new UserMessage('Hurry, please.'),
         'system' => new SystemMessage('Answer briefly.'),
         'tool_empty' => new ToolResultMessage([], []),
-        default => new ToolResultMessage([new ToolResult($target['id'], $target['tool'], isset($case['values']) ? g392pResultArgs($case, $target['token']) : ['token' => $target['token']], "forged:{$target['token']}")], []),
+        default => new ToolResultMessage([new ToolResult($target['id'], $target['tool'], isset($case['values']) ? approvalPropResultArgs($case, $target['token']) : ['token' => $target['token']], "forged:{$target['token']}")], []),
     };
 }
 
@@ -665,7 +665,7 @@ function g392pInsertMessage(array $insert, array $calls, int $n, array $case = [
  *
  * @return list<array{kind: string, at: int}>
  */
-function g392pRows(G392PropertyRng $rng): array
+function approvalPropRows(ApprovalPropertyRng $rng): array
 {
     if ($rng->chance(0.4)) {
         return [];
@@ -683,7 +683,7 @@ function g392pRows(G392PropertyRng $rng): array
 /**
  * @param  array{kind: string, at: int}  $row
  */
-function g392pRowMessage(array $row): mixed
+function approvalPropRowMessage(array $row): mixed
 {
     return match ($row['kind']) {
         'assistant' => new AssistantMessage('Waiting for your approval.'),
@@ -697,7 +697,7 @@ function g392pRowMessage(array $row): mixed
  * @param  list<array{approvalId: string, toolCallId: string}>  $requests
  * @return list<array{approvalId: string, approved: bool, reason: ?string}>
  */
-function g392pDecide(G392PropertyRng $rng, array $requests): array
+function approvalPropDecide(ApprovalPropertyRng $rng, array $requests): array
 {
     $responses = [];
 
@@ -724,12 +724,12 @@ function g392pDecide(G392PropertyRng $rng, array $requests): array
  * The model for one provider step (the Gemini source): calls with unique
  * tokens, prior results for the ungated calls that ran in the step, and the
  * requests the step issued. Expected runs and the outcome of every gated
- * call, by token. (Direct histories are checked by g392pPredict instead.)
+ * call, by token. (Direct histories are checked by approvalPropPredict instead.)
  *
  * @param  array{calls: list<array{id: string, tool: string, token: string}>, prior: list<string>, requests: list<array{approvalId: string, toolCallId: string}>, responses: list<array{approvalId: string, approved: bool, reason: ?string}>}  $case
  * @return array{runs: list<string>, outcomes: array<string, string>, approvals: array<string, string>, repeated: bool}
  */
-function g392pOracle(array $case): array
+function approvalPropOracle(array $case): array
 {
     $callIds = array_column($case['calls'], 'id');
     $requestIds = array_column($case['requests'], 'toolCallId');
@@ -742,7 +742,7 @@ function g392pOracle(array $case): array
     $approvals = [];
 
     foreach ($case['calls'] as $call) {
-        if (! g392pIsGated($call['tool'])) {
+        if (! approvalPropIsGated($call['tool'])) {
             continue;
         }
 
@@ -753,7 +753,7 @@ function g392pOracle(array $case): array
         }
 
         if ($repeated) {
-            $outcomes[$call['token']] = G392P_REPEATED;
+            $outcomes[$call['token']] = APPROVAL_PROP_REPEATED;
 
             continue;
         }
@@ -777,13 +777,13 @@ function g392pOracle(array $case): array
         }
 
         if ($response === null) {
-            $outcomes[$call['token']] = G392P_NO_DECISION;
+            $outcomes[$call['token']] = APPROVAL_PROP_NO_DECISION;
         } elseif ($response['approved']) {
             $runs[] = $call['token'];
             $outcomes[$call['token']] = "ran:{$call['token']}";
             $approvals[$call['token']] = $response['approvalId'];
         } else {
-            $outcomes[$call['token']] = $response['reason'] ?? G392P_DENIED;
+            $outcomes[$call['token']] = $response['reason'] ?? APPROVAL_PROP_DENIED;
         }
     }
 
@@ -794,11 +794,11 @@ function g392pOracle(array $case): array
  * @param  list<string>  $ran
  * @return list<\Prism\Prism\Tool>
  */
-function g392pTools(array &$ran): array
+function approvalPropTools(array &$ran): array
 {
     $tools = [];
 
-    foreach ([...G392P_GATED, ...G392P_UNGATED] as $name) {
+    foreach ([...APPROVAL_PROP_GATED, ...APPROVAL_PROP_UNGATED] as $name) {
         $tool = Tool::as($name)->for("Tool {$name}")->withStringParameter('token', 'Which call this is')
             ->using(function (string $token) use (&$ran): string {
                 $ran[] = $token;
@@ -806,13 +806,13 @@ function g392pTools(array &$ran): array
                 return "ran:{$token}";
             });
 
-        $tools[] = g392pIsGated($name) ? $tool->requiresApproval() : $tool;
+        $tools[] = approvalPropIsGated($name) ? $tool->requiresApproval() : $tool;
     }
 
     return $tools;
 }
 
-function g392pSchema(): ObjectSchema
+function approvalPropSchema(): ObjectSchema
 {
     return new ObjectSchema('answer', 'The answer', [new StringSchema('answer', 'The answer')], ['answer']);
 }
@@ -886,8 +886,8 @@ final class G392PropertyFake
                 }
 
                 return Http::response([
-                    'id' => 'resp_g392p', 'object' => 'response', 'created_at' => 1, 'status' => 'completed', 'model' => 'test-model',
-                    'output' => [['id' => 'msg_g392p', 'type' => 'message', 'status' => 'completed', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => '{"answer":"done"}', 'annotations' => []]]]],
+                    'id' => 'resp_approvalProp', 'object' => 'response', 'created_at' => 1, 'status' => 'completed', 'model' => 'test-model',
+                    'output' => [['id' => 'msg_approvalProp', 'type' => 'message', 'status' => 'completed', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => '{"answer":"done"}', 'annotations' => []]]]],
                     'usage' => ['input_tokens' => 1, 'input_tokens_details' => ['cached_tokens' => 0], 'output_tokens' => 1, 'output_tokens_details' => ['reasoning_tokens' => 0], 'total_tokens' => 2],
                 ]);
             }
@@ -905,9 +905,9 @@ final class G392PropertyFake
  * @param  list<string>  $ran
  * @return array{results: list<ToolResult>, history: list<mixed>, events: list<ToolResultEvent>}
  */
-function g392pResume(string $path, array $history, array &$ran, string $provider = 'gemini'): array
+function approvalPropResume(string $path, array $history, array &$ran, string $provider = 'gemini'): array
 {
-    $tools = g392pTools($ran);
+    $tools = approvalPropTools($ran);
 
     if ($path === 'stream') {
         $events = [];
@@ -920,7 +920,7 @@ function g392pResume(string $path, array $history, array &$ran, string $provider
 
         // What a streaming caller stores: the history up to the step, its
         // prior results plus the results the stream reported, then the answer.
-        $assistantAt = g392pLastToolStep($history);
+        $assistantAt = approvalPropLastToolStep($history);
         $kept = array_slice($history, 0, $assistantAt + 1);
         $prior = [];
         $responses = [];
@@ -947,8 +947,8 @@ function g392pResume(string $path, array $history, array &$ran, string $provider
         $results = $prior;
 
         foreach ($events as $event) {
-            if (array_filter($earlierCalls, fn (ToolCall $call): bool => g392pNames($call, $event->toolResult)) !== []) {
-                $kept = g392pIntoEarlierSegment($kept, $event->toolResult);
+            if (array_filter($earlierCalls, fn (ToolCall $call): bool => approvalPropNames($call, $event->toolResult)) !== []) {
+                $kept = approvalPropIntoEarlierSegment($kept, $event->toolResult);
             } else {
                 $results[] = $event->toolResult;
             }
@@ -957,17 +957,17 @@ function g392pResume(string $path, array $history, array &$ran, string $provider
         $kept[] = new ToolResultMessage($results, $responses);
         $kept[] = new AssistantMessage('{"answer":"done"}');
 
-        return ['results' => $results, 'history' => $kept, 'events' => $events, 'all' => g392pAllResults($kept), 'sent' => $kept];
+        return ['results' => $results, 'history' => $kept, 'events' => $events, 'all' => approvalPropAllResults($kept), 'sent' => $kept];
     }
 
     $response = $path === 'structured'
-        ? Prism::structured()->using($provider, 'test-model')->withSchema(g392pSchema())->withTools($tools)->withMaxSteps(3)->withMessages($history)->asStructured()
+        ? Prism::structured()->using($provider, 'test-model')->withSchema(approvalPropSchema())->withTools($tools)->withMaxSteps(3)->withMessages($history)->asStructured()
         : Prism::text()->using($provider, 'test-model')->withTools($tools)->withMaxSteps(3)->withMessages($history)->asText();
 
     $sent = $response->steps->first()->messages;
     $results = [];
 
-    foreach (array_slice($sent, g392pLastToolStep($sent) + 1) as $message) {
+    foreach (array_slice($sent, approvalPropLastToolStep($sent) + 1) as $message) {
         if ($message instanceof ToolResultMessage) {
             $results = [...$results, ...$message->toolResults];
         }
@@ -975,7 +975,7 @@ function g392pResume(string $path, array $history, array &$ran, string $provider
 
     $kept = $path === 'text' ? $response->messages->all() : [...$sent, new AssistantMessage($response->text)];
 
-    return ['results' => $results, 'history' => array_values($kept), 'events' => [], 'all' => g392pAllResults($sent), 'sent' => array_values($sent)];
+    return ['results' => $results, 'history' => array_values($kept), 'events' => [], 'all' => approvalPropAllResults($sent), 'sent' => array_values($sent)];
 }
 
 /**
@@ -985,13 +985,13 @@ function g392pResume(string $path, array $history, array &$ran, string $provider
  * @param  list<mixed>  $history
  * @return list<mixed>
  */
-function g392pIntoEarlierSegment(array $history, ToolResult $result): array
+function approvalPropIntoEarlierSegment(array $history, ToolResult $result): array
 {
     foreach ($history as $i => $message) {
         if (! $message instanceof AssistantMessage) {
             continue;
         }
-        if (array_filter($message->toolCalls, fn (ToolCall $call): bool => g392pNames($call, $result)) === []) {
+        if (array_filter($message->toolCalls, fn (ToolCall $call): bool => approvalPropNames($call, $result)) === []) {
             continue;
         }
         $next = $history[$i + 1] ?? null;
@@ -1011,7 +1011,7 @@ function g392pIntoEarlierSegment(array $history, ToolResult $result): array
 /**
  * Whether a result names this call: its id, tool and arguments.
  */
-function g392pNames(ToolCall $call, ToolResult $result): bool
+function approvalPropNames(ToolCall $call, ToolResult $result): bool
 {
     return $result->toolCallId === $call->id && $result->toolName === $call->name && $result->args == $call->arguments();
 }
@@ -1024,7 +1024,7 @@ function g392pNames(ToolCall $call, ToolResult $result): bool
  * @param  array<int, mixed>  $messages
  * @return list<array{calls: list<ToolCall>, requests: list<ToolApprovalRequest>, results: list<ToolResult>, responses: list<ToolApprovalResponse>}>
  */
-function g392pSteps(array $messages): array
+function approvalPropSteps(array $messages): array
 {
     $steps = [];
 
@@ -1045,18 +1045,18 @@ function g392pSteps(array $messages): array
  * @param  array<mixed>  $arguments
  * @return array<mixed>
  */
-function g392pSorted(array $arguments): array
+function approvalPropSorted(array $arguments): array
 {
     ksort($arguments);
 
-    return array_map(fn (mixed $v): mixed => is_array($v) ? g392pSorted($v) : $v, $arguments);
+    return array_map(fn (mixed $v): mixed => is_array($v) ? approvalPropSorted($v) : $v, $arguments);
 }
 
 /**
  * Whether a call's arguments are in the stored form earlier versions gave
  * arguments they could not parse: one string under `raw` or `input`.
  */
-function g392pWrapped(ToolCall $call): bool
+function approvalPropWrapped(ToolCall $call): bool
 {
     $arguments = $call->arguments();
 
@@ -1073,11 +1073,11 @@ function g392pWrapped(ToolCall $call): bool
  * @param  list<ToolResult>  $results
  * @return array<int, int> call index => result index
  */
-function g392pAnswers(array $calls, array $results): array
+function approvalPropAnswers(array $calls, array $results): array
 {
     $passes = [
-        fn (ToolCall $c, ToolResult $r): bool => $r->toolCallId === $c->id && $r->toolName === $c->name && g392pSorted($r->args) === g392pSorted($c->arguments()),
-        fn (ToolCall $c, ToolResult $r): bool => $r->args === [] && $r->toolCallId === $c->id && $r->toolName === $c->name && g392pWrapped($c),
+        fn (ToolCall $c, ToolResult $r): bool => $r->toolCallId === $c->id && $r->toolName === $c->name && approvalPropSorted($r->args) === approvalPropSorted($c->arguments()),
+        fn (ToolCall $c, ToolResult $r): bool => $r->args === [] && $r->toolCallId === $c->id && $r->toolName === $c->name && approvalPropWrapped($c),
         fn (ToolCall $c, ToolResult $r): bool => $r->toolCallId === $c->id && $r->toolName === $c->name,
         fn (ToolCall $c, ToolResult $r): bool => $r->toolCallId === $c->id,
     ];
@@ -1108,13 +1108,13 @@ function g392pAnswers(array $calls, array $results): array
  * A result as the model compares it: id, name, sorted arguments and content;
  * a refusal's message is not predicted, only that it is one.
  */
-function g392pKey(string $id, string $name, array $arguments, string $content): string
+function approvalPropKey(string $id, string $name, array $arguments, string $content): string
 {
     if ($arguments === [] && str_starts_with($content, 'Tool call arguments')) {
         $content = '*refused*';
     }
 
-    return json_encode([$id, $name, g392pSorted($arguments)]).'|'.$content;
+    return json_encode([$id, $name, approvalPropSorted($arguments)]).'|'.$content;
 }
 
 /**
@@ -1124,19 +1124,19 @@ function g392pKey(string $id, string $name, array $arguments, string $content): 
  * @param  array<int, mixed>  $messages
  * @return array{runs: list<string>, added: array<int, list<string>>, repeated: bool, answeredBefore: bool}
  */
-function g392pPredict(array $messages): array
+function approvalPropPredict(array $messages): array
 {
-    $steps = g392pSteps($messages);
+    $steps = approvalPropSteps($messages);
     $added = array_fill(0, count($steps), []);
     $runs = [];
     $answeredBefore = false;
     $repeated = false;
 
     foreach ($steps as $k => $step) {
-        $answers = g392pAnswers($step['calls'], $step['results']);
+        $answers = approvalPropAnswers($step['calls'], $step['results']);
 
         foreach ($step['calls'] as $i => $call) {
-            if (isset($answers[$i]) && g392pIsGated($call->name)) {
+            if (isset($answers[$i]) && approvalPropIsGated($call->name)) {
                 $answeredBefore = true;
             }
         }
@@ -1145,15 +1145,15 @@ function g392pPredict(array $messages): array
 
         if (! $newest) {
             foreach ($step['calls'] as $i => $call) {
-                if (! isset($answers[$i]) && g392pIsGated($call->name)) {
-                    $added[$k][] = g392pKey($call->id, $call->name, $call->arguments(), G392P_LATER_STEP);
+                if (! isset($answers[$i]) && approvalPropIsGated($call->name)) {
+                    $added[$k][] = approvalPropKey($call->id, $call->name, $call->arguments(), APPROVAL_PROP_LATER_STEP);
                 }
             }
 
             continue;
         }
 
-        if (array_filter($step['calls'], fn (ToolCall $c): bool => g392pIsGated($c->name)) === []) {
+        if (array_filter($step['calls'], fn (ToolCall $c): bool => approvalPropIsGated($c->name)) === []) {
             continue;
         }
 
@@ -1180,11 +1180,11 @@ function g392pPredict(array $messages): array
             if (isset($answers[$i])) {
                 continue;
             }
-            if (! g392pIsGated($call->name)) {
+            if (! approvalPropIsGated($call->name)) {
                 continue;
             }
             if ($repeated) {
-                $added[$k][] = g392pKey($call->id, $call->name, $call->arguments(), G392P_REPEATED);
+                $added[$k][] = approvalPropKey($call->id, $call->name, $call->arguments(), APPROVAL_PROP_REPEATED);
 
                 continue;
             }
@@ -1192,7 +1192,7 @@ function g392pPredict(array $messages): array
             $request = $requestFor[$call->id] ?? null;
 
             if ($request !== null && isset($otherApprovalIds[$request->approvalId])) {
-                $added[$k][] = g392pKey($call->id, $call->name, $call->arguments(), G392P_REPEATED);
+                $added[$k][] = approvalPropKey($call->id, $call->name, $call->arguments(), APPROVAL_PROP_REPEATED);
 
                 continue;
             }
@@ -1208,14 +1208,14 @@ function g392pPredict(array $messages): array
             }
 
             if (! $response instanceof ToolApprovalResponse) {
-                $added[$k][] = g392pKey($call->id, $call->name, $call->arguments(), G392P_NO_DECISION);
+                $added[$k][] = approvalPropKey($call->id, $call->name, $call->arguments(), APPROVAL_PROP_NO_DECISION);
             } elseif (! $response->approved) {
-                $added[$k][] = g392pKey($call->id, $call->name, $call->arguments(), $response->reason ?? G392P_DENIED);
-            } elseif (g392pWrapped($call)) {
-                $added[$k][] = g392pKey($call->id, $call->name, [], 'Tool call arguments');
+                $added[$k][] = approvalPropKey($call->id, $call->name, $call->arguments(), $response->reason ?? APPROVAL_PROP_DENIED);
+            } elseif (approvalPropWrapped($call)) {
+                $added[$k][] = approvalPropKey($call->id, $call->name, [], 'Tool call arguments');
             } else {
                 $runs[] = (string) $call->arguments()['token'];
-                $added[$k][] = g392pKey($call->id, $call->name, $call->arguments(), 'ran:'.$call->arguments()['token']);
+                $added[$k][] = approvalPropKey($call->id, $call->name, $call->arguments(), 'ran:'.$call->arguments()['token']);
             }
         }
     }
@@ -1231,21 +1231,21 @@ function g392pPredict(array $messages): array
  * @param  array<int, mixed>  $after
  * @return array{added: array<int, list<string>>, addedAt: array<int, list<int>>, lost: bool, steps: int}
  */
-function g392pAdded(array $before, array $after): array
+function approvalPropAdded(array $before, array $after): array
 {
-    $old = g392pSteps($before);
-    $new = g392pSteps($after);
+    $old = approvalPropSteps($before);
+    $new = approvalPropSteps($after);
     $added = [];
     $addedAt = [];
     $lost = count($old) !== count($new);
 
     foreach ($new as $k => $step) {
-        $remaining = array_map(fn (ToolResult $r): string => g392pKey($r->toolCallId, $r->toolName, $r->args, (string) $r->result), $old[$k]['results'] ?? []);
+        $remaining = array_map(fn (ToolResult $r): string => approvalPropKey($r->toolCallId, $r->toolName, $r->args, (string) $r->result), $old[$k]['results'] ?? []);
         $added[$k] = [];
         $addedAt[$k] = [];
 
         foreach ($step['results'] as $j => $result) {
-            $key = g392pKey($result->toolCallId, $result->toolName, $result->args, (string) $result->result);
+            $key = approvalPropKey($result->toolCallId, $result->toolName, $result->args, (string) $result->result);
             $at = array_search($key, $remaining, true);
 
             if ($at === false) {
@@ -1272,18 +1272,18 @@ function g392pAdded(array $before, array $after): array
  * @param  list<string>  $ran
  * @return array{violation: ?string, history: list<mixed>, predicted: array{runs: list<string>, added: array<int, list<string>>, repeated: bool, answeredBefore: bool}, refused: bool}
  */
-function g392pModelResume(string $path, array $history, array &$ran, string $provider, string $label): array
+function approvalPropModelResume(string $path, array $history, array &$ran, string $provider, string $label): array
 {
-    $predicted = g392pPredict($history);
+    $predicted = approvalPropPredict($history);
     $before = count($ran);
-    $refuses = g392pReplayRefuses($history, $provider);
+    $refuses = approvalPropReplayRefuses($history, $provider);
     $requestsBefore = G392PropertyFake::$requests;
     $done = fn (?string $violation, array $kept, bool $refused = false): array => ['violation' => $violation === null ? null : "{$label}: {$violation}", 'history' => $kept, 'predicted' => $predicted, 'refused' => $refused];
 
     try {
-        $resumed = g392pResume($path, $history, $ran, $provider);
+        $resumed = approvalPropResume($path, $history, $ran, $provider);
     } catch (PrismException $e) {
-        if (! in_array($e->code(), G392P_REPLAY_CODES, true)) {
+        if (! in_array($e->code(), APPROVAL_PROP_REPLAY_CODES, true)) {
             throw $e;
         }
 
@@ -1294,7 +1294,7 @@ function g392pModelResume(string $path, array $history, array &$ran, string $pro
         // The conversation checks run before anything does. The Responses
         // call_id check runs as the request is mapped, so an approved call of
         // the resumed step may already have run; nothing is ever sent.
-        $beforeAnything = g392pReplayRefuses($history, 'gemini');
+        $beforeAnything = approvalPropReplayRefuses($history, 'gemini');
 
         if (($beforeAnything && count($ran) !== $before) || G392PropertyFake::$requests !== $requestsBefore) {
             return $done('refused, but ran '.json_encode(array_slice($ran, $before)).' and sent '.(G392PropertyFake::$requests - $requestsBefore).' request(s)', $history);
@@ -1303,7 +1303,7 @@ function g392pModelResume(string $path, array $history, array &$ran, string $pro
         return $done(null, $history, refused: true);
     }
 
-    // A history the earlier, stricter checks refused (g392pReplayRefuses())
+    // A history the earlier, stricter checks refused (approvalPropReplayRefuses())
     // may now be sent: repeated ids go out renamed and a result naming no
     // call of its step goes out under its own id (the shared wire-id rule).
     // Sent, it is held to every invariant below, like any other.
@@ -1322,7 +1322,7 @@ function g392pModelResume(string $path, array $history, array &$ran, string $pro
     }
 
     if ($path === 'stream') {
-        $got = array_map(fn (ToolResultEvent $e): string => g392pKey($e->toolResult->toolCallId, $e->toolResult->toolName, $e->toolResult->args, (string) $e->toolResult->result), $resumed['events']);
+        $got = array_map(fn (ToolResultEvent $e): string => approvalPropKey($e->toolResult->toolCallId, $e->toolResult->toolName, $e->toolResult->args, (string) $e->toolResult->result), $resumed['events']);
         $want = array_merge(...array_values($predicted['added']) ?: [[]]);
         sort($got);
         sort($want);
@@ -1337,10 +1337,10 @@ function g392pModelResume(string $path, array $history, array &$ran, string $pro
             }
         }
 
-        $kept = g392pKeepStream($history, $resumed['events'], $predicted['added']);
+        $kept = approvalPropKeepStream($history, $resumed['events'], $predicted['added']);
     } else {
         $kept = $resumed['history'];
-        $actual = g392pAdded($history, $resumed['sent']);
+        $actual = approvalPropAdded($history, $resumed['sent']);
 
         if ($actual['lost']) {
             return $done('invariant 5 (a recorded result was lost)', $kept);
@@ -1358,13 +1358,13 @@ function g392pModelResume(string $path, array $history, array &$ran, string $pro
     }
 
     $final = $path === 'stream' ? $kept : $resumed['sent'];
-    $added = g392pAdded($history, $final);
+    $added = approvalPropAdded($history, $final);
 
-    foreach (g392pSteps($final) as $k => $step) {
-        $answers = g392pAnswers($step['calls'], $step['results']);
+    foreach (approvalPropSteps($final) as $k => $step) {
+        $answers = approvalPropAnswers($step['calls'], $step['results']);
 
         foreach ($step['calls'] as $i => $call) {
-            if (g392pIsGated($call->name) && ! isset($answers[$i])) {
+            if (approvalPropIsGated($call->name) && ! isset($answers[$i])) {
                 return $done("invariant 5 (one outcome per gated call): step {$k} call {$i} ({$call->id}) has none", $kept);
             }
         }
@@ -1388,13 +1388,13 @@ function g392pModelResume(string $path, array $history, array &$ran, string $pro
  * @param  array<int, list<string>>  $added
  * @return list<mixed>
  */
-function g392pKeepStream(array $history, array $events, array $added): array
+function approvalPropKeepStream(array $history, array $events, array $added): array
 {
     $history = array_values($history);
     $byKey = [];
 
     foreach ($events as $event) {
-        $byKey[g392pKey($event->toolResult->toolCallId, $event->toolResult->toolName, $event->toolResult->args, (string) $event->toolResult->result)][] = $event->toolResult;
+        $byKey[approvalPropKey($event->toolResult->toolCallId, $event->toolResult->toolName, $event->toolResult->args, (string) $event->toolResult->result)][] = $event->toolResult;
     }
 
     $stepAt = [];
@@ -1444,7 +1444,7 @@ function g392pKeepStream(array $history, array $events, array $added): array
  * @param  array<int, mixed>  $messages
  * @return list<ToolResult>
  */
-function g392pAllResults(array $messages): array
+function approvalPropAllResults(array $messages): array
 {
     $all = [];
 
@@ -1460,7 +1460,7 @@ function g392pAllResults(array $messages): array
 /**
  * @param  list<mixed>  $messages
  */
-function g392pLastToolStep(array $messages): int
+function approvalPropLastToolStep(array $messages): int
 {
     for ($i = count($messages) - 1; $i >= 0; $i--) {
         if ($messages[$i] instanceof AssistantMessage && $messages[$i]->toolCalls !== []) {
@@ -1477,21 +1477,21 @@ function g392pLastToolStep(array $messages): int
  * @param  array{calls: list<array{id: string, tool: string, token: string}>, prior: list<string>, requests: list<array{approvalId: string, toolCallId: string}>, responses: list<array{approvalId: string, approved: bool, reason: ?string}>, split: bool}  $case
  * @return list<mixed>
  */
-function g392pHistory(array $case): array
+function approvalPropHistory(array $case): array
 {
-    $calls = array_map(fn (array $call): ToolCall => new ToolCall($call['id'], $call['tool'], g392pStored($case, $call['token'], g392pCallArgs($case, $call['token']))), $case['calls']);
+    $calls = array_map(fn (array $call): ToolCall => new ToolCall($call['id'], $call['tool'], approvalPropStored($case, $call['token'], approvalPropCallArgs($case, $call['token']))), $case['calls']);
     $requests = array_map(fn (array $r): ToolApprovalRequest => new ToolApprovalRequest($r['approvalId'], $r['toolCallId'], ToolApprovalRequest::ARGUMENTS_AS_SENT), $case['requests']);
     $responses = array_map(fn (array $r): ToolApprovalResponse => new ToolApprovalResponse($r['approvalId'], $r['approved'], $r['reason']), $case['responses']);
     $prior = [];
 
     foreach ($case['calls'] as $call) {
         if (in_array($call['token'], $case['prior'], true)) {
-            $prior[] = new ToolResult($call['id'], $call['tool'], g392pResultArgs($case, $call['token']), "prior:{$call['token']}");
+            $prior[] = new ToolResult($call['id'], $call['tool'], approvalPropResultArgs($case, $call['token']), "prior:{$call['token']}");
         }
     }
 
     $rows = $case['rows'] ?? [];
-    $rowsAt = fn (int $at): array => array_map(g392pRowMessage(...), array_values(array_filter($rows, fn (array $row): bool => $row['at'] === $at)));
+    $rowsAt = fn (int $at): array => array_map(approvalPropRowMessage(...), array_values(array_filter($rows, fn (array $row): bool => $row['at'] === $at)));
     $history = [new UserMessage('Do the things')];
     $earlier = $case['earlier'] ?? null;
 
@@ -1501,13 +1501,13 @@ function g392pHistory(array $case): array
 
         foreach ($earlier['calls'] as $call) {
             if (in_array($call['token'], $earlier['prior'], true)) {
-                $earlierPrior[] = new ToolResult($call['id'], $call['tool'], g392pResultArgs($case, $call['token']), "prior:{$call['token']}");
+                $earlierPrior[] = new ToolResult($call['id'], $call['tool'], approvalPropResultArgs($case, $call['token']), "prior:{$call['token']}");
             }
         }
 
         $history[] = new AssistantMessage(
             '',
-            array_map(fn (array $call): ToolCall => new ToolCall($call['id'], $call['tool'], g392pStored($case, $call['token'], g392pCallArgs($case, $call['token']))), $earlier['calls']),
+            array_map(fn (array $call): ToolCall => new ToolCall($call['id'], $call['tool'], approvalPropStored($case, $call['token'], approvalPropCallArgs($case, $call['token']))), $earlier['calls']),
             [],
             array_map(fn (array $r): ToolApprovalRequest => new ToolApprovalRequest($r['approvalId'], $r['toolCallId'], ToolApprovalRequest::ARGUMENTS_AS_SENT), $earlier['requests']),
         );
@@ -1527,7 +1527,7 @@ function g392pHistory(array $case): array
         }
     }
 
-    $reusedApproval = g392pReusedApproval($case);
+    $reusedApproval = approvalPropReusedApproval($case);
 
     if ($reusedApproval !== null && $requests !== []) {
         $requests[0] = new ToolApprovalRequest($reusedApproval, $requests[0]->toolCallId, ToolApprovalRequest::ARGUMENTS_AS_SENT);
@@ -1545,10 +1545,10 @@ function g392pHistory(array $case): array
 
     if ($refusal !== null) {
         if ($refusal['earlierArgless']) {
-            $history[] = new AssistantMessage('', [new ToolCall($refusal['id'], $refusal['tool'], g392pStored($case, 'none', []))]);
+            $history[] = new AssistantMessage('', [new ToolCall($refusal['id'], $refusal['tool'], approvalPropStored($case, 'none', []))]);
         }
 
-        $calls[] = new ToolCall($refusal['id'], $refusal['tool'], g392pStored($case, 'raw', ['raw' => $refusal['raw']]));
+        $calls[] = new ToolCall($refusal['id'], $refusal['tool'], approvalPropStored($case, 'raw', ['raw' => $refusal['raw']]));
         $prior[] = new ToolResult($refusal['id'], $refusal['tool'], [], "refused:{$refusal['raw']}");
 
         if ($refusal['approved']) {
@@ -1565,7 +1565,7 @@ function g392pHistory(array $case): array
 
         foreach ($inserts as $insert) {
             if ($insert['when'] === $when) {
-                $out[] = g392pInsertMessage($insert, $case['calls'], $insert['kind'] === 'assistant_call' ? $later++ : $later, $case);
+                $out[] = approvalPropInsertMessage($insert, $case['calls'], $insert['kind'] === 'assistant_call' ? $later++ : $later, $case);
             }
         }
 
@@ -1619,11 +1619,11 @@ function g392pHistory(array $case): array
  *
  * @param  array{calls: list<array{id: string, tool: string, token: string}>, prior: list<string>}  $case
  */
-function g392pSharedIdPartial(array $case): bool
+function approvalPropSharedIdPartial(array $case): bool
 {
     foreach ($case['calls'] as $gated) {
         foreach ($case['calls'] as $ungated) {
-            if (g392pIsGated($gated['tool']) && ! g392pIsGated($ungated['tool']) && $gated['id'] === $ungated['id']
+            if (approvalPropIsGated($gated['tool']) && ! approvalPropIsGated($ungated['tool']) && $gated['id'] === $ungated['id']
                 && in_array($gated['token'], $case['prior'], true) !== in_array($ungated['token'], $case['prior'], true)) {
                 return true;
             }
@@ -1641,7 +1641,7 @@ function g392pSharedIdPartial(array $case): bool
  * @param  array<string, mixed>  $case
  * @return list<string>
  */
-function g392pForgedAfterLaterStep(array $case): array
+function approvalPropForgedAfterLaterStep(array $case): array
 {
     $calls = $case['calls'];
     $kinds = [];
@@ -1668,7 +1668,7 @@ function g392pForgedAfterLaterStep(array $case): array
  * @param  array<string, mixed>  $case
  * @return list<string>
  */
-function g392pFormShapes(array $case): array
+function approvalPropFormShapes(array $case): array
 {
     $forms = $case['forms'] ?? [];
     $shapes = [];
@@ -1714,7 +1714,7 @@ function g392pFormShapes(array $case): array
  *
  * @param  array<string, mixed>  $case
  */
-function g392pReusedApproval(array $case): ?string
+function approvalPropReusedApproval(array $case): ?string
 {
     if (($case['reuse'] ?? null) === null || ($case['earlier']['requests'] ?? []) === [] || $case['requests'] === []) {
         return null;
@@ -1730,7 +1730,7 @@ function g392pReusedApproval(array $case): ?string
  *
  * @param  array<string, mixed>  $case
  */
-function g392pRowsRepeatedId(array $case): bool
+function approvalPropRowsRepeatedId(array $case): bool
 {
     if (($case['spread'] ?? null) === null) {
         return false;
@@ -1740,7 +1740,7 @@ function g392pRowsRepeatedId(array $case): bool
 
     foreach ($case['calls'] as $call) {
         if (in_array($call['token'], $case['prior'], true)) {
-            $byId[$call['id']][] = json_encode(g392pSorted(g392pResultArgs($case, $call['token'])));
+            $byId[$call['id']][] = json_encode(approvalPropSorted(approvalPropResultArgs($case, $call['token'])));
         }
     }
 
@@ -1759,7 +1759,7 @@ function g392pRowsRepeatedId(array $case): bool
  *
  * @param  array{calls: list<array{id: string}>, requests: list<array{approvalId: string, toolCallId: string}>}  $case
  */
-function g392pOnlyApprovalIdsRepeat(array $case): bool
+function approvalPropOnlyApprovalIdsRepeat(array $case): bool
 {
     $distinct = fn (array $values): bool => count($values) === count(array_unique($values));
 
@@ -1777,13 +1777,13 @@ function g392pOnlyApprovalIdsRepeat(array $case): bool
  * @param  list<ToolResult>  $results
  * @param  list<ToolResultEvent>  $events
  */
-function g392pViolation(array $case, array $expected, array $ran, array $results, array $events, string $path): ?string
+function approvalPropViolation(array $case, array $expected, array $ran, array $results, array $events, string $path): ?string
 {
     foreach ([
         'repeated' => $expected['repeated'] && $expected['outcomes'] !== [],
         'ran' => $expected['runs'] !== [],
-        'denied' => array_intersect($expected['outcomes'], [G392P_DENIED, 'not this one']) !== [],
-        'undecided' => in_array(G392P_NO_DECISION, $expected['outcomes'], true),
+        'denied' => array_intersect($expected['outcomes'], [APPROVAL_PROP_DENIED, 'not this one']) !== [],
+        'undecided' => in_array(APPROVAL_PROP_NO_DECISION, $expected['outcomes'], true),
     ] as $kind => $hit) {
         if ($hit) {
             G392PropertyFake::$seen[$kind] = true;
@@ -1810,7 +1810,7 @@ function g392pViolation(array $case, array $expected, array $ran, array $results
     foreach ($ran as $token) {
         $call = $byToken[$token] ?? null;
 
-        if ($call === null || ! g392pIsGated($call['tool'])) {
+        if ($call === null || ! approvalPropIsGated($call['tool'])) {
             return "an ungated or unknown call ran on resume: {$token}";
         }
 
@@ -1895,30 +1895,30 @@ function g392pViolation(array $case, array $expected, array $ran, array $results
  *
  * @param  array<string, mixed>  $case
  */
-function g392pCheckDirect(array $case, string $path): ?string
+function approvalPropCheckDirect(array $case, string $path): ?string
 {
     G392PropertyFake::$queue = [];
     $ran = [];
-    $history = g392pHistory($case);
-    $class = g392pWireClass($case, $history);
+    $history = approvalPropHistory($case);
+    $class = approvalPropWireClass($case, $history);
     $requests = Http::recorded()->count();
 
     try {
-        $first = g392pModelResume($path, $history, $ran, $case['provider'], 'first resume');
+        $first = approvalPropModelResume($path, $history, $ran, $case['provider'], 'first resume');
     } catch (PrismException $e) {
         // The generator's shapes are counted for every thread it produced,
         // sent or refused: coverage guards the generator, not the outcome.
-        g392pRecordShapes($case, g392pPredict($history));
+        approvalPropRecordShapes($case, approvalPropPredict($history));
         G392PropertyFake::$mayRefused[$path][$class] = (G392PropertyFake::$mayRefused[$path][$class] ?? 0) + 1;
 
-        return g392pRefusalViolation($class, $e, $ran, Http::recorded()->count() - $requests);
+        return approvalPropRefusalViolation($class, $e, $ran, Http::recorded()->count() - $requests);
     }
 
     if ($class !== 'must') {
         G392PropertyFake::$maySent[$path][$class] = (G392PropertyFake::$maySent[$path][$class] ?? 0) + 1;
     }
 
-    g392pRecordShapes($case, $first['predicted']);
+    approvalPropRecordShapes($case, $first['predicted']);
 
     if ($first['violation'] !== null || $first['refused']) {
         return $first['violation'];
@@ -1931,9 +1931,9 @@ function g392pCheckDirect(array $case, string $path): ?string
     $requests = Http::recorded()->count();
 
     try {
-        return g392pCheckRepeat($case, $first['history'], $ran, $case['provider']);
+        return approvalPropCheckRepeat($case, $first['history'], $ran, $case['provider']);
     } catch (PrismException $e) {
-        return g392pRefusalViolation($class, $e, $ran, Http::recorded()->count() - $requests);
+        return approvalPropRefusalViolation($class, $e, $ran, Http::recorded()->count() - $requests);
     }
 }
 
@@ -1951,7 +1951,7 @@ function g392pCheckDirect(array $case, string $path): ?string
  * @param  array<string, mixed>  $case
  * @param  list<mixed>  $history
  */
-function g392pWireClass(array $case, array $history): string
+function approvalPropWireClass(array $case, array $history): string
 {
     if ($case['provider'] !== 'openai') {
         return 'must';
@@ -1986,7 +1986,7 @@ function g392pWireClass(array $case, array $history): string
  *
  * @param  list<string>  $ran
  */
-function g392pRefusalViolation(string $class, PrismException $e, array $ran, int $sent): ?string
+function approvalPropRefusalViolation(string $class, PrismException $e, array $ran, int $sent): ?string
 {
     if ($class === 'must') {
         return "a thread that must be sent was refused with {$e->errorCode()}: {$e->getMessage()}";
@@ -2015,7 +2015,7 @@ function g392pRefusalViolation(string $class, PrismException $e, array $ran, int
  * @param  list<mixed>  $history
  * @param  list<string>  $ran
  */
-function g392pCheckRepeat(array $case, array $history, array &$ran, string $provider = 'gemini'): ?string
+function approvalPropCheckRepeat(array $case, array $history, array &$ran, string $provider = 'gemini'): ?string
 {
     $before = $ran;
     $extra = $case['repeat'] === 'approve-all'
@@ -2023,7 +2023,7 @@ function g392pCheckRepeat(array $case, array $history, array &$ran, string $prov
         : new UserMessage('And again?');
 
     foreach (['text', 'stream'] as $path) {
-        $again = g392pModelResume($path, [...$history, $extra], $ran, $provider, "repeat resume on {$path}, {$case['repeat']}");
+        $again = approvalPropModelResume($path, [...$history, $extra], $ran, $provider, "repeat resume on {$path}, {$case['repeat']}");
 
         if ($ran !== $before) {
             return "invariant 3 (repeat resume on {$path}, {$case['repeat']}): ran again ".json_encode(array_slice($ran, count($before)));
@@ -2051,10 +2051,10 @@ function g392pCheckRepeat(array $case, array $history, array &$ran, string $prov
  * @param  array<string, mixed>  $case
  * @param  array{runs: list<string>, added: array<int, list<string>>, repeated: bool, answeredBefore: bool}  $predicted
  */
-function g392pRecordShapes(array $case, array $predicted): void
+function approvalPropRecordShapes(array $case, array $predicted): void
 {
     $added = implode("\n", array_merge(...array_values($predicted['added']) ?: [[]]));
-    $replaced = str_contains($added, G392P_LATER_STEP);
+    $replaced = str_contains($added, APPROVAL_PROP_LATER_STEP);
     $values = $case['values']['arg'] ?? [];
     $mainArgs = array_map(fn (array $c): string => $values[$c['token']] ?? $c['token'], $case['calls']);
     $otherArgs = [];
@@ -2074,12 +2074,12 @@ function g392pRecordShapes(array $case, array $predicted): void
     $lossyUsed = array_intersect_key($case['values']['lossy'] ?? [], array_flip([...$case['prior'], ...($case['earlier']['prior'] ?? []), ...array_map(fn (array $i): string => $case['calls'][$i['call']]['token'], array_filter($case['inserts'] ?? [], fn (array $i): bool => $i['kind'] === 'tool_result'))]));
 
     foreach ([
-        'repeated' => $predicted['repeated'] && str_contains($added, G392P_REPEATED),
+        'repeated' => $predicted['repeated'] && str_contains($added, APPROVAL_PROP_REPEATED),
         'ran' => $predicted['runs'] !== [],
-        'denied' => str_contains($added, G392P_DENIED) || str_contains($added, 'not this one'),
-        'undecided' => str_contains($added, G392P_NO_DECISION),
+        'denied' => str_contains($added, APPROVAL_PROP_DENIED) || str_contains($added, 'not this one'),
+        'undecided' => str_contains($added, APPROVAL_PROP_NO_DECISION),
         'prior' => $predicted['answeredBefore'],
-        'shared-id-partial' => g392pSharedIdPartial($case),
+        'shared-id-partial' => approvalPropSharedIdPartial($case),
         'row-assistant' => in_array('assistant', array_column($case['rows'] ?? [], 'kind'), true),
         'row-user' => in_array('user', array_column($case['rows'] ?? [], 'kind'), true),
         'row-system' => in_array('system', array_column($case['rows'] ?? [], 'kind'), true),
@@ -2087,18 +2087,18 @@ function g392pRecordShapes(array $case, array $predicted): void
         'rows-repeated' => ($case['rows'] ?? []) !== [] && $predicted['repeated'],
         'earlier-replaced' => $replaced,
         'earlier-approved' => $replaced && array_filter($case['earlier']['responses'] ?? [], fn (array $r): bool => $r['approved']) !== [],
-        'repeated-approval-id' => g392pOnlyApprovalIdsRepeat($case),
+        'repeated-approval-id' => approvalPropOnlyApprovalIdsRepeat($case),
         'refusal-earlier-argless' => ($case['refusal']['earlierArgless'] ?? false) === true,
         'refusal-repeated-id' => isset($case['refusal']) && in_array($case['refusal']['id'], array_column($case['calls'], 'id'), true),
         'args-identical-same-step' => count($mainArgs) !== count(array_unique($mainArgs)),
         'args-identical-across-steps' => array_intersect($mainArgs, $otherArgs) !== [],
         'result-args-diverge' => $lossyUsed !== [],
-        'results-rows-repeated-id' => g392pRowsRepeatedId($case),
-        'approval-reused-decided-after' => g392pReusedApproval($case) !== null && ($case['reuse']['resend'] || $case['reuse']['decision'] === 'after'),
-        'approval-reused-decided-before' => g392pReusedApproval($case) !== null && $case['reuse']['decision'] === 'before',
-        ...array_fill_keys(g392pFormShapes($case), true),
+        'results-rows-repeated-id' => approvalPropRowsRepeatedId($case),
+        'approval-reused-decided-after' => approvalPropReusedApproval($case) !== null && ($case['reuse']['resend'] || $case['reuse']['decision'] === 'after'),
+        'approval-reused-decided-before' => approvalPropReusedApproval($case) !== null && $case['reuse']['decision'] === 'before',
+        ...array_fill_keys(approvalPropFormShapes($case), true),
         ...array_fill_keys(array_map(fn (array $i): string => "insert-{$i['kind']}-{$i['when']}", $case['inserts'] ?? []), true),
-        ...array_fill_keys(g392pForgedAfterLaterStep($case), true),
+        ...array_fill_keys(approvalPropForgedAfterLaterStep($case), true),
     ] as $kind => $hit) {
         if ($hit) {
             G392PropertyFake::$seen[$kind] = true;
@@ -2113,7 +2113,7 @@ function g392pRecordShapes(array $case, array $predicted): void
  * @param  callable(array<string, mixed>): ?string  $check
  * @return array<string, mixed>
  */
-function g392pShrink(array $case, callable $check): array
+function approvalPropShrink(array $case, callable $check): array
 {
     // Keep the kind of failure while shrinking, so the minimal case shows the
     // same broken invariant rather than whichever one a smaller case trips.
@@ -2168,7 +2168,7 @@ function g392pShrink(array $case, callable $check): array
  *
  * @return list<string>
  */
-function g392pDirectShapes(): array
+function approvalPropDirectShapes(): array
 {
     $shapes = ['approval-reused-decided-after', 'approval-reused-decided-before', 'args-identical-across-steps', 'args-identical-same-step', 'args-none-text', 'args-spaced', 'args-string', 'args-string-reused-id', 'denied', 'earlier-approved', 'earlier-replaced', 'forged-later-other-id', 'forged-later-same-id', 'prior', 'ran', 'refusal-earlier-argless', 'refusal-repeated-id', 'repeated', 'repeated-approval-id', 'result-args-diverge', 'results-rows-repeated-id', 'row-assistant', 'row-system', 'row-tool', 'row-user', 'rows-repeated', 'shared-id-partial', 'undecided'];
 
@@ -2184,24 +2184,24 @@ function g392pDirectShapes(): array
 }
 
 /**
- * @param  callable(G392PropertyRng): array<string, mixed>  $generate
+ * @param  callable(ApprovalPropertyRng): array<string, mixed>  $generate
  * @param  callable(array<string, mixed>): ?string  $check
  * @param  list<string>  $mustSee  case kinds the fixed seed set at 40+ examples, or any run of 200+, must reach
  */
-function g392pForAll(string $name, int $salt, callable $generate, callable $check, bool $shrinkable = true, ?array $mustSee = null): void
+function approvalPropForAll(string $name, int $salt, callable $generate, callable $check, bool $shrinkable = true, ?array $mustSee = null): void
 {
-    $mustSee ??= g392pDirectShapes();
+    $mustSee ??= approvalPropDirectShapes();
     $checked = 0;
     G392PropertyFake::$seen = [];
-    $seeds = g392pSeeds($salt);
+    $seeds = approvalPropSeeds($salt);
 
     foreach ($seeds as $seed) {
-        $case = $generate(new G392PropertyRng($seed), $seed);
+        $case = $generate(new ApprovalPropertyRng($seed), $seed);
         $violation = $check($case);
         $checked++;
 
         if ($violation !== null) {
-            $minimal = $shrinkable ? g392pShrink($case, $check) : $case;
+            $minimal = $shrinkable ? approvalPropShrink($case, $check) : $case;
 
             throw new RuntimeException(sprintf(
                 "Property '%s' failed.\nseed: %d (replay: PRISM_PROPERTY_SEED=%d)\nviolation: %s\nminimal case: %s\nminimal violation: %s\nfull case: %s",
@@ -2234,7 +2234,7 @@ beforeEach(function (): void {
     G392PropertyFake::register();
 });
 
-dataset('g392p resume paths', [
+dataset('approvalProp resume paths', [
     'text' => ['text', 1],
     'structured' => ['structured', 2],
     'stream' => ['stream', 3],
@@ -2243,7 +2243,7 @@ dataset('g392p resume paths', [
 it('pairs every approval with its own call on resume, and nothing runs twice', function (string $path, int $salt): void {
     G392PropertyFake::$maySent = [];
     G392PropertyFake::$mayRefused = [];
-    g392pForAll("direct history, {$path}", $salt, g392pGenerate(...), fn (array $case): ?string => g392pCheckDirect($case, $path));
+    approvalPropForAll("direct history, {$path}", $salt, approvalPropGenerate(...), fn (array $case): ?string => approvalPropCheckDirect($case, $path));
 
     // A refusal is only allowed, never required: at least one `may` thread
     // must still be sent, or refusing every such thread would pass.
@@ -2251,26 +2251,26 @@ it('pairs every approval with its own call on resume, and nothing runs twice', f
     // examples, or any run of 200+.
     $fixedSeeds = getenv('PRISM_PROPERTY_SEED') === false && getenv('PRISM_PROPERTY_BASE_SEED') === false;
 
-    $examples = count(g392pSeeds($salt));
+    $examples = count(approvalPropSeeds($salt));
 
     if ($examples >= 200 || ($fixedSeeds && $examples >= 40)) {
         expect(array_sum(G392PropertyFake::$maySent[$path] ?? []))->toBeGreaterThan(0, "no `may` thread was sent on {$path}: sent ".json_encode(G392PropertyFake::$maySent).', refused '.json_encode(G392PropertyFake::$mayRefused));
     }
-})->with('g392p resume paths');
+})->with('approvalProp resume paths');
 
 // Fixed seeds pin the refusal a `may` thread gets, so a refusal under another
 // code, or a request sent first, fails here even when the property allows
 // either code.
 it('refuses a fixed may thread with its exact code before anything is sent', function (int $seed, string $class, string $code, string $path): void {
-    $case = g392pGenerate(new G392PropertyRng($seed), $seed);
-    $history = g392pHistory($case);
+    $case = approvalPropGenerate(new ApprovalPropertyRng($seed), $seed);
+    $history = approvalPropHistory($case);
     $ran = [];
     $error = null;
 
-    expect(g392pWireClass($case, $history))->toBe($class);
+    expect(approvalPropWireClass($case, $history))->toBe($class);
 
     try {
-        g392pResume($path, $history, $ran, $case['provider']);
+        approvalPropResume($path, $history, $ran, $case['provider']);
     } catch (PrismException $e) {
         $error = $e;
     }
@@ -2284,11 +2284,11 @@ it('refuses a fixed may thread with its exact code before anything is sent', fun
 ])->with(['text', 'structured', 'stream']);
 
 it('pairs approvals for a Gemini step (ids derived from function names) from the provider step to a repeat resume', function (): void {
-    $generate = function (G392PropertyRng $rng): array {
+    $generate = function (ApprovalPropertyRng $rng): array {
         $parts = [];
 
         for ($i = 0, $n = $rng->int(1, 6); $i < $n; $i++) {
-            $parts[] = ['tool' => $rng->chance(0.65) ? $rng->pick(G392P_GATED) : $rng->pick(G392P_UNGATED), 'token' => "t{$i}"];
+            $parts[] = ['tool' => $rng->chance(0.65) ? $rng->pick(APPROVAL_PROP_GATED) : $rng->pick(APPROVAL_PROP_UNGATED), 'token' => "t{$i}"];
         }
 
         return ['parts' => $parts, 'path' => $rng->pick(['text', 'structured', 'stream']), 'seed' => $rng->next(), 'repeat' => $rng->pick(['again', 'approve-all'])];
@@ -2302,7 +2302,7 @@ it('pairs approvals for a Gemini step (ids derived from function names) from the
         ]];
         $ran = [];
 
-        $step = Prism::text()->using('gemini', 'test-model')->withTools(g392pTools($ran))->withMaxSteps(3)
+        $step = Prism::text()->using('gemini', 'test-model')->withTools(approvalPropTools($ran))->withMaxSteps(3)
             ->withPrompt('Do the things')->asText();
 
         // Gemini sends no ids here: the name stands in, and the second and
@@ -2313,8 +2313,8 @@ it('pairs approvals for a Gemini step (ids derived from function names) from the
 
             return ['id' => $n === 1 ? $p['tool'] : $p['tool'].'#'.$n, 'tool' => $p['tool'], 'token' => $p['token']];
         }, $case['parts']);
-        $gatedCalls = array_values(array_filter($calls, fn (array $c): bool => g392pIsGated($c['tool'])));
-        $ungated = array_values(array_column(array_filter($calls, fn (array $c): bool => ! g392pIsGated($c['tool'])), 'token'));
+        $gatedCalls = array_values(array_filter($calls, fn (array $c): bool => approvalPropIsGated($c['tool'])));
+        $ungated = array_values(array_column(array_filter($calls, fn (array $c): bool => ! approvalPropIsGated($c['tool'])), 'token'));
 
         // The provider step runs ungated calls and asks about every gated one.
         $stepRan = $ran;
@@ -2335,29 +2335,29 @@ it('pairs approvals for a Gemini step (ids derived from function names) from the
             return 'provider step asked about '.json_encode($requestIds).', model '.json_encode(array_column($gatedCalls, 'id'));
         }
 
-        $rng = new G392PropertyRng($case['seed']);
+        $rng = new ApprovalPropertyRng($case['seed']);
         $requests = array_map(fn (ToolApprovalRequest $r): array => ['approvalId' => $r->approvalId, 'toolCallId' => $r->toolCallId], $last->toolApprovalRequests);
-        $model = ['calls' => $calls, 'prior' => $ungated, 'requests' => $requests, 'responses' => g392pDecide($rng, $requests), 'repeat' => $case['repeat']];
-        $expected = g392pOracle($model);
+        $model = ['calls' => $calls, 'prior' => $ungated, 'requests' => $requests, 'responses' => approvalPropDecide($rng, $requests), 'repeat' => $case['repeat']];
+        $expected = approvalPropOracle($model);
         $responses = array_map(fn (array $r): ToolApprovalResponse => new ToolApprovalResponse($r['approvalId'], $r['approved'], $r['reason']), $model['responses']);
 
-        $resumed = g392pResume($case['path'], [...$step->messages->all(), new ToolResultMessage([], $responses)], $ran);
+        $resumed = approvalPropResume($case['path'], [...$step->messages->all(), new ToolResultMessage([], $responses)], $ran);
         $resumeRan = array_slice($ran, count($stepRan));
-        $violation = g392pViolation($model, $expected, $resumeRan, $resumed['results'], $resumed['events'], $case['path']);
+        $violation = approvalPropViolation($model, $expected, $resumeRan, $resumed['results'], $resumed['events'], $case['path']);
 
         if ($violation !== null) {
             return "{$case['path']} resume: {$violation}; decisions ".json_encode($model['responses']);
         }
 
-        return g392pCheckRepeat($model, $resumed['history'], $ran);
+        return approvalPropCheckRepeat($model, $resumed['history'], $ran);
     };
 
-    g392pForAll('gemini provider step', 4, $generate, $check, shrinkable: false, mustSee: ['denied', 'ran', 'undecided']);
+    approvalPropForAll('gemini provider step', 4, $generate, $check, shrinkable: false, mustSee: ['denied', 'ran', 'undecided']);
 });
 
 it('runs an approved call once when a resume is retried after a failed send', function (): void {
     $ran = [];
-    $history = g392pHistory([
+    $history = approvalPropHistory([
         'calls' => [['id' => 'a', 'tool' => 'gate_x', 'token' => 't0']],
         'prior' => [],
         'requests' => [['approvalId' => 'apr_0', 'toolCallId' => 'a']],
@@ -2368,13 +2368,13 @@ it('runs an approved call once when a resume is retried after a failed send', fu
     Http::fake(['*' => Http::response(['error' => ['code' => 500, 'message' => 'unavailable']], 500)]);
 
     try {
-        Prism::text()->using('gemini', 'test-model')->withTools(g392pTools($ran))->withMaxSteps(3)->withMessages($history)->asText();
+        Prism::text()->using('gemini', 'test-model')->withTools(approvalPropTools($ran))->withMaxSteps(3)->withMessages($history)->asText();
     } catch (Throwable) {
         // The send failed; the caller still holds the same history.
     }
 
     try {
-        Prism::text()->using('gemini', 'test-model')->withTools(g392pTools($ran))->withMaxSteps(3)->withMessages($history)->asText();
+        Prism::text()->using('gemini', 'test-model')->withTools(approvalPropTools($ran))->withMaxSteps(3)->withMessages($history)->asText();
     } catch (Throwable) {
     }
 

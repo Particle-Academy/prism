@@ -20,7 +20,7 @@ use Prism\Prism\ValueObjects\ToolResult;
 
 /*
 |--------------------------------------------------------------------------
-| G-441: a SystemMessage inside messages, on Anthropic
+| A SystemMessage inside messages, on Anthropic
 |--------------------------------------------------------------------------
 |
 | A mid-conversation system message must follow a user message and be last or

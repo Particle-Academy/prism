@@ -14,7 +14,7 @@ use Prism\Prism\Schema\StringSchema;
 
 /*
 |--------------------------------------------------------------------------
-| G-391.2: prompt cache routing for OpenAI and Mistral, read on the wire
+| Prompt cache routing for OpenAI and Mistral, read on the wire
 |--------------------------------------------------------------------------
 |
 | Both bodies are allowlists, so an option they do not carry is dropped with

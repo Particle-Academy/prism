@@ -32,7 +32,7 @@ beforeEach(function (): void {
 const G532_MARK = ['type' => 'ephemeral', 'ttl' => '1h'];
 
 /** @return array<int, array<string, mixed>> */
-function g532StepOneContent(): array
+function upstreamMarksStepOneContent(): array
 {
     return [
         ['type' => 'thinking', 'thinking' => 'Look it up.', 'signature' => 'sig-AbC123==', 'cache_control' => G532_MARK],
@@ -43,7 +43,7 @@ function g532StepOneContent(): array
 }
 
 /** @param  array<int, array<string, mixed>>  $content */
-function g532Reply(array $content, string $stop): array
+function upstreamMarksReply(array $content, string $stop): array
 {
     return [
         'id' => 'msg_1', 'type' => 'message', 'role' => 'assistant', 'model' => 'claude-sonnet-5-5',
@@ -53,7 +53,7 @@ function g532Reply(array $content, string $stop): array
 }
 
 /** The step-2 request body, decoded, and as sent. */
-function g532StepTwo(): array
+function upstreamMarksStepTwo(): array
 {
     $calls = Http::recorded()->values();
     expect($calls)->toHaveCount(2);
@@ -63,7 +63,7 @@ function g532StepTwo(): array
 }
 
 /** @param  array<string, mixed>  $block */
-function g532WithoutMark(array $block): array
+function upstreamMarksWithoutMark(array $block): array
 {
     unset($block['cache_control']);
 
@@ -72,8 +72,8 @@ function g532WithoutMark(array $block): array
 
 it('sends no upstream mark in the next step of one run, and keeps the caller\'s own cacheType', function (): void {
     Http::fakeSequence()
-        ->push(g532Reply(g532StepOneContent(), 'tool_use'))
-        ->push(g532Reply([['type' => 'text', 'text' => 'Done.']], 'end_turn'));
+        ->push(upstreamMarksReply(upstreamMarksStepOneContent(), 'tool_use'))
+        ->push(upstreamMarksReply([['type' => 'text', 'text' => 'Done.']], 'end_turn'));
 
     Prism::text()
         ->using('anthropic', 'claude-sonnet-5-5')
@@ -82,12 +82,12 @@ it('sends no upstream mark in the next step of one run, and keeps the caller\'s 
         ->withMessages([(new UserMessage('Find x'))->withProviderOptions(['cacheType' => 'ephemeral'])])
         ->asText();
 
-    [$body, $raw] = g532StepTwo();
+    [$body, $raw] = upstreamMarksStepTwo();
     $replayed = $body['messages'][1]['content'];
 
     // Every replayed block is the original minus exactly its cache_control,
     // compared on the JSON as sent: same keys, same order, same values.
-    $expected = array_map(g532WithoutMark(...), g532StepOneContent());
+    $expected = array_map(upstreamMarksWithoutMark(...), upstreamMarksStepOneContent());
     expect(json_encode($replayed, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))
         ->toBe(json_encode($expected, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
 
@@ -99,9 +99,9 @@ it('sends no upstream mark in the next step of one run, and keeps the caller\'s 
 });
 
 it('removes an upstream mark from stored content and thinking blocks, and leaves an unmarked thinking block byte-identical', function (string $stored): void {
-    Http::fake(['*' => Http::response(g532Reply([['type' => 'text', 'text' => 'ok']], 'end_turn'))]);
+    Http::fake(['*' => Http::response(upstreamMarksReply([['type' => 'text', 'text' => 'ok']], 'end_turn'))]);
     $plainThinking = ['type' => 'thinking', 'thinking' => 'No mark here.', 'signature' => 'sig-ZZ+/=='];
-    $blocks = [$plainThinking, ...array_slice(g532StepOneContent(), 0, 2)];
+    $blocks = [$plainThinking, ...array_slice(upstreamMarksStepOneContent(), 0, 2)];
 
     Prism::text()
         ->using('anthropic', 'claude-sonnet-5-5')
@@ -116,13 +116,13 @@ it('removes an upstream mark from stored content and thinking blocks, and leaves
     $sent = json_decode($raw, true)['messages'][1]['content'];
 
     expect(json_encode($sent[0]))->toBe(json_encode($plainThinking))
-        ->and(json_encode($sent[1]))->toBe(json_encode(g532WithoutMark($blocks[1])))
-        ->and(json_encode($sent[2]))->toBe(json_encode(g532WithoutMark($blocks[2])))
+        ->and(json_encode($sent[1]))->toBe(json_encode(upstreamMarksWithoutMark($blocks[1])))
+        ->and(json_encode($sent[2]))->toBe(json_encode(upstreamMarksWithoutMark($blocks[2])))
         ->and(substr_count($raw, '"cache_control"'))->toBe(0);
 })->with(['content_blocks', 'thinking_blocks']);
 
 it('places the caller\'s cacheType on a replayed turn after the upstream mark is gone', function (): void {
-    Http::fake(['*' => Http::response(g532Reply([['type' => 'text', 'text' => 'ok']], 'end_turn'))]);
+    Http::fake(['*' => Http::response(upstreamMarksReply([['type' => 'text', 'text' => 'ok']], 'end_turn'))]);
 
     Prism::text()
         ->using('anthropic', 'claude-sonnet-5-5')
@@ -143,7 +143,7 @@ it('places the caller\'s cacheType on a replayed turn after the upstream mark is
 });
 
 it('replays a stored tool call whose input holds a cache_control key byte-identical', function (string $type): void {
-    Http::fake(['*' => Http::response(g532Reply([['type' => 'text', 'text' => 'ok']], 'end_turn'))]);
+    Http::fake(['*' => Http::response(upstreamMarksReply([['type' => 'text', 'text' => 'ok']], 'end_turn'))]);
     $call = ['type' => $type, 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => ['query' => 'x', 'cache_control' => ['type' => 'ephemeral'], 'nested' => ['cache_control' => null]]];
     $blocks = [$call, ['type' => 'web_search_tool_result', 'tool_use_id' => 'srvtoolu_1', 'content' => []], ['type' => 'text', 'text' => 'done']];
 

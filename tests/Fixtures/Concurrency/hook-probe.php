@@ -12,7 +12,7 @@ use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\ToolDispatch;
 
-// G-455 in real child processes: the hook runs in THIS process, and a hook
+// One check before every tool dispatch, in real child processes: the hook runs in THIS process, and a hook
 // that cannot be serialised (it holds a Generator) never reaches a child.
 ini_set('display_errors', 'stderr');
 $app = require $argv[1].'/bootstrap/app.php';

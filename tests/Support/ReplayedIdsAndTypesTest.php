@@ -35,13 +35,13 @@ const G521_INVALID_ID = 'A tool call or tool result in this request has an id th
 
 beforeEach(function (): void {
     // An OpenAI-compatible gateway speaks Chat Completions: OpenAI's other map.
-    config()->set('prism.providers.g521-gateway', ['driver' => 'openai-compatible', 'url' => 'https://gateway.example.com/v1', 'api_key' => 'k']);
+    config()->set('prism.providers.compat-gateway', ['driver' => 'openai-compatible', 'url' => 'https://gateway.example.com/v1', 'api_key' => 'k']);
     Http::preventStrayRequests();
     Http::fake(['*' => Http::response(['error' => 'probe'], 500)]);
 });
 
 /** Runs $send and returns the PrismException it threw, or null; the request count is checked by the caller. */
-function g521Refusal(callable $send): ?PrismException
+function replayedIdsRefusal(callable $send): ?PrismException
 {
     try {
         $send();
@@ -53,7 +53,7 @@ function g521Refusal(callable $send): ?PrismException
 }
 
 /** @param  array<int, mixed>  $messages */
-function g521Send(string $provider, array $messages, bool $stream = false): void
+function replayedIdsSend(string $provider, array $messages, bool $stream = false): void
 {
     $pending = Prism::text()->using($provider, 'test-model')->withMessages($messages);
 
@@ -69,7 +69,7 @@ function g521Send(string $provider, array $messages, bool $stream = false): void
 }
 
 /** An assistant turn replaying one stored Anthropic block, then a user turn. */
-function g521StoredBlock(array $block): array
+function replayedIdsStoredBlock(array $block): array
 {
     return [
         new UserMessage('q'),
@@ -90,7 +90,7 @@ dataset('variant types', [
 ]);
 
 it('refuses a replayed Anthropic block whose type is not one plain lower-case name, sending nothing', function (string $type, bool $stream): void {
-    $e = g521Refusal(fn () => g521Send('anthropic', g521StoredBlock([
+    $e = replayedIdsRefusal(fn () => replayedIdsSend('anthropic', replayedIdsStoredBlock([
         'type' => $type,
         'tool_use_id' => 'srvtoolu_1',
         'content' => [['type' => 'text', 'text' => 'r', 'cache_control' => ['type' => 'ephemeral']]],
@@ -103,14 +103,14 @@ it('refuses a replayed Anthropic block whose type is not one plain lower-case na
 })->with('variant types')->with(['text' => false, 'stream' => true]);
 
 it('refuses the same variant types on a stored provider tool result and a stored thinking block', function (string $type): void {
-    $viaResults = g521Refusal(fn () => g521Send('anthropic', [
+    $viaResults = replayedIdsRefusal(fn () => replayedIdsSend('anthropic', [
         new UserMessage('q'),
         new AssistantMessage('a', additionalContent: ['provider_tool_results' => [
             ['type' => $type, 'tool_use_id' => 'srvtoolu_1', 'content' => []],
         ]]),
         new UserMessage('next'),
     ]));
-    $viaThinking = g521Refusal(fn () => g521Send('anthropic', [
+    $viaThinking = replayedIdsRefusal(fn () => replayedIdsSend('anthropic', [
         new UserMessage('q'),
         new AssistantMessage('a', additionalContent: ['thinking_blocks' => [
             ['type' => $type, 'thinking' => 't', 'signature' => 's'],
@@ -129,7 +129,7 @@ it('refuses a stored block with no type, a non-string type, or a structural vari
         $block['type'] = $type;
     }
 
-    $e = g521Refusal(fn () => g521Send('anthropic', g521StoredBlock($block)));
+    $e = replayedIdsRefusal(fn () => replayedIdsSend('anthropic', replayedIdsStoredBlock($block)));
 
     expect($e?->errorCode())->toBe('unreplayable_stored_content');
     expect(Http::recorded())->toHaveCount(0);
@@ -143,7 +143,7 @@ it('refuses a stored block with no type, a non-string type, or a structural vari
 ]);
 
 it('sends a stored server tool result with a plain type (positive control)', function (): void {
-    g521Refusal(fn () => g521Send('anthropic', g521StoredBlock([
+    replayedIdsRefusal(fn () => replayedIdsSend('anthropic', replayedIdsStoredBlock([
         'type' => 'web_search_tool_result',
         'tool_use_id' => 'srvtoolu_1',
         'content' => [],
@@ -179,7 +179,7 @@ dataset('ill-formed ids', [
 ]);
 
 /** The paths an id reaches the wire by, per provider: [provider, messages]. */
-function g521IdPaths(string $id): array
+function replayedIdsIdPaths(string $id): array
 {
     $callAndResult = fn (string $callId, string $resultId): array => [
         new UserMessage('q'),
@@ -202,7 +202,7 @@ function g521IdPaths(string $id): array
             ]]),
             new UserMessage('next'),
         ]],
-        'anthropic replayed tool_use_id' => ['anthropic', g521StoredBlock(['type' => 'web_search_tool_result', 'tool_use_id' => $id, 'content' => []])],
+        'anthropic replayed tool_use_id' => ['anthropic', replayedIdsStoredBlock(['type' => 'web_search_tool_result', 'tool_use_id' => $id, 'content' => []])],
         'anthropic provider tool call id' => ['anthropic', [
             new UserMessage('q'),
             new AssistantMessage('a', additionalContent: ['provider_tool_calls' => [['type' => 'server_tool_use', 'id' => $id, 'name' => 'web_search', 'input' => '{}']]]),
@@ -239,8 +239,8 @@ function g521IdPaths(string $id): array
             ]]),
             new UserMessage('next'),
         ]],
-        'chat completions call id' => ['g521-gateway', $callAndResult($id, 'ok_1')],
-        'chat completions result id' => ['g521-gateway', [
+        'chat completions call id' => ['compat-gateway', $callAndResult($id, 'ok_1')],
+        'chat completions result id' => ['compat-gateway', [
             new UserMessage('q'),
             new AssistantMessage('', [new ToolCall('ok_1', 'search', ['q' => 'x'])]),
             new ToolResultMessage([new ToolResult($id, 'search', ['q' => 'x'], 'ok')]),
@@ -255,9 +255,9 @@ function g521IdPaths(string $id): array
 }
 
 it('refuses an id that is not well-formed UTF-8 on every path, sending nothing', function (string $id): void {
-    foreach (g521IdPaths($id) as $path => [$provider, $messages]) {
+    foreach (replayedIdsIdPaths($id) as $path => [$provider, $messages]) {
         foreach ([false, true] as $stream) {
-            $e = g521Refusal(fn () => g521Send($provider, $messages, $stream));
+            $e = replayedIdsRefusal(fn () => replayedIdsSend($provider, $messages, $stream));
 
             expect($e)->toBeInstanceOf(PrismException::class, $path);
             expect($e->errorCode())->toBe('invalid_tool_call_id', $path.': '.$e->getMessage());
@@ -270,9 +270,9 @@ it('refuses an id that is not well-formed UTF-8 on every path, sending nothing',
 it('sends well-formed ids on every path (positive control)', function (): void {
     $id = "call_\u{00E9}\u{20AC}\u{1F600}_\u{10FFFF}";
 
-    foreach (g521IdPaths($id) as $path => [$provider, $messages]) {
+    foreach (replayedIdsIdPaths($id) as $path => [$provider, $messages]) {
         $before = count(Http::recorded());
-        $e = g521Refusal(fn () => g521Send($provider, $messages));
+        $e = replayedIdsRefusal(fn () => replayedIdsSend($provider, $messages));
 
         expect($e?->errorCode())->not->toBe('invalid_tool_call_id', $path);
         expect(count(Http::recorded()) - $before)->toBe(1, $path);
@@ -308,7 +308,7 @@ it('scans UTF-8 by the well-formed byte sequences of the Unicode standard', func
 */
 
 it('refuses a variant type ahead of a fallback marker, sending nothing', function (array $blocks): void {
-    $e = g521Refusal(fn () => g521Send('anthropic', [
+    $e = replayedIdsRefusal(fn () => replayedIdsSend('anthropic', [
         new UserMessage('q'),
         new AssistantMessage('', additionalContent: ['content_blocks' => $blocks]),
         new UserMessage('next'),
@@ -350,7 +350,7 @@ it('refuses a variant type ahead of a fallback marker, sending nothing', functio
 */
 
 /** @return array<string, array{0: array<array-key, mixed>, 1: bool}> */
-function g521KeyVectors(): array
+function replayedIdsKeyVectors(): array
 {
     $fixture = json_decode((string) file_get_contents(__DIR__.'/../Fixtures/stored-content-keys.json'), true, 512, JSON_THROW_ON_ERROR);
     $vectors = [];
@@ -374,13 +374,13 @@ it('reads keys by the shared predicate in the fixture', function (): void {
         'anthropic' => ['content_blocks', 'thinking_blocks', 'provider_tool_calls', 'provider_tool_results'],
         'openai' => ['output_items'],
     ]);
-    foreach (g521KeyVectors() as $why => [$object, $refused]) {
+    foreach (replayedIdsKeyVectors() as $why => [$object, $refused]) {
         expect(StoredContentTypes::hasUnambiguousKeys($object))->toBe(! $refused, $why);
     }
 });
 
 /** Each position a replayed object's keys are read at, holding $extra beside a valid object. */
-function g521KeyPositions(array $extra): array
+function replayedIdsKeyPositions(array $extra): array
 {
     $server = ['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => ['query' => 'x']];
 
@@ -424,9 +424,9 @@ function g521KeyPositions(array $extra): array
 }
 
 it('refuses a replayed object whose keys read more than one way, at every position, sending nothing', function (array $extra): void {
-    foreach (g521KeyPositions($extra) as $position => [$provider, $messages]) {
+    foreach (replayedIdsKeyPositions($extra) as $position => [$provider, $messages]) {
         foreach ([false, true] as $stream) {
-            $e = g521Refusal(fn () => g521Send($provider, $messages, $stream));
+            $e = replayedIdsRefusal(fn () => replayedIdsSend($provider, $messages, $stream));
 
             expect($e?->errorCode())->toBe('unreplayable_stored_content', $position);
             expect($e?->getMessage())->toBe(G521_UNREPLAYABLE);
@@ -443,9 +443,9 @@ it('refuses a replayed object whose keys read more than one way, at every positi
 ]);
 
 it('sends replayed objects whose keys are plain, at every position (positive control)', function (): void {
-    foreach (g521KeyPositions(['extra_note' => 'x']) as $position => [$provider, $messages]) {
+    foreach (replayedIdsKeyPositions(['extra_note' => 'x']) as $position => [$provider, $messages]) {
         $before = count(Http::recorded());
-        $e = g521Refusal(fn () => g521Send($provider, $messages));
+        $e = replayedIdsRefusal(fn () => replayedIdsSend($provider, $messages));
 
         expect($e?->errorCode())->not->toBe('unreplayable_stored_content', $position);
         expect(count(Http::recorded()) - $before)->toBe(1, $position);

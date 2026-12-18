@@ -24,7 +24,7 @@ use RuntimeException;
 
 /*
 |--------------------------------------------------------------------------
-| G-455: one check before every tool dispatch
+| One check before every tool dispatch
 |--------------------------------------------------------------------------
 |
 | Every test enters where a real caller does -- Prism::text(), structured(),
