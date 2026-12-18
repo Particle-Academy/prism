@@ -250,3 +250,50 @@ it('refuses results with arguments where an unreadable stored entry holding no c
     expect($sent)->toBeFalse()
         ->and($error?->code())->toBe('duplicate_tool_call_id');
 })->with(['anthropic', 'openai']);
+
+/*
+ * A stored block or item that holds no call, under an id a call of its turn
+ * has, answers nothing: a result beyond the calls of that id is one too many.
+ */
+dataset('a decoy beside a call of its id', [
+    'anthropic, unreadable call and its record' => ['anthropic', true],
+    'anthropic, readable call and its record' => ['anthropic', false],
+    'openai, unreadable call and its record' => ['openai', true],
+    'openai, readable call and its record' => ['openai', false],
+]);
+
+it('gives a stored entry holding no call no result under a call\'s id', function (string $provider, bool $malformed): void {
+    $arguments = $malformed ? '{bad' : '{"q":"1"}';
+    $call = new ToolCall($provider === 'openai' ? 'fc_b' : 'b', 'g', $malformed ? '{bad' : ['q' => '1'], $provider === 'openai' ? 'b' : null);
+    $stored = $provider === 'anthropic'
+        ? ['content_blocks' => [
+            ['type' => 'tool_use', 'id' => 'b', 'name' => 'g', 'input' => $malformed ? '{bad' : ['q' => '1']],
+            ['type' => 'tool_use', 'id' => 'b', 'name' => 'g', 'input' => ['d' => 1]],
+        ]]
+        : ['output_items' => [
+            ['type' => 'function_call', 'id' => 'fc_b', 'call_id' => 'b', 'name' => 'g', 'arguments' => $arguments],
+            ['type' => 'function_call', 'id' => 'fc_x', 'call_id' => 'b', 'name' => 'g', 'arguments' => '{"d":1}'],
+        ]];
+    $result = fn (string $output): ToolResult => new ToolResult($call->id, 'g', [], $output, $call->resultId);
+
+    [$sent, $error] = tieSend($provider, [
+        new UserMessage('go'),
+        new AssistantMessage('', [$call], $stored),
+        new ToolResultMessage([$result('one'), $result('two')]),
+    ]);
+
+    expect($sent)->toBeFalse()
+        ->and($error?->code())->toBe('duplicate_tool_call_id');
+})->with('a decoy beside a call of its id');
+
+// A lone call's result is not checked against the call's arguments.
+it('sends a lone call\'s result whatever arguments it names', function (string $provider): void {
+    [$sent, $error] = tieSend($provider, [
+        new UserMessage('go'),
+        new AssistantMessage('', [new ToolCall('a', 'f', ['q' => '1'], $provider === 'openai' ? 'a' : null)]),
+        new ToolResultMessage([new ToolResult('a', 'f', ['q' => '2'], 'one', $provider === 'openai' ? 'a' : null)]),
+    ]);
+
+    expect($sent)->toBeTrue()
+        ->and($error?->code())->toBeNull();
+})->with(['anthropic', 'openai']);

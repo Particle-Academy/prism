@@ -127,3 +127,41 @@ it('lends no call id from a stored item that holds no call', function (): void {
     expect($input)->toBeNull()
         ->and($error?->code())->toBe('unresolved_tool_result');
 });
+
+/*
+ * A call received without an item id, and its result recorded without one,
+ * pair by call_id. One that repeats, in a later turn or in the same step, is
+ * sent renamed, each output under its own call's call_id.
+ */
+it('sends calls without item ids whose call_id repeats, renamed', function (bool $sameStep): void {
+    $call = fn (int $q): ToolCall => new ToolCall('', 'f', ['q' => $q], 'call_x');
+    $result = fn (int $q, string $output): ToolResult => new ToolResult('', 'f', ['q' => $q], $output, 'call_x');
+
+    $messages = $sameStep
+        ? [
+            new UserMessage('go'),
+            new AssistantMessage('', [$call(1), $call(2)]),
+            new ToolResultMessage([$result(1, 'one'), $result(2, 'two')]),
+            new UserMessage('again'),
+        ]
+        : [
+            new UserMessage('go'),
+            new AssistantMessage('', [$call(1)]),
+            new ToolResultMessage([$result(1, 'one')]),
+            new AssistantMessage('', [$call(2)]),
+            new ToolResultMessage([$result(2, 'two')]),
+            new UserMessage('again'),
+        ];
+
+    [$input, $error] = runSend($messages);
+
+    expect($error)->toBeNull();
+
+    $byArguments = array_column(runItems($input, 'function_call'), 'call_id', 'arguments');
+    $outputs = array_column(runItems($input, 'function_call_output'), 'call_id', 'output');
+
+    expect($byArguments)->toHaveCount(2)
+        ->and($byArguments['{"q":1}'])->not->toBe($byArguments['{"q":2}'])
+        ->and($outputs['one'])->toBe($byArguments['{"q":1}'])
+        ->and($outputs['two'])->toBe($byArguments['{"q":2}']);
+})->with(['across turns' => [false], 'within a step' => [true]]);
