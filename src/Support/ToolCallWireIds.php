@@ -141,6 +141,7 @@ class ToolCallWireIds
      *
      * @param  array<array-key, mixed>  $messages
      * @param  array<string, int>  $ranks
+     * @param  array<string, true>  $appended  paths of blocks appended after the stored ones
      * @return array<array-key, mixed>
      *
      * @throws PrismException with code duplicate_tool_call_id
@@ -161,9 +162,11 @@ class ToolCallWireIds
                     continue;
                 }
 
-                // An empty id is no id: a call or result without one pairs with nothing.
+                // An empty id is no id: a call or result without one pairs
+                // with nothing. A result, client or server, answers a call by
+                // its tool_use_id, so one without that as text has none.
                 if ((self::isAnthropicCall($block['type'] ?? null) && ($block['id'] ?? '') === '' && ($block['type'] === 'tool_use' || array_key_exists('id', $block)))
-                    || (self::isAnthropicResult($block['type'] ?? null) && ($block['tool_use_id'] ?? '') === '' && ($block['type'] === 'tool_result' || array_key_exists('tool_use_id', $block)))) {
+                    || (self::isAnthropicResult($block['type'] ?? null) && (! is_string($block['tool_use_id'] ?? null) || $block['tool_use_id'] === ''))) {
                     throw PrismException::coded('invalid_tool_call_id', ToolCallIds::MESSAGE);
                 }
             }
@@ -279,17 +282,45 @@ class ToolCallWireIds
 
     /**
      * Which of $toolCalls (not yet in $taken) a stored call block or item
-     * records: the first with its id and the same arguments, else the first
-     * with its id. Null when none has its id.
+     * records: the first with its id and the same arguments, never by name or
+     * position alone. Null when none does.
+     *
+     * Arguments that cannot be read are not arguments. A call holding them is
+     * recorded only by the provider's own record of it: a block or item with
+     * its id, its stored tool name and the identical raw arguments (as a call
+     * made with them would hold them). An empty
+     * placeholder never stands in for them, and a block or item whose own
+     * arguments cannot be read records no other call. A block holding no
+     * arguments at all records the first usable call with its id.
      *
      * @param  array<int, ToolCall>  $toolCalls
      * @param  array<int, true>  $taken
      */
-    public static function storedCallOf(array $toolCalls, array $taken, string $id, mixed $arguments, ?Closure $idOf = null): ?int
+    public static function storedCallOf(array $toolCalls, array $taken, string $id, mixed $arguments, ?Closure $idOf = null, ?string $name = null): ?int
     {
         $idOf ??= fn (ToolCall $toolCall): string => $toolCall->id;
-        $first = null;
-        $wanted = self::canonicalArguments($arguments);
+        $raw = null;
+        $unreadable = false;
+
+        if (is_object($arguments)) {
+            // An object as stored (an empty one, say) reads as its JSON text.
+            $arguments = json_encode($arguments) ?: '[null]';
+        }
+
+        if ($arguments !== null) {
+            // Read as a call's would be: text with none at all is an empty
+            // object, and a value is kept as a call made with it keeps it.
+            $probe = new ToolCall('', '', $arguments);
+            $raw = ToolCall::storableArguments($arguments);
+            $unreadable = $probe->hasMalformedArguments();
+            $arguments = $unreadable ? null : $probe->arguments();
+        }
+
+        $wanted = $arguments === null ? null : self::canonicalArguments($arguments);
+
+        if (! $unreadable && $arguments !== null && $wanted === null) {
+            return null;
+        }
 
         foreach ($toolCalls as $index => $toolCall) {
             if (isset($taken[$index])) {
@@ -298,14 +329,26 @@ class ToolCallWireIds
             if ($idOf($toolCall) !== $id) {
                 continue;
             }
-            if ($wanted !== null && $wanted === self::canonicalArguments($toolCall->hasMalformedArguments() ? null : $toolCall->arguments())) {
-                return $index;
+
+            if ($toolCall->hadMalformedArguments()) {
+                // Only the provider's own record: same name, same raw text.
+                if ($unreadable && $name !== null && $name === $toolCall->name && self::sameReceived($raw, $toolCall->receivedArguments())) {
+                    return $index;
+                }
+
+                continue;
             }
 
-            $first ??= $index;
+            if ($unreadable) {
+                continue;
+            }
+
+            if ($wanted === null || $wanted === self::canonicalArguments($toolCall->arguments())) {
+                return $index;
+            }
         }
 
-        return $first;
+        return null;
     }
 
     /**
@@ -348,7 +391,10 @@ class ToolCallWireIds
             $call = $calls[$k];
             $args = self::canonicalArguments($toolResult->args === [] ? null : $toolResult->args);
 
-            if (($toolResult->toolName !== '' && $toolResult->toolName !== $call->name)
+            // Found by an id several calls share, a result naming another
+            // of them by its own id contradicts the call it lands on.
+            if (($toolResult->toolCallId !== '' && $toolResult->toolCallId !== $call->id)
+                || ($toolResult->toolName !== '' && $toolResult->toolName !== $call->name)
                 || ($args !== null && $args !== self::canonicalArguments($call->hasMalformedArguments() ? null : $call->arguments()))) {
                 throw PrismException::coded('duplicate_tool_call_id', ToolCallIds::DUPLICATE_MESSAGE);
             }
@@ -405,6 +451,37 @@ class ToolCallWireIds
         return $items;
     }
 
+    /**
+     * Whether two records hold the same received arguments: identical text
+     * where both hold text; where one holds the value its text decoded to
+     * (as a call made from streamed text does), the same value.
+     */
+    protected static function sameReceived(mixed $a, mixed $b): bool
+    {
+        if (is_string($a) && is_string($b)) {
+            return $a === $b;
+        }
+
+        return self::receivedForm($a) === self::receivedForm($b);
+    }
+
+    /**
+     * Arguments as a value: text decoded the way a streamed call decodes it,
+     * text that is not JSON kept as itself.
+     */
+    protected static function receivedForm(mixed $arguments): mixed
+    {
+        if (! is_string($arguments)) {
+            return ['value', $arguments];
+        }
+
+        try {
+            return ['value', json_decode($arguments, true, 512, JSON_THROW_ON_ERROR)];
+        } catch (\JsonException) {
+            return ['text', $arguments];
+        }
+    }
+
     /** Arguments as one JSON text, keys sorted at every level; null for none. */
     protected static function canonicalArguments(mixed $arguments): ?string
     {
@@ -420,13 +497,15 @@ class ToolCallWireIds
             return null;
         }
 
+        // An empty container is the same whether it was held as a list or an
+        // object: decoders differ on it, so it claims nothing either way.
         $sort = function (mixed $value) use (&$sort): mixed {
             if (is_object($value)) {
                 $value = get_object_vars($value);
+            }
 
-                if ($value === []) {
-                    return new \stdClass;
-                }
+            if ($value === []) {
+                return new \stdClass;
             }
 
             if (! is_array($value)) {

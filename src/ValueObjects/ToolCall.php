@@ -41,9 +41,9 @@ class ToolCall implements Arrayable
 
     /**
      * Calls made by withoutMalformedArguments(): their arguments are the
-     * empty set because the call's own could not be used.
+     * empty set because the call's own (kept here) could not be used.
      *
-     * @var WeakMap<self, true>|null
+     * @var WeakMap<self, string|array<string, mixed>>|null
      */
     private static ?WeakMap $setAside = null;
 
@@ -232,8 +232,13 @@ class ToolCall implements Arrayable
         }
 
         $call = new self($this->id, $this->name, [], $this->resultId, $this->reasoningId, $this->reasoningSummary);
-        self::$setAside ??= new WeakMap;
-        self::$setAside[$call] = true;
+        if (! self::$setAside instanceof WeakMap) {
+            /** @var WeakMap<self, string|array<string, mixed>> $setAside */
+            $setAside = new WeakMap;
+            self::$setAside = $setAside;
+        }
+
+        self::$setAside[$call] = $this->arguments;
 
         return $call;
     }
@@ -245,6 +250,18 @@ class ToolCall implements Arrayable
     public function hadMalformedArguments(): bool
     {
         return $this->hasMalformedArguments() || self::$setAside?->offsetExists($this) === true;
+    }
+
+    /**
+     * The arguments as the provider sent them: for a call whose unusable
+     * arguments withoutMalformedArguments() set aside, those, not the empty
+     * set that replaced them.
+     *
+     * @return string|array<string, mixed>
+     */
+    public function receivedArguments(): string|array
+    {
+        return self::$setAside?->offsetExists($this) === true ? self::$setAside[$this] : $this->arguments;
     }
 
     /**

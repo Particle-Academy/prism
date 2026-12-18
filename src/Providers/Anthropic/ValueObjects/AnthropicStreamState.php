@@ -152,12 +152,14 @@ class AnthropicStreamState extends StreamState
 
         foreach ($this->contentBlockInputs as $index => $json) {
             if (isset($blocks[$index]) && $json !== '') {
-                // The API requires an object here. Unusable input replays as
-                // empty; the tool result beside it reports the error.
+                // Unusable input is kept as the text that arrived: the
+                // provider's own record of the call, which ties to it on
+                // replay and is sent empty there (the API requires an
+                // object); the tool result beside it reports the error.
                 $call = new ToolCall('', '', $json);
                 // Decoded as the reply's other content is: an empty object
                 // inside the input stays an object.
-                $blocks[$index]['input'] = $call->hasMalformedArguments() ? [] : Json::decode($json, preservingContainerTypes: true);
+                $blocks[$index]['input'] = $call->hasMalformedArguments() ? $json : Json::decode($json, preservingContainerTypes: true);
             }
         }
 

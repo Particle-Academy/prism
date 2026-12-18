@@ -49,6 +49,17 @@ class MessageMap
      */
     protected static ?WeakMap $appendedBlocks = null;
 
+    /**
+     * Per stored turn, which of its calls each sent tool_use block records,
+     * by block position: decided once, from the blocks as stored.
+     *
+     * @var WeakMap<AssistantMessage, array<int, int>>|null
+     */
+    protected static ?WeakMap $heldBlocks = null;
+
+    /** A key no stored block can carry, marking where a replayed block came from. */
+    protected const RAW_INDEX = "\0prism_raw_index";
+
     use FiltersEmptyValues;
     use NormalizesCacheControl;
 
@@ -233,6 +244,7 @@ class MessageMap
                 $answered = [];
                 $taken = [];
                 $shared = self::sharedCallIds(is_array($mapped['content']) ? $mapped['content'] : []);
+                $recorded = self::$heldBlocks[$message] ?? null;
 
                 foreach (is_array($mapped['content']) ? $mapped['content'] : [] as $block => $content) {
                     if (! is_array($content)) {
@@ -244,7 +256,10 @@ class MessageMap
                     if (! is_string($content['id'] ?? null)) {
                         continue;
                     }
-                    $held = ToolCallWireIds::storedCallOf($answering, $taken, $content['id'], $content['input'] ?? null);
+                    // A stored turn's blocks were tied once, as stored.
+                    $held = $recorded !== null
+                        ? ($recorded[$block] ?? null)
+                        : ToolCallWireIds::storedCallOf($answering, $taken, $content['id'], $content['input'] ?? null);
 
                     if ($held !== null) {
                         $taken[$held] = true;
@@ -925,35 +940,39 @@ class MessageMap
     {
         ReplayGuards::refuseAmbiguousStoredContent($contentBlocks);
 
-        // A stored tool_use whose input cannot be read, and which no call of
-        // the turn holds, has nothing to send in its place: refused.
-        $callIds = array_map(fn (ToolCall $toolCall): string => $toolCall->id, $owner->toolCalls);
+        // Which call each stored tool_use records, read from the block as
+        // stored: replay puts an empty placeholder where its input cannot be
+        // read, and a placeholder never records a call.
+        $marked = [];
 
-        foreach ($contentBlocks as $block) {
-            if (($block['type'] ?? null) !== 'tool_use' || in_array($block['id'] ?? null, $callIds, true)) {
-                continue;
-            }
-
-            $input = $block['input'] ?? null;
-
-            if (! is_array($input) && ! is_object($input) && (! is_string($input) || (new ToolCall('', '', $input))->hasMalformedArguments())) {
-                throw PrismException::unreplayableStoredContent();
-            }
+        foreach (array_values($contentBlocks) as $index => $block) {
+            $marked[] = [...$block, self::RAW_INDEX => $index];
         }
 
-        $content = self::replayedToolOutputWithoutMarks(ContentBlocks::forReplay($contentBlocks), $owner);
+        $raw = array_values($contentBlocks);
+        $kept = ContentBlocks::forReplay($marked);
         $taken = [];
+        $held = [];
+        $holding = [];
         $calls = array_values($owner->toolCalls);
 
-        foreach ($content as $block) {
-            if (is_array($block) && ($block['type'] ?? null) === 'tool_use' && is_string($block['id'] ?? null)) {
-                $held = ToolCallWireIds::storedCallOf($calls, $taken, $block['id'], $block['input'] ?? null);
+        foreach ($kept as $at => $block) {
+            $from = $block[self::RAW_INDEX];
+            unset($kept[$at][self::RAW_INDEX]);
+            $stored = $raw[$from];
 
-                if ($held !== null) {
-                    $taken[$held] = true;
+            if (($stored['type'] ?? null) === 'tool_use' && is_string($stored['id'] ?? null)) {
+                $call = ToolCallWireIds::storedCallOf($calls, $taken, $stored['id'], $stored['input'] ?? null, null, is_string($stored['name'] ?? null) ? $stored['name'] : null);
+
+                if ($call !== null) {
+                    $taken[$call] = true;
+                    $held[$at] = $call;
+                    $holding[$from] = true;
                 }
             }
         }
+
+        $content = self::replayedToolOutputWithoutMarks($kept, $owner);
 
         // A call no stored block holds is sent after them, and named after
         // them: the stored blocks keep the provider's ids.
@@ -966,6 +985,7 @@ class MessageMap
 
             $toolCall->assertUsableArguments();
             $appended[count($content)] = true;
+            $held[count($content)] = $index;
             $content[] = [
                 'type' => 'tool_use',
                 'id' => $toolCall->id,
@@ -974,12 +994,37 @@ class MessageMap
             ];
         }
 
-        if (! self::$appendedBlocks instanceof WeakMap) {
-            /** @var WeakMap<AssistantMessage, array<int, true>> $blocks */
-            $blocks = new WeakMap;
-            self::$appendedBlocks = $blocks;
+        // A stored tool_use whose input cannot be read, and which is not the
+        // record of a call, has nothing to send in its place: refused, after
+        // any call it leaves unheld has been refused. One with no input at
+        // all and no call of its id has nothing to send either.
+        $callIds = array_map(fn (ToolCall $toolCall): string => $toolCall->id, $owner->toolCalls);
+
+        foreach ($raw as $from => $block) {
+            if (($block['type'] ?? null) !== 'tool_use' || isset($holding[$from])) {
+                continue;
+            }
+            if (! array_key_exists('input', $block) && in_array($block['id'] ?? null, $callIds, true)) {
+                continue;
+            }
+
+            $input = $block['input'] ?? null;
+
+            if (! is_array($input) && ! is_object($input) && (! is_string($input) || (new ToolCall('', '', $input))->hasMalformedArguments())) {
+                throw PrismException::unreplayableStoredContent();
+            }
         }
 
+        if (! self::$heldBlocks instanceof WeakMap || ! self::$appendedBlocks instanceof WeakMap) {
+            /** @var WeakMap<AssistantMessage, array<int, int>> $heldMap */
+            $heldMap = new WeakMap;
+            /** @var WeakMap<AssistantMessage, array<int, true>> $blocks */
+            $blocks = new WeakMap;
+            self::$heldBlocks ??= $heldMap;
+            self::$appendedBlocks ??= $blocks;
+        }
+
+        self::$heldBlocks[$owner] = $held;
         self::$appendedBlocks[$owner] = $appended;
 
         // A client tool_result is never part of an assistant turn; a stored

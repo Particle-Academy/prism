@@ -54,10 +54,11 @@ class MessageMap
         protected array $messages,
         protected array $systemPrompts
     ) {
+        // Responses answers a call by its call_id.
         $this->messages = StepResultOrder::messages(array_merge(
             $this->systemPrompts,
             $this->messages
-        ));
+        ), self::callIdOf(...), self::stepResultCallId(...));
     }
 
     /**
@@ -160,9 +161,39 @@ class MessageMap
             throw PrismException::coded('invalid_tool_call_id', ToolCallIds::MESSAGE);
         }
 
+        // An empty id is no id: nothing names a call by it.
+        if ($toolCall->id === '') {
+            return $callId;
+        }
+
         $this->callIdSets[$toolCall->id][$callId] = true;
 
         return $this->callIds[$toolCall->id] = $callId;
+    }
+
+    /**
+     * The call_id a result answers, read against its step's calls: its own
+     * result id, else the call_id of the step's calls with its id when they
+     * agree on one, else its id. An empty id names no call.
+     *
+     * @param  list<ToolCall>  $calls
+     */
+    protected static function stepResultCallId(ToolResult $toolResult, array $calls): string
+    {
+        if ($toolResult->toolCallResultId !== null && $toolResult->toolCallResultId !== '') {
+            return $toolResult->toolCallResultId;
+        }
+
+        if ($toolResult->toolCallId === '') {
+            return '';
+        }
+
+        $callIds = array_unique(array_map(
+            self::callIdOf(...),
+            array_filter($calls, fn (ToolCall $toolCall): bool => $toolCall->id === $toolResult->toolCallId),
+        ));
+
+        return count($callIds) === 1 ? reset($callIds) : $toolResult->toolCallId;
     }
 
     /** A call's call_id as callId() gives it, without recording it. */
@@ -181,7 +212,7 @@ class MessageMap
     {
         $callId = $toolResult->toolCallResultId !== null && $toolResult->toolCallResultId !== ''
             ? $toolResult->toolCallResultId
-            : ($this->callIds[$toolResult->toolCallId] ?? $toolResult->toolCallId);
+            : ($toolResult->toolCallId === '' ? '' : ($this->callIds[$toolResult->toolCallId] ?? $toolResult->toolCallId));
         ToolCallIds::assertSendable($callId);
 
         if ($callId === '') {
@@ -284,6 +315,7 @@ class MessageMap
         ReplayGuards::refuseAmbiguousStoredContent($outputItems);
 
         $taken = [];
+        $unreadable = false;
 
         foreach ($outputItems as $item) {
             // Read by key whether it is replayed or dropped.
@@ -315,17 +347,19 @@ class MessageMap
                     $call = collect($toolCalls)->first(fn (ToolCall $toolCall): bool => $toolCall->arguments === $text)
                         ?? new ToolCall('', '', $text);
 
-                    // Arguments that cannot be read, on an item no call of
-                    // the message holds, have nothing to send in their place.
-                    if ($call->hasMalformedArguments() && ! collect($toolCalls)->contains(fn (ToolCall $toolCall): bool => self::callIdOf($toolCall) === $item['call_id'])) {
-                        throw PrismException::unreplayableStoredContent();
-                    }
                     $item['arguments'] = $call->replayableArgumentsText();
 
-                    // The call this item records, by call_id and arguments.
+                    // The call this item records, by call_id and arguments;
+                    // arguments that cannot be read, only by the provider's
+                    // own record of the call (its name and identical text).
                     $held = is_string($item['call_id'] ?? null)
-                        ? ToolCallWireIds::storedCallOf($toolCalls, $taken, $item['call_id'], $text, self::callIdOf(...))
+                        ? ToolCallWireIds::storedCallOf($toolCalls, $taken, $item['call_id'], $text, self::callIdOf(...), is_string($item['name'] ?? null) ? $item['name'] : null)
                         : null;
+
+                    // Arguments that cannot be read, on an item that records
+                    // no call, have nothing to send in their place: refused,
+                    // after any call left unheld is.
+                    $unreadable = $unreadable || ($held === null && (new ToolCall('', '', $text))->hasMalformedArguments());
 
                     if ($held !== null) {
                         $taken[$held] = true;
@@ -344,6 +378,10 @@ class MessageMap
                 $toolCall->assertUsableArguments();
                 $this->mappedMessages[] = $this->functionCallItem($toolCall);
             }
+        }
+
+        if ($unreadable) {
+            throw PrismException::unreplayableStoredContent();
         }
     }
 

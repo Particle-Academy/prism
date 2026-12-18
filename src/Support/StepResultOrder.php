@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Support;
 
+use Closure;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -31,13 +32,17 @@ class StepResultOrder
     /**
      * @param  ToolCall[]  $toolCalls  the step's calls
      * @param  ToolResult[]  $toolResults  results answering them, as recorded
+     * @param  (Closure(ToolCall): string)|null  $idOfCall  the id a call is answered by; its id when null
+     * @param  (Closure(ToolResult): string)|null  $idOfResult  the id a result answers; its tool call id when null
      * @return ToolResult[]
      */
-    public static function inCallOrder(array $toolCalls, array $toolResults): array
+    public static function inCallOrder(array $toolCalls, array $toolResults, ?Closure $idOfCall = null, ?Closure $idOfResult = null): array
     {
+        $idOfCall ??= fn (ToolCall $toolCall): string => $toolCall->id;
+        $idOfResult ??= fn (ToolResult $toolResult): string => $toolResult->toolCallId;
         $calls = array_values($toolCalls);
         $results = array_values($toolResults);
-        $ids = array_map(fn (ToolCall $toolCall): string => $toolCall->id, $calls);
+        $ids = array_map($idOfCall, $calls);
 
         if (count($ids) === count(array_unique($ids))) {
             return $toolResults;
@@ -47,7 +52,8 @@ class StepResultOrder
         $filled = [];
 
         foreach ($results as $at => $result) {
-            $candidates = array_keys(array_filter($calls, fn (ToolCall $toolCall): bool => $toolCall->id === $result->toolCallId));
+            $id = $idOfResult($result);
+            $candidates = array_keys(array_filter($ids, fn (string $callId): bool => $callId === $id));
 
             $repeats = count($candidates) > 1;
 
@@ -57,7 +63,7 @@ class StepResultOrder
                     : array_values(array_filter($candidates, fn (int $index): bool => $calls[$index]->name === $result->toolName));
             }
 
-            $group = $result->toolCallId."\0".($repeats ? $result->toolName : '');
+            $group = $id."\0".($repeats ? $result->toolName : '');
             $next = $filled[$group] ?? 0;
 
             if (! isset($candidates[$next])) {
@@ -84,12 +90,18 @@ class StepResultOrder
      * from its call's, where the call id repeats, is refused
      * (ToolCallWireIds::assertResultsAnswer()).
      *
+     * A provider that answers a call by another id than its own (OpenAI
+     * Responses, by call_id) gives that id for a call, and, from the step's
+     * calls, for a result.
+     *
      * @param  array<int, Message>  $messages
+     * @param  (Closure(ToolCall): string)|null  $idOfCall
+     * @param  (Closure(ToolResult, list<ToolCall>): string)|null  $idOfResult
      * @return array<int, Message>
      *
      * @throws PrismException with code duplicate_tool_call_id
      */
-    public static function messages(array $messages): array
+    public static function messages(array $messages, ?Closure $idOfCall = null, ?Closure $idOfResult = null): array
     {
         /** @var list<array{calls: ToolCall[], answers: list<int>}> $steps */
         $steps = [];
@@ -117,7 +129,9 @@ class StepResultOrder
                 array_push($recorded, ...array_values($message->toolResults));
             }
 
-            $ordered = array_values(self::inCallOrder($step['calls'], $recorded));
+            $stepCalls = array_values($step['calls']);
+            $ofResult = $idOfResult === null ? null : fn (ToolResult $toolResult): string => $idOfResult($toolResult, $stepCalls);
+            $ordered = array_values(self::inCallOrder($step['calls'], $recorded, $idOfCall, $ofResult));
             $answered = [];
             $offset = 0;
 
@@ -128,7 +142,7 @@ class StepResultOrder
                 $placed = array_slice($ordered, $offset, $count);
                 $offset += $count;
 
-                ToolCallWireIds::assertResultsAnswer($step['calls'], $placed, $answered);
+                ToolCallWireIds::assertResultsAnswer($step['calls'], $placed, $answered, $idOfCall, $ofResult);
 
                 if ($placed !== array_values($message->toolResults)) {
                     $messages[$index] = $message->withToolResults($placed);

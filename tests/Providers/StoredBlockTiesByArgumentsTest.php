@@ -132,8 +132,9 @@ function tieOwnRecord(string $provider, array $stored): array
 it('replays the provider\'s own record of a call whose arguments cannot be read', function (string $provider, array $stored): void {
     [$sent, $error] = tieSend($provider, tieOwnRecord($provider, $stored));
 
-    expect($error)->toBeNull()
-        ->and($sent)->toBeTrue();
+    // Sent: the faked provider then answers with an error, which is no replay refusal.
+    expect($sent)->toBeTrue()
+        ->and($error?->code())->toBeNull();
 })->with([
     'Anthropic' => ['anthropic', ['type' => 'tool_use', 'id' => 'call_m', 'name' => 'g', 'input' => '{"q":']],
     'Responses' => ['openai', ['type' => 'function_call', 'id' => 'fc_m', 'call_id' => 'call_m', 'name' => 'g', 'arguments' => '{"q":']],

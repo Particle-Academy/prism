@@ -355,7 +355,10 @@ class ReplayGuards
             }
 
             foreach ($message->toolResults as $result) {
-                $answered[$anchor][$result->toolCallId] = true;
+                // An empty id is no id: such a result answers no call.
+                if ($result->toolCallId !== '') {
+                    $answered[$anchor][$result->toolCallId] = true;
+                }
             }
         }
 
