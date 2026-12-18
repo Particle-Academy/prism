@@ -32,7 +32,7 @@ use Prism\Prism\ValueObjects\ToolResult;
 */
 
 /** @return array{0: ?string, 1: int, 2: int} the refusal code, how many tools ran, how many requests were sent */
-function noneHoldsRun(string $provider, string $path, array $messages, bool $tools = true): array
+function noneHoldsRun(string $provider, string $path, array $messages, bool $tools = true, bool $approval = true): array
 {
     config()->set('prism.providers.openai.api_key', 'fake');
     config()->set('prism.providers.anthropic.api_key', 'fake');
@@ -50,7 +50,10 @@ function noneHoldsRun(string $provider, string $path, array $messages, bool $too
             $ran++;
 
             return 'ran:'.$token;
-        })->requiresApproval();
+        });
+    if ($approval) {
+        $tool->requiresApproval();
+    }
     $pending = $path === 'structured'
         ? Prism::structured()->using($provider, 'm')->withSchema(new ObjectSchema('answer', 'Answer', [new StringSchema('answer', 'Answer')], ['answer']))
         : Prism::text()->using($provider, 'm');
@@ -236,5 +239,6 @@ it('refuses a stored call naming another tool beside its pending call at the end
             ]]),
         ];
 
-    expect(noneHoldsRun($provider, $path, $messages, $tools))->toBe(['unreplayable_stored_content', 0, 0]);
+    // The call's tool runs nothing first: the request is refused before it.
+    expect(noneHoldsRun($provider, $path, $messages, $tools, false))->toBe(['unreplayable_stored_content', 0, 0]);
 })->with(['anthropic', 'openai'])->with(['text', 'stream', 'structured'])->with(['no tools' => false, 'the call\'s tool' => true]);
