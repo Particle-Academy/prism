@@ -6,6 +6,7 @@ namespace Tests\Providers;
 
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Http;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Tool;
@@ -286,3 +287,38 @@ it('gives parallel Responses calls received without item ids distinct ids', func
         ->and(array_column($calls, 'id'))->toBe([])
         ->and($outputs)->toBe(['call_1' => 'ran a', 'call_2' => 'ran b']);
 });
+
+// A call_id or item id that is not text is not a missing one: nothing could
+// pair by it. Refused before any tool runs, as on the streamed path.
+it('refuses a complete Responses reply whose call_id or item id is not text', function (mixed $callId, mixed $itemId, string $message): void {
+    receivedIdConfigure('openai');
+    $usage = ['input_tokens' => 1, 'output_tokens' => 1, 'total_tokens' => 2];
+    Http::fake(['*' => Http::response(['id' => 'resp_1', 'object' => 'response', 'status' => 'completed', 'model' => 'm', 'output' => [
+        ['type' => 'function_call', 'id' => $itemId, 'call_id' => $callId, 'name' => 'probe', 'arguments' => '{"q":"a"}', 'status' => 'completed'],
+    ], 'usage' => $usage])]);
+
+    $ran = 0;
+    $tool = (new Tool)->as('probe')->for('probe')->withStringParameter('q', 'q')->using(function (string $q) use (&$ran): string {
+        $ran++;
+
+        return 'ran';
+    });
+
+    $error = null;
+
+    try {
+        Prism::text()->using('openai', 'm')->withPrompt('p')->withTools([$tool])->withMaxSteps(3)->asText();
+    } catch (PrismException $e) {
+        $error = $e;
+    }
+
+    expect($error)->toBeInstanceOf(PrismException::class)
+        ->and($error?->code())->toBe('invalid_tool_call_id')
+        ->and($error?->getMessage())->toBe($message)
+        ->and($ran)->toBe(0)
+        ->and(Http::recorded())->toHaveCount(1);
+})->with([
+    'a call_id that is a number' => [123, 'fc_1', 'OpenAI function call at output index 0 requires a non-empty provider call_id.'],
+    'a call_id that is a list' => [['x'], 'fc_1', 'OpenAI function call at output index 0 requires a non-empty provider call_id.'],
+    'an item id that is a number' => ['call_1', 77, 'OpenAI function call at output index 0 has an item id that is not text.'],
+]);

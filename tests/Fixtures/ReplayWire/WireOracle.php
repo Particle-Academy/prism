@@ -159,34 +159,45 @@ final class WireOracle
 
     /**
      * O8: wire client calls equal the caller's declared calls (none dropped,
-     * none added), by name and arguments. A call may go out under a wire id
-     * of its own where its id repeats an earlier one, so ids are checked by
-     * O1-O3, which read only the wire.
+     * none added). A declared id that several of the caller's calls share
+     * cannot name one of them on the wire, so a call declared under such an
+     * id is matched by name and arguments alone; every other call by id too.
      */
     private function callsMatch(array $wireCalls, bool $withIds = true): void
     {
-        $withIds = false;
-        $key = fn (mixed $id, mixed $name, mixed $args): string => ($withIds ? json_encode($id).'|' : '').json_encode($name).'|'.$this->argsCanon($args);
-        $want = [];
+        $body = fn (mixed $name, mixed $args): string => json_encode($name).'|'.$this->argsCanon($args);
+        $declaredIds = array_count_values(array_map(fn (array $c): string => json_encode($c['id']), $this->decl['calls']));
+        $missing = [];
         foreach ($this->decl['calls'] as $c) {
-            $want[] = $key($c['id'], $c['name'], $c['args']);
+            $missing[] = ['id' => json_encode($c['id']), 'body' => $body($c['name'], $c['args']), 'shared' => $declaredIds[json_encode($c['id'])] > 1];
         }
-        $got = [];
-        foreach ($wireCalls as $c) {
-            $got[] = $key($c['id'] ?? null, $c['name'] ?? null, $c['args'] ?? null);
-        }
-        $missing = $want;
         $extra = [];
-        foreach ($got as $g) {
-            $i = array_search($g, $missing, true);
-            if ($i === false) {
-                $extra[] = $g;
+        foreach ($wireCalls as $c) {
+            $id = json_encode($c['id'] ?? null);
+            $b = $body($c['name'] ?? null, $c['args'] ?? null);
+            $found = null;
+            foreach ($missing as $i => $m) {
+                if ($m['body'] === $b && (! $withIds || $m['id'] === $id)) {
+                    $found = $i;
+                    break;
+                }
+            }
+            if ($found === null && $withIds) {
+                foreach ($missing as $i => $m) {
+                    if ($m['body'] === $b && $m['shared']) {
+                        $found = $i;
+                        break;
+                    }
+                }
+            }
+            if ($found === null) {
+                $extra[] = ($withIds ? $id.'|' : '').$b;
             } else {
-                unset($missing[$i]);
+                unset($missing[$found]);
             }
         }
         foreach ($missing as $m) {
-            $this->fail('O8 caller-call-dropped', $m);
+            $this->fail('O8 caller-call-dropped', ($withIds ? $m['id'].'|' : '').$m['body']);
         }
         foreach ($extra as $e) {
             $this->fail('O8 call-not-from-caller', $e);

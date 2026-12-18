@@ -145,53 +145,16 @@ final class ReplayWire
                 $d['nResultMsgs']++;
                 $d['nResults'] += count($m->toolResults);
             } elseif ($m instanceof AssistantMessage) {
-                // The calls the caller stored with the turn (Anthropic
-                // content_blocks, Responses output_items) are the caller's
-                // too, and a call one of them records, by id and arguments,
-                // is that one call.
-                $stored = [];
-
-                foreach (['content_blocks' => ['tool_use', 'id', 'input'], 'output_items' => ['function_call', 'call_id', 'arguments']] as $key => [$type, $idKey, $argsKey]) {
-                    foreach (is_array($m->additionalContent[$key] ?? null) ? $m->additionalContent[$key] : [] as $block) {
-                        if (is_array($block) && ($block['type'] ?? null) === $type) {
-                            $stored[] = ['id' => $block[$idKey] ?? null, 'name' => $block['name'] ?? null, 'args' => self::declaredArgs($block[$argsKey] ?? null)];
-                        }
-                    }
-                }
-
                 foreach ($m->toolCalls as $tc) {
-                    $call = ['id' => $tc->resultId ?? $tc->id, 'name' => $tc->name, 'args' => self::declaredArgs($tc->arguments)];
-                    $held = false;
-
-                    foreach ($stored as $i => $block) {
-                        if (in_array($block['id'], [$tc->id, $tc->resultId], true) && json_encode($block['args']) === json_encode($call['args'])) {
-                            $held = true;
-                            $stored[$i]['name'] ??= $tc->name;
-
-                            break;
-                        }
-                    }
-
-                    if (! $held) {
-                        $d['calls'][] = ['id' => $tc->id, 'name' => $tc->name, 'args' => $call['args']];
-                    }
-                }
-
-                foreach ($stored as $block) {
-                    $d['calls'][] = $block;
+                    $raw = $tc->arguments;
+                    $decoded = is_string($raw) ? json_decode($raw, true) : $raw;
+                    $wellFormed = is_array($decoded) && ($decoded === [] || ! array_is_list($decoded));
+                    $d['calls'][] = ['id' => $tc->id, 'name' => $tc->name, 'args' => $wellFormed ? $decoded : []];
                 }
             }
         }
 
         return $d;
-    }
-
-    /** @return array<mixed> arguments as declared: a JSON object's members, else none */
-    private static function declaredArgs(mixed $raw): array
-    {
-        $decoded = is_string($raw) ? json_decode($raw, true) : $raw;
-
-        return is_array($decoded) && ($decoded === [] || ! array_is_list($decoded)) ? $decoded : [];
     }
 
     /**

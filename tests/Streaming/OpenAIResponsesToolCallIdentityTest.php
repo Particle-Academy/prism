@@ -164,22 +164,28 @@ it('gives a Responses function call received without a call_id a fresh one, and 
 
 // A call_id that is not text is no id the provider could pair by, and not
 // one that is missing either: refused before any tool runs.
-it('refuses a Responses function call whose call_id is not text before executing any tool', function (): void {
-    fakeResponsesIdentity([['index' => 4, 'id' => 'fc_original', 'call_id' => 123, 'omit_call_id' => false, 'city' => 'Paris']]);
+it('refuses a Responses function call whose call_id or item id is not text before executing any tool', function (mixed $itemId, mixed $callId, string $message): void {
+    fakeResponsesIdentity([['index' => 4, 'id' => $itemId, 'call_id' => $callId, 'omit_call_id' => false, 'city' => 'Paris']]);
     $invoked = 0;
     $tool = Tool::as('weather')->for('Owned fixture')->withStringParameter('city', 'City')
-        ->using(function () use (&$invoked): string {
+        ->using(function (string $city) use (&$invoked): string {
             $invoked++;
 
             return 'Must not run';
         });
-    $this->expectException(PrismException::class);
-    $this->expectExceptionMessage('OpenAI function call at output index 4 requires a non-empty provider call_id.');
+    $error = null;
     try {
         iterator_to_array(Prism::text()->using(Provider::OpenAI, 'fixture-model')->withPrompt('Owned question')
             ->withTools([$tool])->withMaxSteps(2)->asStream(), false);
-    } finally {
-        expect($invoked)->toBe(0);
-        Http::assertSentCount(1);
+    } catch (PrismException $e) {
+        $error = $e;
     }
-});
+    expect($error)->toBeInstanceOf(PrismException::class)
+        ->and($error?->code())->toBe('invalid_tool_call_id')
+        ->and($error?->getMessage())->toBe($message)
+        ->and($invoked)->toBe(0);
+    Http::assertSentCount(1);
+})->with([
+    'a call_id that is a number' => ['fc_original', 123, 'OpenAI function call at output index 4 requires a non-empty provider call_id.'],
+    'an item id that is a number' => [77, 'call_real', 'OpenAI function call at output index 4 has an item id that is not text.'],
+]);
