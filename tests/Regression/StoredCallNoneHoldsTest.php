@@ -188,9 +188,9 @@ it('refuses a decoy sharing a pending call\'s id (Anthropic)', function (bool $t
 })->with([
     // Nothing answers the decoy.
     'replayed as it is' => [false, 'unreplayable_stored_content'],
-    // Before the call runs, its result is rehearsed: two blocks under one id
-    // with one result, the count decides.
-    'with the call\'s tool to run' => [true, 'duplicate_tool_call_id'],
+    // Judged as handed in, before the run adds a result for the call: the
+    // decoy is still a stored call nothing the caller gave answers.
+    'with the call\'s tool to run' => [true, 'unreplayable_stored_content'],
 ]);
 
 // A stored item that shares only the item id of an answered call, under a
