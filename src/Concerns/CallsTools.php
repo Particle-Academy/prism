@@ -415,16 +415,16 @@ trait CallsTools
      */
     protected function refuseUnsendableStep(StructuredRequest|TextRequest $request, array $toolCalls, bool $stepAdded): void
     {
-        $future = clone $request;
-
-        if (! $stepAdded) {
-            $future->addMessage(new AssistantMessage('', array_values($toolCalls)));
-        }
-
-        $future->addMessage(new ToolResultMessage(array_values(array_map(
-            self::placeholderResult(...),
-            $toolCalls,
-        ))));
+        // The copy shares the request's cache mark ledger: its messages are
+        // set, never added, so the rehearsal moves the tool loop no step on.
+        $future = (clone $request)->setMessages([
+            ...$request->messages(),
+            ...($stepAdded ? [] : [new AssistantMessage('', array_values($toolCalls))]),
+            new ToolResultMessage(array_values(array_map(
+                self::placeholderResult(...),
+                $toolCalls,
+            ))),
+        ]);
 
         ReplayPreflight::check(static::class, $future);
     }

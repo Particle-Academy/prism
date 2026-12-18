@@ -26,8 +26,9 @@ use Prism\Prism\ValueObjects\ToolResult;
 | Where a cache mark may not come from
 |--------------------------------------------------------------------------
 |
-| A provider tool result replayed from a stored turn is tool output by its
-| position, not by its type name: every mark inside it goes. A case variant
+| A provider tool result replayed from a stored turn is tool output: every
+| mark inside it goes, whatever its kind of server result. A client
+| tool_result is never part of an assistant turn and is refused. A case variant
 | of `cache_control` is refused on a replayed object and stripped from tool
 | output. Tool output is read once per request, and what is reported is what
 | is sent. Output JSON cannot encode is refused on every provider.
@@ -62,23 +63,18 @@ function boundaryMap(array $additional, array $toolCalls = []): array
     );
 }
 
-it('strips every mark inside a plain tool_result block replayed in an assistant turn, and reports each', function (): void {
+it('refuses a plain tool_result block replayed in an assistant turn', function (): void {
     $use = ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 's', 'input' => ['q' => 'a', 'cache_control' => BOUNDARY_MARK]];
     $result = ['type' => 'tool_result', 'tool_use_id' => 'toolu_1', 'content' => [['type' => 'text', 'text' => 'x', 'cache_control' => BOUNDARY_MARK]]];
 
-    [$mapped, , $dropped] = boundaryMap(['content_blocks' => [$use, $result]]);
-
-    expect($mapped[1]['content'][1]['content'][0])->toBe(['type' => 'text', 'text' => 'x'])
-        ->and($mapped[1]['content'][0]['input'])->toBe(['q' => 'a', 'cache_control' => BOUNDARY_MARK])
-        ->and(array_map(fn ($mark): array => $mark->toArray(), $dropped))->toBe([
-            ['origin' => 'tool_output', 'reason' => 'tool_output', 'type' => 'tool_result', 'id' => 'toolu_1', 'step' => 0],
-        ]);
+    expect(boundaryRefusal(fn (): array => boundaryMap(['content_blocks' => [$use, $result]])))
+        ->toBe('unreplayable_stored_content');
 });
 
-it('strips every mark inside a provider tool result whatever its type, and leaves tool call input as stored', function (): void {
+it('strips every mark inside a provider tool result whatever its kind, and leaves tool call input as stored', function (): void {
     // A stored provider tool call holds its input as the JSON text it arrived as.
     $call = ['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'odd', 'input' => '{"u":"v","cache_control":{"type":"ephemeral"}}'];
-    $result = ['type' => 'odd_result', 'tool_use_id' => 'srvtoolu_1', 'content' => [
+    $result = ['type' => 'odd_tool_result', 'tool_use_id' => 'srvtoolu_1', 'content' => [
         ['type' => 'text', 'text' => 'x', 'cache_control' => BOUNDARY_MARK],
         ['type' => 'meta', 'meta' => ['cache_control' => BOUNDARY_MARK, 'k' => 1]],
     ]];
@@ -89,7 +85,10 @@ it('strips every mark inside a provider tool result whatever its type, and leave
     expect(json_encode($sent[0]['input']))->toBe('{"u":"v","cache_control":{"type":"ephemeral"}}')
         ->and(json_encode($sent[1]))->not->toContain('cache_control')
         ->and($sent[1]['content'][1]['meta'])->toBe(['k' => 1])
-        ->and($dropped)->toHaveCount(2);
+        ->and($dropped)->toHaveCount(2)
+        // Stored as a provider tool result, an entry must be a server result.
+        ->and(boundaryRefusal(fn (): array => boundaryMap(['provider_tool_calls' => [$call], 'provider_tool_results' => [[...$result, 'type' => 'odd_result']]])))
+        ->toBe('unreplayable_stored_content');
 });
 
 it('strips every mark inside a stored content block that answers a call, whatever its type', function (): void {

@@ -6,6 +6,7 @@ namespace Prism\Prism\Exceptions;
 
 use Exception;
 use JsonSerializable;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\ValueObjects\StreamFailureUsage;
 use Prism\Prism\ValueObjects\ToolCall;
 use Throwable;
@@ -122,13 +123,10 @@ class PrismException extends Exception implements JsonSerializable
         return (new self(sprintf('Cannot send %s.', $what)))->withErrorCode('unknown_message_type');
     }
 
-    /** Names no id. */
+    /** Names no id. One text for the code on every path, shared with the ports. */
     public static function invalidToolCallId(): self
     {
-        return (new self(
-            'A tool call or tool result in this request has an id that is not a well-formed, '
-            .'non-empty string, so it could not be paired.'
-        ))->withErrorCode('invalid_tool_call_id');
+        return (new self(ToolCallIds::MESSAGE))->withErrorCode('invalid_tool_call_id');
     }
 
     /** Names no id, argument or content. */
