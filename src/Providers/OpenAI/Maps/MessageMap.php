@@ -180,19 +180,18 @@ class MessageMap
      */
     protected function mapOutputItems(array $outputItems, array $toolCalls = []): void
     {
-        self::refuseUnpairedFunctionCalls($outputItems, $toolCalls);
+        $held = self::pairFunctionCalls($outputItems, $toolCalls);
 
-        foreach ($outputItems as $item) {
+        foreach ($outputItems as $key => $item) {
             if (OutputItems::isReplayable($item)) {
                 /** @var array<string, mixed> $item */
                 $item = OutputItems::normalize($item);
 
-                // The same replay every other path sends for unusable arguments.
-                if (($item['type'] ?? null) === 'function_call') {
-                    $text = $item['arguments'] ?? '';
-                    $call = collect($toolCalls)->first(fn (ToolCall $toolCall): bool => $toolCall->arguments === $text)
-                        ?? new ToolCall('', '', $text);
-                    $item['arguments'] = $call->replayableArgumentsText();
+                // The arguments go out as the call's own, the same replay every
+                // other path sends (unusable arguments as none), never as the
+                // stored text: what was compared is what is sent.
+                if (isset($held[$key])) {
+                    $item['arguments'] = $held[$key]->replayableArgumentsText();
                 }
 
                 $this->mappedMessages[] = $item;
@@ -207,28 +206,31 @@ class MessageMap
      * call. Results pair by call_id, so an item sharing only an item id holds
      * no call. (The item id itself is the provider's reference and may arrive
      * after the call was named, so it is not compared.) A stored message item
-     * is the assistant's own. Anything else would tell the provider something
-     * about the turn that is not what it was, and the request is refused.
+     * is the assistant's own, and says so. Anything else would tell the
+     * provider something about the turn that is not what it was, and the
+     * request is refused.
      *
      * @param  array<array-key, mixed>  $outputItems
      * @param  array<array-key, ToolCall>  $toolCalls
+     * @return array<array-key, ToolCall> per stored function_call (by its key), the call it holds
      *
      * @throws PrismException `unreplayable_stored_content`
      */
-    protected static function refuseUnpairedFunctionCalls(array $outputItems, array $toolCalls): void
+    protected static function pairFunctionCalls(array $outputItems, array $toolCalls): array
     {
         $unclaimed = array_map(
-            fn (ToolCall $toolCall): array => [$toolCall, ReplayGuards::canonical($toolCall->argumentsAsObject())],
+            fn (ToolCall $toolCall): array => [$toolCall, ReplayGuards::canonical(ReplayGuards::callArguments($toolCall))],
             $toolCalls,
         );
+        $pairs = [];
 
-        foreach ($outputItems as $item) {
+        foreach ($outputItems as $itemKey => $item) {
             if (! OutputItems::isReplayable($item)) {
                 continue;
             }
 
             /** @var array<string, mixed> $item */
-            if ($item['type'] === 'message' && array_key_exists('role', $item) && $item['role'] !== 'assistant') {
+            if ($item['type'] === 'message' && ($item['role'] ?? null) !== 'assistant') {
                 throw PrismException::unreplayableStoredContent();
             }
 
@@ -236,8 +238,9 @@ class MessageMap
                 continue;
             }
 
-            $stored = new ToolCall('', '', ToolCall::storableArguments($item['arguments'] ?? ''));
-            $arguments = ReplayGuards::canonical(json_decode($stored->replayableArgumentsText(), true));
+            $arguments = ReplayGuards::canonical(ReplayGuards::callArguments(
+                new ToolCall('', '', ToolCall::storableArguments($item['arguments'] ?? ''))
+            ));
             $held = null;
 
             foreach ($unclaimed as $key => [$toolCall, $callArguments]) {
@@ -254,7 +257,10 @@ class MessageMap
                 throw PrismException::unreplayableStoredContent();
             }
 
+            $pairs[$itemKey] = $unclaimed[$held][0];
             unset($unclaimed[$held]);
         }
+
+        return $pairs;
     }
 }

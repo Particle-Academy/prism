@@ -7,6 +7,8 @@ namespace Prism\Prism\Support;
 use JsonException;
 use JsonSerializable;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\ValueObjects\ToolCall;
+use stdClass;
 
 /**
  * Checks on stored provider content before it is replayed.
@@ -59,5 +61,23 @@ class ReplayGuards
         } catch (JsonException) {
             throw PrismException::unreplayableStoredContent();
         }
+    }
+
+    /**
+     * A call's arguments as every replay of it sends them (unusable arguments
+     * as none), so stored content is compared with, and replaced by, exactly
+     * what the call itself would send.
+     *
+     * @throws PrismException `unreplayable_stored_content`
+     */
+    public static function callArguments(ToolCall $toolCall): stdClass
+    {
+        try {
+            $decoded = json_decode($toolCall->replayableArgumentsText(), false, self::MAX_DEPTH, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            throw PrismException::unreplayableStoredContent();
+        }
+
+        return $decoded instanceof stdClass ? $decoded : new stdClass;
     }
 }

@@ -185,7 +185,7 @@ class PrismException extends Exception implements JsonSerializable
         return $this->stableCode;
     }
 
-    protected function withErrorCode(string $code): static
+    private function withErrorCode(string $code): static
     {
         $this->stableCode = $code;
 

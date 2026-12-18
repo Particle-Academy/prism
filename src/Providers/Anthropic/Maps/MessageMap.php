@@ -235,9 +235,7 @@ class MessageMap
             foreach (self::storedList($message->additionalContent['provider_tool_calls']) as $toolCall) {
                 // Server-executed tool use only. A client `tool_use` here would
                 // be a call none of the turn's tool calls made.
-                $toolCall += ['type' => 'server_tool_use'];
-
-                if (! in_array($toolCall['type'], ContentBlocks::SERVER_TOOL_USE_TYPES, true)) {
+                if (! in_array($toolCall['type'] ?? null, ContentBlocks::SERVER_TOOL_USE_TYPES, true)) {
                     throw PrismException::unreplayableStoredContent();
                 }
 
@@ -351,10 +349,11 @@ class MessageMap
     /**
      * The stored blocks are sent in place of the turn's calls, so each stored
      * tool_use must BE one of those calls: same id, same tool name and same
-     * input, with no two blocks claiming one call. A client tool_result never
-     * belongs in an assistant turn. Anything else would tell the provider
-     * something about the turn's tool calls that is not what they were, and
-     * the request is refused.
+     * input, with no two blocks claiming one call, and it is sent with that
+     * call's own input. A client tool_result never belongs in an assistant
+     * turn, and every block names its type as the provider writes it.
+     * Anything else would tell the provider something about the turn's tool
+     * calls that is not what they were, and the request is refused.
      *
      * @param  array<int, array<string, mixed>>  $contentBlocks
      * @param  array<string, mixed>|null  $cacheControl
@@ -367,14 +366,16 @@ class MessageMap
         $content = ContentBlocks::forReplay($contentBlocks);
 
         $unclaimed = array_map(
-            fn (ToolCall $toolCall): array => [$toolCall, ReplayGuards::canonical($toolCall->argumentsAsObject())],
+            fn (ToolCall $toolCall): array => [$toolCall, ReplayGuards::canonical(ReplayGuards::callArguments($toolCall))],
             $message->toolCalls,
         );
 
-        foreach ($content as $block) {
+        foreach ($content as $index => $block) {
             $type = $block['type'] ?? null;
 
-            if ($type === 'tool_result') {
+            // Block types are lower-case words; a type written any other way
+            // (padded, cased) would pass by every check that names one.
+            if (! is_string($type) || preg_match('/\A[a-z][a-z0-9_]*\z/', $type) !== 1 || $type === 'tool_result') {
                 throw PrismException::unreplayableStoredContent();
             }
 
@@ -399,6 +400,8 @@ class MessageMap
                 throw PrismException::unreplayableStoredContent();
             }
 
+            // What was compared is what is sent: the call's own arguments.
+            $content[$index]['input'] = ReplayGuards::callArguments($unclaimed[$held][0]);
             unset($unclaimed[$held]);
         }
 
