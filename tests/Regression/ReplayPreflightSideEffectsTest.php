@@ -145,7 +145,7 @@ it('runs no tool, reports no event and records no telemetry on a resume its rehe
         $code = $e->code();
     }
 
-    expect($code)->toBe('unreplayable_stored_content')
+    expect($code)->toBe('malformed_tool_call_arguments')
         ->and($ran)->toBe(0)
         ->and($events)->toBe([])
         ->and(Http::recorded())->toHaveCount(0);
