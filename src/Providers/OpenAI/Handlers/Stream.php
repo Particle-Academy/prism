@@ -19,6 +19,7 @@ use Prism\Prism\Providers\OpenAI\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\OpenAI\Concerns\MapsUsage;
 use Prism\Prism\Providers\OpenAI\Concerns\ProcessRateLimits;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
+use Prism\Prism\Providers\OpenAI\Support\ReceivedIds;
 use Prism\Prism\Providers\OpenAI\ValueObjects\OpenAIStreamState;
 use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Streaming\Events\ErrorEvent;
@@ -490,6 +491,7 @@ class Stream
             $index = $this->toolCallIndex($data);
             if ($index !== null) {
                 $call = $this->state->toolCalls()[$index];
+                $this->assertReceivedIds($item['call_id'] ?? null, $item['id'] ?? null, $index);
                 // The fallback is a local event identity, not a fabricated
                 // provider item reference. Replay only an id actually received.
                 $providerId = ToolCallId::remember($call['provider_id'] ?? null, $item['id'] ?? null);
@@ -597,6 +599,24 @@ class Stream
     }
 
     /**
+     * A received call_id or item id that is not text, refused before any
+     * tool runs.
+     *
+     * @phpstan-assert string|null $callId
+     * @phpstan-assert string|null $itemId
+     *
+     * @throws PrismException with code invalid_tool_call_id
+     */
+    protected function assertReceivedIds(mixed $callId, mixed $itemId, int $index): void
+    {
+        try {
+            ReceivedIds::assertText($callId, $itemId, $index);
+        } catch (PrismException $e) {
+            throw $e->withStreamFailureUsage($this->streamFailureUsage());
+        }
+    }
+
+    /**
      * @param  array<string, mixed>  $data
      * @param  array<int, array<string, mixed>>  $reasoningItems
      */
@@ -607,14 +627,11 @@ class Stream
         if ($type === 'response.output_item.added' && data_get($data, 'item.type') === 'function_call') {
             $index = (int) data_get($data, 'output_index', count($this->state->toolCalls()));
             $existing = $this->state->toolCalls()[$index] ?? [];
-            $providerId = ToolCallId::remember($existing['provider_id'] ?? null, data_get($data, 'item.id'));
             $receivedCallId = data_get($data, 'item.call_id');
-            // A call_id that is not text is not a missing one: nothing could
-            // pair by it, so it is refused before any tool runs.
-            if ($receivedCallId !== null && ! is_string($receivedCallId)) {
-                throw (new PrismException(sprintf('OpenAI function call at output index %d requires a non-empty provider call_id.', $index)))
-                    ->withStreamFailureUsage($this->streamFailureUsage());
-            }
+            $receivedItemId = data_get($data, 'item.id');
+
+            $this->assertReceivedIds($receivedCallId, $receivedItemId, $index);
+            $providerId = ToolCallId::remember($existing['provider_id'] ?? null, $receivedItemId);
             // A call_id the provider did not send is given when received,
             // as for a call id on every other provider.
             $callId = $existing['call_id'] ?? ToolCallId::resolve(ToolCallId::remember(null, $receivedCallId), 'openai');
@@ -645,6 +662,7 @@ class Stream
                 return null;
             }
             $call = $this->state->toolCalls()[$index];
+            $this->assertReceivedIds(null, data_get($data, 'item_id'), $index);
             $this->state->updateToolCall($index, ['provider_id' => ToolCallId::remember($call['provider_id'] ?? null, data_get($data, 'item_id'))]);
             if ($type === 'response.function_call_arguments.delta') {
                 $delta = data_get($data, 'delta', '');

@@ -223,6 +223,8 @@ class OutputItems
             if (($item['type'] ?? null) !== 'function_call') {
                 continue;
             }
+            ReceivedIds::assertText($item['call_id'] ?? null, $item['id'] ?? null, (int) $at);
+
             foreach (['call_id', 'id'] as $key) {
                 if (($item[$key] ?? null) === null || $item[$key] === '') {
                     $item[$key] = ToolCallId::resolve(null, 'openai');
