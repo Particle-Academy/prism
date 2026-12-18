@@ -7060,6 +7060,58 @@
         "expected": {
           "refused": "invalid_tool_call_id"
         }
+      },
+      {
+        "id": "core-responses-held-stored-item-without-call-id",
+        "title": "a stored function_call item with no call_id that holds its message's call (same id, name and arguments), answered: refused as an invalid id, never sent without a call_id",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "fc_1",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                }
+              }
+            ],
+            "output_items": [
+              {
+                "type": "function_call",
+                "id": "fc_1",
+                "name": "probe",
+                "arguments": "{\"q\":\"a\"}",
+                "status": "completed"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_1",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "again"
+          }
+        ],
+        "expected": {
+          "refused": "invalid_tool_call_id"
+        }
       }
     ],
     "minted": {
