@@ -387,6 +387,13 @@ class ToolCallWireIds
             if ($calls !== [] && ! isset($calls[$k])) {
                 throw PrismException::coded('duplicate_tool_call_id', ToolCallIds::DUPLICATE_MESSAGE);
             }
+            // A lone call reached only by its call_id (the result's own id
+            // names it not) is answered under its own tool name. Its
+            // arguments are never compared.
+            if (count($calls) === 1 && $toolResult->toolCallId !== $calls[0]->id
+                && $toolResult->toolName !== '' && $toolResult->toolName !== $calls[0]->name) {
+                throw PrismException::coded('duplicate_tool_call_id', ToolCallIds::DUPLICATE_MESSAGE);
+            }
             if (count($calls) < 2) {
                 continue;
             }
