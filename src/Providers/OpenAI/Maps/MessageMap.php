@@ -82,55 +82,6 @@ class MessageMap
     }
 
     /**
-     * One refusal order over the whole request: a stored call_id or item id
-     * that cannot be sent first, then stored content that cannot be read as
-     * stored, before any call or result is paired; a stored call nothing
-     * answers is refused last.
-     *
-     * @param  array<int, Message>  $messages
-     *
-     * @throws PrismException `invalid_tool_call_id`, `unreplayable_stored_content`
-     */
-    protected static function refuseStoredContentBeforePairing(array $messages): void
-    {
-        $stored = [];
-
-        foreach ($messages as $message) {
-            if ($message instanceof AssistantMessage && is_array($message->additionalContent['output_items'] ?? null) && $message->additionalContent['output_items'] !== []) {
-                $stored[] = $message->additionalContent['output_items'];
-            }
-        }
-
-        foreach ($stored as $items) {
-            foreach ($items as $item) {
-                if (! is_array($item) || ! OutputItems::isReplayable($item)) {
-                    continue;
-                }
-
-                $item = OutputItems::normalize($item);
-                ToolCallIds::assertSendableIn($item);
-
-                if (($item['type'] ?? null) !== 'function_call') {
-                    continue;
-                }
-
-                if (! ReplayGuards::isWellFormedId($item['call_id'] ?? null)
-                    || (array_key_exists('id', $item) && is_string($item['id']) && $item['id'] !== '' && ! ReplayGuards::isWellFormedId($item['id']))) {
-                    throw PrismException::invalidToolCallId();
-                }
-            }
-        }
-
-        foreach ($stored as $items) {
-            ReplayGuards::refuseAmbiguousStoredContent($items);
-
-            foreach ($items as $item) {
-                StoredContentTypes::assertUnambiguousKeys($item);
-            }
-        }
-    }
-
-    /**
      * @return array<int, mixed>
      */
     public function __invoke(): array
@@ -158,6 +109,57 @@ class MessageMap
         }
 
         return $this->mappedMessages;
+    }
+
+    /**
+     * One refusal order over the whole request: a stored call_id or item id
+     * that cannot be sent first, then stored content that cannot be read as
+     * stored, before any call or result is paired; a stored call nothing
+     * answers is refused last.
+     *
+     * @param  array<int, Message>  $messages
+     *
+     * @throws PrismException `invalid_tool_call_id`, `unreplayable_stored_content`
+     */
+    protected static function refuseStoredContentBeforePairing(array $messages): void
+    {
+        $stored = [];
+
+        foreach ($messages as $message) {
+            if ($message instanceof AssistantMessage && is_array($message->additionalContent['output_items'] ?? null) && $message->additionalContent['output_items'] !== []) {
+                $stored[] = $message->additionalContent['output_items'];
+            }
+        }
+
+        foreach ($stored as $items) {
+            foreach ($items as $item) {
+                if (! is_array($item)) {
+                    continue;
+                }
+                if (! OutputItems::isReplayable($item)) {
+                    continue;
+                }
+                $item = OutputItems::normalize($item);
+                ToolCallIds::assertSendableIn($item);
+
+                if (($item['type'] ?? null) !== 'function_call') {
+                    continue;
+                }
+
+                if (! ReplayGuards::isWellFormedId($item['call_id'] ?? null)
+                    || (array_key_exists('id', $item) && is_string($item['id']) && $item['id'] !== '' && ! ReplayGuards::isWellFormedId($item['id']))) {
+                    throw PrismException::invalidToolCallId();
+                }
+            }
+        }
+
+        foreach ($stored as $items) {
+            ReplayGuards::refuseAmbiguousStoredContent($items);
+
+            foreach ($items as $item) {
+                StoredContentTypes::assertUnambiguousKeys($item);
+            }
+        }
     }
 
     protected function mapMessage(Message $message): void
