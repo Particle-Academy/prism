@@ -448,7 +448,9 @@ class MessageMap
 
     protected static function isServerToolResultType(mixed $type): bool
     {
-        return is_string($type) && $type !== 'tool_result' && str_ends_with($type, '_tool_result');
+        // Written as the provider writes it: a lower-case server tool's name
+        // before `_tool_result`. A client `tool_result` has no such name.
+        return is_string($type) && preg_match('/\A[a-z][a-z0-9_]*_tool_result\z/', $type) === 1;
     }
 
     /**
