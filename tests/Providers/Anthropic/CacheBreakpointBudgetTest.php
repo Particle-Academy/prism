@@ -1092,10 +1092,16 @@ it('reports a stored turn\'s replayed server tool marks once when the turn is re
     $call = ['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => ['query' => 'x']];
     // The answered call's arguments are not JSON, so every read of the
     // conversation rebuilds this turn without them: a new object each step.
+    // Its stored tool_use block holds the arguments that are sent.
     $stored = new AssistantMessage(
         'found it',
         [new ToolCall('toolu_9', 'lookup', '{not json')],
-        additionalContent: ['content_blocks' => [$call, markedServerToolResult(2), ['type' => 'text', 'text' => 'found it']]],
+        additionalContent: ['content_blocks' => [
+            $call,
+            markedServerToolResult(2),
+            ['type' => 'text', 'text' => 'found it'],
+            ['type' => 'tool_use', 'id' => 'toolu_9', 'name' => 'lookup', 'input' => []],
+        ]],
     );
     $answer = new ToolResultMessage([new ToolResult('toolu_9', 'lookup', [], 'ok')]);
 

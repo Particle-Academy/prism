@@ -145,7 +145,7 @@ class ToolCallWireIds
      *
      * @throws PrismException with code duplicate_tool_call_id
      */
-    public static function anthropic(array $messages, array $ranks = []): array
+    public static function anthropic(array $messages, array $ranks = [], array $appended = []): array
     {
         $state = new ToolCallWireState(self::wireId(...));
 
@@ -173,10 +173,12 @@ class ToolCallWireIds
             if ($calls !== []) {
                 $state->startMessage();
 
-                $order = self::inMessageOrder(array_keys($calls), fn (int|string $index): ?int => $ranks[$at.'.'.$index] ?? null);
+                // Named in message order with appended blocks after the
+                // stored ones; answered in message order, appended included.
+                $order = self::inMessageOrder(array_keys($calls), fn (int|string $index): ?int => isset($appended[$at.'.'.$index]) ? null : ($ranks[$at.'.'.$index] ?? null));
 
                 foreach ($order as $index) {
-                    $messages[$at]['content'][$index]['id'] = $state->call($calls[$index]['id'], $calls[$index]['type'] === 'tool_use' ? 'client' : 'server');
+                    $messages[$at]['content'][$index]['id'] = $state->call($calls[$index]['id'], $calls[$index]['type'] === 'tool_use' ? 'client' : 'server', $ranks[$at.'.'.$index] ?? null);
                 }
             }
 

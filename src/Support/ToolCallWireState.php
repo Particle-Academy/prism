@@ -25,6 +25,9 @@ class ToolCallWireState
      */
     protected array $calls = [];
 
+    /** @var array<string, array<string, list<?int>>> each call's place in message order, beside; null where unknown */
+    protected array $ranks = [];
+
     /** @var array<string, array<string, int>> how many results named each original id so far, per kind */
     protected array $answered = [];
 
@@ -54,14 +57,16 @@ class ToolCallWireState
         }
 
         $this->calls = [];
+        $this->ranks = [];
         $this->answered = [];
     }
 
     /** A call's wire id, recorded for the results of its kind that answer it. */
-    public function call(string $id, string $kind = 'client'): string
+    public function call(string $id, string $kind = 'client', ?int $rank = null): string
     {
         $wire = $this->name($id);
         $this->calls[$kind][$id][] = $wire;
+        $this->ranks[$kind][$id][] = $rank;
         $this->latest[$kind][$id] = $wire;
 
         return $wire;
@@ -149,7 +154,15 @@ class ToolCallWireState
         }
 
         $this->answered[$kind][$id] = $k + 1;
+        $wires = $this->calls[$kind][$id];
+        $ranks = $this->ranks[$kind][$id] ?? [];
 
-        return $this->calls[$kind][$id][$k];
+        // In message order where every call's place is known: a call sent
+        // after the stored ones can come first in the message.
+        if (count($ranks) === count($wires) && ! in_array(null, $ranks, true)) {
+            array_multisort($ranks, SORT_NUMERIC, $wires);
+        }
+
+        return $wires[$k];
     }
 }

@@ -33,11 +33,20 @@ use Prism\Prism\ValueObjects\Messages\UserMessage;
 use Prism\Prism\ValueObjects\ProviderToolCall;
 use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\ToolResult;
+use WeakMap;
 
 class MessageMap
 {
     /** @var list<DroppedCacheMark>|null the drops of the mapping in progress */
     protected static ?array $dropped = null;
+
+    /**
+     * Each assistant message's appended `tool_use` blocks, by block index:
+     * calls its stored blocks do not hold.
+     *
+     * @var WeakMap<AssistantMessage, array<int, true>>|null
+     */
+    protected static ?WeakMap $appendedBlocks = null;
 
     use FiltersEmptyValues;
     use NormalizesCacheControl;
@@ -72,8 +81,8 @@ class MessageMap
         static::$dropped = [];
 
         try {
-            [$mapped, $derived, $ranks] = self::mapAndDerive($messages, $requestProviderOptions, $model);
-            $mapped = ToolCallWireIds::anthropic($mapped, $ranks);
+            [$mapped, $derived, $ranks, $appended] = self::mapAndDerive($messages, $requestProviderOptions, $model);
+            $mapped = ToolCallWireIds::anthropic($mapped, $ranks, $appended);
             ToolCallIds::refuseDuplicatesInBlocks($mapped);
 
             return [$mapped, $derived, static::$dropped];
@@ -153,7 +162,7 @@ class MessageMap
         // pass for a mark Prism placed, and nothing in the payload is rewritten.
         $derivedPath = $breakpoint === null ? null : self::derivedMarkPath($hinted, $breakpoint);
         $mappedMessages = self::withoutEmptyAssistantMessages($hinted);
-        $ranks = self::callRanks($messages, $hinted);
+        [$ranks, $appended] = self::callRanks($messages, $hinted);
 
         if (isset($requestProviderOptions['tool_result_cache_type'])) {
             $lastToolResultIndex = null;
@@ -186,7 +195,7 @@ class MessageMap
         // what a system message follows.
         self::assertSystemMessagePlacement($mappedMessages);
 
-        return [$mappedMessages, $derivedPath === null ? [] : [$derivedPath], $ranks];
+        return [$mappedMessages, $derivedPath === null ? [] : [$derivedPath], $ranks, $appended];
     }
 
     /**
@@ -205,6 +214,7 @@ class MessageMap
     protected static function callRanks(array $messages, array $hinted): array
     {
         $ranks = [];
+        $appended = [];
         $answering = [];
         $answered = [];
         $shared = [];
@@ -238,6 +248,10 @@ class MessageMap
                     if ($held !== null) {
                         $taken[$held] = true;
                         $ranks[$at.'.'.$block] = $held;
+
+                        if (isset(self::$appendedBlocks[$message][$block])) {
+                            $appended[$at.'.'.$block] = true;
+                        }
                     }
                 }
             }
@@ -251,7 +265,7 @@ class MessageMap
             $at++;
         }
 
-        return $ranks;
+        return [$ranks, $appended];
     }
 
     /**
@@ -894,6 +908,40 @@ class MessageMap
     protected static function mapAssistantContentBlocks(array $contentBlocks, ?array $cacheControl, AssistantMessage $owner): array
     {
         $content = self::replayedToolOutputWithoutMarks(ContentBlocks::forReplay($contentBlocks), $owner);
+        $taken = [];
+        $calls = array_values($owner->toolCalls);
+
+        foreach ($content as $block) {
+            if (is_array($block) && ($block['type'] ?? null) === 'tool_use' && is_string($block['id'] ?? null)) {
+                $held = ToolCallWireIds::storedCallOf($calls, $taken, $block['id'], $block['input'] ?? null);
+
+                if ($held !== null) {
+                    $taken[$held] = true;
+                }
+            }
+        }
+
+        // A call no stored block holds is sent after them, and named after
+        // them: the stored blocks keep the provider's ids.
+        $appended = [];
+
+        foreach ($calls as $index => $toolCall) {
+            if (isset($taken[$index])) {
+                continue;
+            }
+
+            $toolCall->assertUsableArguments();
+            $appended[count($content)] = true;
+            $content[] = [
+                'type' => 'tool_use',
+                'id' => $toolCall->id,
+                'name' => $toolCall->name,
+                'input' => $toolCall->argumentsAsObject(),
+            ];
+        }
+
+        self::$appendedBlocks ??= new WeakMap;
+        self::$appendedBlocks[$owner] = $appended;
 
         return [
             'role' => 'assistant',

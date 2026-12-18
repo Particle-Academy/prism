@@ -310,6 +310,7 @@ class MessageMap
         // after them: the stored items keep the provider's ids.
         foreach ($toolCalls as $index => $toolCall) {
             if (! isset($taken[$index])) {
+                $toolCall->assertUsableArguments();
                 $this->mappedMessages[] = $this->functionCallItem($toolCall);
             }
         }
@@ -324,8 +325,9 @@ class MessageMap
     {
         ToolCallIds::assertSendable($toolCall->id);
 
+        // An empty item id is no item id: the call is paired by its call_id.
         return [
-            'id' => $toolCall->id,
+            ...($toolCall->id === '' ? [] : ['id' => $toolCall->id]),
             'call_id' => $this->callId($toolCall),
             'type' => 'function_call',
             'name' => $toolCall->name,

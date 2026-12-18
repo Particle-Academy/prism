@@ -39,6 +39,14 @@ class ToolCall implements Arrayable
      */
     private static ?WeakMap $usableCalls = null;
 
+    /**
+     * Calls made by withoutMalformedArguments(): their arguments are the
+     * empty set because the call's own could not be used.
+     *
+     * @var WeakMap<self, true>|null
+     */
+    private static ?WeakMap $setAside = null;
+
     /** @var string|array<string, mixed> */
     public readonly string|array $arguments;
 
@@ -223,7 +231,34 @@ class ToolCall implements Arrayable
             return $this;
         }
 
-        return new self($this->id, $this->name, [], $this->resultId, $this->reasoningId, $this->reasoningSummary);
+        $call = new self($this->id, $this->name, [], $this->resultId, $this->reasoningId, $this->reasoningSummary);
+        self::$setAside ??= new WeakMap;
+        self::$setAside[$call] = true;
+
+        return $call;
+    }
+
+    /**
+     * Whether the arguments the call was made with cannot be used, here or
+     * before withoutMalformedArguments() set them aside.
+     */
+    public function hadMalformedArguments(): bool
+    {
+        return $this->hasMalformedArguments() || self::$setAside?->offsetExists($this) === true;
+    }
+
+    /**
+     * Refuses a call whose own arguments cannot be used, with
+     * `malformed_tool_call_arguments`: sent where no stored record of the call
+     * holds arguments to send instead.
+     *
+     * @throws PrismException with code malformed_tool_call_arguments
+     */
+    public function assertUsableArguments(): void
+    {
+        if ($this->hadMalformedArguments()) {
+            throw PrismException::coded('malformed_tool_call_arguments', sprintf('The arguments of tool call %s cannot be used, and no stored record of the call holds arguments to send instead.', $this->name));
+        }
     }
 
     /**
