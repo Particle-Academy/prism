@@ -65,6 +65,9 @@ class MessageMap
      */
     protected static ?WeakMap $unheldCalls = null;
 
+    /** Whether the mapping in progress met an unreadable stored tool_use under a call's id that holds no call. */
+    protected static bool $standIn = false;
+
     /** A key no stored block can carry, marking where a replayed block came from. */
     protected const RAW_INDEX = "\0prism_raw_index";
 
@@ -99,16 +102,28 @@ class MessageMap
         // report; set for this call only.
         $outer = static::$dropped;
         static::$dropped = [];
+        $outerStandIn = self::$standIn;
+        self::$standIn = false;
 
         try {
             [$mapped, $derived, $ranks, $appended] = self::mapAndDerive($messages, $requestProviderOptions, $model);
-            self::refuseUnansweredStoredCalls($messages);
+
+            // An unreadable stored tool_use under a call's id takes no
+            // result, so nothing answers it: refused once the calls and
+            // results have been checked, before the wire ids would count it.
+            if (self::metStandIn()) {
+                throw PrismException::unreplayableStoredContent();
+            }
+
             $mapped = ToolCallWireIds::anthropic($mapped, $ranks, $appended);
             ToolCallIds::refuseDuplicatesInBlocks($mapped);
+            // Last, once every other check has passed.
+            self::refuseUnansweredStoredCalls($messages);
 
             return [$mapped, $derived, static::$dropped ?? []];
         } finally {
             static::$dropped = $outer;
+            self::$standIn = $outerStandIn;
         }
     }
 
@@ -159,6 +174,12 @@ class MessageMap
         ]);
 
         return [$blocks, [(string) $breakpoint]];
+    }
+
+    /** Whether mapping met an unreadable stored tool_use under a call's id that holds no call. */
+    protected static function metStandIn(): bool
+    {
+        return self::$standIn;
     }
 
     /**
@@ -1018,6 +1039,7 @@ class MessageMap
         // any call it leaves unheld has been refused. One with no input at
         // all and no call of its id has nothing to send either.
         $callIds = array_map(fn (ToolCall $toolCall): string => $toolCall->id, $owner->toolCalls);
+        $standIn = false;
 
         foreach ($raw as $from => $block) {
             if (($block['type'] ?? null) !== 'tool_use') {
@@ -1033,11 +1055,14 @@ class MessageMap
             $input = $block['input'] ?? null;
 
             if (! is_array($input) && ! is_object($input) && (! is_string($input) || (new ToolCall('', '', $input))->hasMalformedArguments())) {
-                // Under a call's own id it is a second, different record of
-                // that id; under no call's id, a record with nothing to send.
-                throw in_array($block['id'] ?? null, $callIds, true)
-                    ? PrismException::duplicateToolCallId()
-                    : PrismException::unreplayableStoredContent();
+                // Under no call's id, a record with nothing to send. Under a
+                // call's own id it takes no result, so nothing answers it:
+                // refused once the other checks have passed.
+                if (! in_array($block['id'] ?? null, $callIds, true)) {
+                    throw PrismException::unreplayableStoredContent();
+                }
+
+                $standIn = true;
             }
         }
 
@@ -1059,6 +1084,10 @@ class MessageMap
         }
 
         self::$unheldCalls[$owner] = $unheld;
+
+        if ($standIn) {
+            self::$standIn = true;
+        }
 
         if (! self::$heldBlocks instanceof WeakMap || ! self::$appendedBlocks instanceof WeakMap) {
             /** @var WeakMap<AssistantMessage, array<int, int>> $heldMap */

@@ -361,12 +361,13 @@ class ToolCallWireIds
      * @param  array<int, ToolCall>  $toolCalls  the calls of the message the results answer
      * @param  array<int, ToolResult>  $toolResults
      * @param  array<array-key, int>  $answered  how many results named each id so far; updated
+     * @param  array<array-key, true>  $repeated  ids that repeat anywhere in the request: a result under one is compared with its call wherever it is
      *
      * @param-out array<array-key, int> $answered
      *
      * @throws PrismException with code duplicate_tool_call_id
      */
-    public static function assertResultsAnswer(array $toolCalls, array $toolResults, array &$answered, ?Closure $idOfCall = null, ?Closure $idOfResult = null): void
+    public static function assertResultsAnswer(array $toolCalls, array $toolResults, array &$answered, ?Closure $idOfCall = null, ?Closure $idOfResult = null, array $repeated = []): void
     {
         $idOfCall ??= fn (ToolCall $toolCall): string => $toolCall->id;
         $idOfResult ??= fn (ToolResult $toolResult): string => $toolResult->toolCallId;
@@ -394,16 +395,20 @@ class ToolCallWireIds
                 && $toolResult->toolName !== '' && $toolResult->toolName !== $calls[0]->name) {
                 throw PrismException::coded('duplicate_tool_call_id', ToolCallIds::DUPLICATE_MESSAGE);
             }
-            if (count($calls) < 2) {
+            if (count($calls) < 2 && ! isset($repeated[$id])) {
+                continue;
+            }
+            if (! isset($calls[$k])) {
                 continue;
             }
 
             $call = $calls[$k];
             $args = self::canonicalArguments($toolResult->args === [] ? null : $toolResult->args);
 
-            // Found by an id several calls share, a result naming another
-            // of them by its own id contradicts the call it lands on.
-            if (($toolResult->toolCallId !== '' && $toolResult->toolCallId !== $call->id)
+            // Found by an id several calls of the step share, a result naming
+            // another of them by its own id contradicts the call it lands on.
+            // Wherever the id repeats, its name and arguments are compared.
+            if ((count($calls) > 1 && $toolResult->toolCallId !== '' && $toolResult->toolCallId !== $call->id)
                 || ($toolResult->toolName !== '' && $toolResult->toolName !== $call->name)
                 || ($args !== null && $args !== self::canonicalArguments($call->hasMalformedArguments() ? null : $call->arguments()))) {
                 throw PrismException::coded('duplicate_tool_call_id', ToolCallIds::DUPLICATE_MESSAGE);

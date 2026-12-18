@@ -103,6 +103,33 @@ class StepResultOrder
      */
     public static function messages(array $messages, ?Closure $idOfCall = null, ?Closure $idOfResult = null): array
     {
+        // An empty id is no id, wherever it is: refused over the whole
+        // request before any step is paired. Only a provider that answers a
+        // call by another id (Responses, by call_id) names a call or result
+        // by that id when its own is empty.
+        if (! $idOfCall instanceof Closure) {
+            self::refuseEmptyIds($messages);
+        }
+
+        // An id that repeats anywhere in the request leaves every result
+        // under it compared with the call it pairs with.
+        $repeated = [];
+        $seen = [];
+
+        foreach ($messages as $message) {
+            if ($message instanceof AssistantMessage) {
+                foreach ($message->toolCalls as $toolCall) {
+                    $id = $idOfCall instanceof Closure ? $idOfCall($toolCall) : $toolCall->id;
+
+                    if (isset($seen[$id])) {
+                        $repeated[$id] = true;
+                    }
+
+                    $seen[$id] = true;
+                }
+            }
+        }
+
         /** @var list<array{calls: ToolCall[], answers: list<int>}> $steps */
         $steps = [];
 
@@ -142,7 +169,7 @@ class StepResultOrder
                 $placed = array_slice($ordered, $offset, $count);
                 $offset += $count;
 
-                ToolCallWireIds::assertResultsAnswer($step['calls'], $placed, $answered, $idOfCall, $ofResult);
+                ToolCallWireIds::assertResultsAnswer($step['calls'], $placed, $answered, $idOfCall, $ofResult, $repeated);
 
                 if ($placed !== array_values($message->toolResults)) {
                     $messages[$index] = $message->withToolResults($placed);
@@ -196,5 +223,27 @@ class StepResultOrder
         }
 
         $check($calls, $results);
+    }
+    /**
+     * Refuses a call or result whose own id is empty, with
+     * `invalid_tool_call_id`, on a provider that answers a call by its id.
+     *
+     * @param  array<int, Message>  $messages
+     *
+     * @throws PrismException with code invalid_tool_call_id
+     */
+    protected static function refuseEmptyIds(array $messages): void
+    {
+        foreach ($messages as $message) {
+            $ids = match (true) {
+                $message instanceof AssistantMessage => array_map(fn (ToolCall $toolCall): string => $toolCall->id, $message->toolCalls),
+                $message instanceof ToolResultMessage => array_map(fn (ToolResult $toolResult): string => $toolResult->toolCallId, $message->toolResults),
+                default => [],
+            };
+
+            if (in_array('', $ids, true)) {
+                throw PrismException::invalidToolCallId();
+            }
+        }
     }
 }

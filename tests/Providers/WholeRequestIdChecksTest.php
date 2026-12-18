@@ -149,7 +149,7 @@ it('compares a result with a call of unreadable arguments only where the result 
     ]);
 
     // Sent where nothing is refused: the fake provider then fails uncoded.
-    expect($expected === null ? [$code, $sent] : $code)->toBe($expected === null ? ['uncoded', 1] : $expected);
+    expect($expected === null ? [$code, $sent] : $code)->toBe($expected ?? ['uncoded', 1]);
 })->with('every route')->with([
     'no arguments' => [[], null],
     'arguments' => [['q' => 'z'], 'duplicate_tool_call_id'],

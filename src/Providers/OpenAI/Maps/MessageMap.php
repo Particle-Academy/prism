@@ -54,6 +54,12 @@ class MessageMap
      */
     protected array $unheld = [];
 
+    /** Whether an unreadable stored item under a call's call_id holds no call. */
+    protected bool $standIn = false;
+
+    /** Whether a stored call no call holds was left unanswered. */
+    protected bool $unanswered = false;
+
     /** Whether results have been mapped since the latest assistant message. */
     protected bool $resultsSince = false;
 
@@ -84,8 +90,20 @@ class MessageMap
 
         $this->refuseUnanswered();
 
+        // An unreadable stored item under a call's call_id takes no result,
+        // so nothing answers it: refused once the calls and results have
+        // been checked, before the wire ids would count it.
+        if ($this->standIn) {
+            throw PrismException::unreplayableStoredContent();
+        }
+
         $this->mappedMessages = ToolCallWireIds::responses($this->mappedMessages, $this->ranks);
         ToolCallIds::refuseDuplicatesInItems($this->mappedMessages);
+
+        // Last, once every other check has passed.
+        if ($this->unanswered) {
+            throw PrismException::unreplayableStoredContent();
+        }
 
         return $this->mappedMessages;
     }
@@ -115,16 +133,14 @@ class MessageMap
 
     /**
      * A stored function_call no call of its turn holds is a call no result
-     * was checked against unless a result of that turn answers it: refused,
-     * before anything runs or is sent.
-     *
-     * @throws PrismException `unreplayable_stored_content`
+     * was checked against unless a result of that turn answers it: noted
+     * here, and refused (`unreplayable_stored_content`) once every other
+     * check has passed, before anything runs or is sent.
      */
     protected function refuseUnanswered(): void
     {
-        if ($this->unheld !== []) {
-            throw PrismException::unreplayableStoredContent();
-        }
+        $this->unanswered = $this->unanswered || $this->unheld !== [];
+        $this->unheld = [];
     }
 
     protected function mapToolResultMessage(ToolResultMessage $message): void
@@ -363,7 +379,6 @@ class MessageMap
 
         $taken = [];
         $unreadable = false;
-        $contradicted = false;
 
         foreach ($outputItems as $item) {
             // Read by key whether it is replayed or dropped.
@@ -406,12 +421,13 @@ class MessageMap
 
                     // Arguments that cannot be read, on an item that records
                     // no call, have nothing to send in their place: refused,
-                    // after any call left unheld is.
-                    $unreadable = $unreadable || ($held === null && (new ToolCall('', '', $text))->hasMalformedArguments());
-                    // Such an item under a call's own call_id is a second,
-                    // different record of that id.
-                    $contradicted = $contradicted || ($held === null && (new ToolCall('', '', $text))->hasMalformedArguments()
-                        && in_array($item['call_id'], array_map(self::callIdOf(...), $toolCalls), true));
+                    // after any call left unheld is. Under a call's own
+                    // call_id the item takes no result, so nothing answers
+                    // it: refused once every other check has passed.
+                    $standsIn = $held === null && (new ToolCall('', '', $text))->hasMalformedArguments();
+                    $underCall = in_array($item['call_id'], array_map(self::callIdOf(...), $toolCalls), true);
+                    $unreadable = $unreadable || ($standsIn && ! $underCall);
+                    $this->standIn = $this->standIn || ($standsIn && $underCall);
 
                     if ($held === null && ! in_array($item['call_id'], array_map(self::callIdOf(...), $toolCalls), true)) {
                         $this->unheld[] = [$item['call_id'], is_string($item['id'] ?? null) && $item['id'] !== '' ? $item['id'] : null];
@@ -434,10 +450,6 @@ class MessageMap
                 $toolCall->assertUsableArguments();
                 $this->mappedMessages[] = $this->functionCallItem($toolCall);
             }
-        }
-
-        if ($contradicted) {
-            throw PrismException::duplicateToolCallId();
         }
 
         if ($unreadable) {
