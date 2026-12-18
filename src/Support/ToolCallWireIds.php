@@ -381,10 +381,13 @@ class ToolCallWireIds
             $calls = $byId[$id] ?? [];
             $k = $answered[$id] ?? 0;
             $answered[$id] = $k + 1;
-            if (count($calls) < 2) {
-                continue;
+            // Only a call takes a result: a stored entry under a call's id
+            // that holds no call answers nothing, so a result beyond the
+            // calls of that id is one too many.
+            if ($calls !== [] && ! isset($calls[$k])) {
+                throw PrismException::coded('duplicate_tool_call_id', ToolCallIds::DUPLICATE_MESSAGE);
             }
-            if (! isset($calls[$k])) {
+            if (count($calls) < 2) {
                 continue;
             }
 
