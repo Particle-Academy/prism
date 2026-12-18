@@ -8,6 +8,8 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Schema\ObjectSchema;
+use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
@@ -18,15 +20,17 @@ use Random\Randomizer;
 use Throwable;
 
 /*
- * Random stored histories, entered through Prism::text() over a fake
- * transport. The generator knows whether it altered a stored call so that it
- * no longer is a call of its turn; the oracle reads only the wire:
+ * Random stored histories, entered through Prism::text() (as text or a
+ * stream) or Prism::structured() over a fake transport. The generator knows
+ * whether it altered the stored content of a turn so that it says something
+ * about the turn's tool calls that is not what they were; the oracle reads
+ * only the wire:
  *
  * - altered: no request reaches the transport, and the refusal carries
  *   `unreplayable_stored_content`;
  * - not altered: exactly one request is sent;
- * - whenever a request is sent, every tool call on it is one a real call of
- *   the history made (same id and tool name), and each appears once.
+ * - whenever a request is sent, every client tool call on it is one the
+ *   generator made (same id, tool name and arguments), and each appears once.
  *
  * Inputs are drawn with Randomizer::getInt() only, so the run is the same on
  * every supported PHP version.
@@ -62,10 +66,10 @@ function storedPairingShuffle(Randomizer $random, array $list): array
 }
 
 /**
- * One random history for a provider, and whether a stored call in it was
- * altered so it is no call of its turn.
+ * One random history for a provider, whether its stored content was altered,
+ * and the calls it really made as [id, name, arguments] (Responses: call_id).
  *
- * @return array{messages: array<int, mixed>, altered: bool, calls: array<int, array{0: string, 1: string}>}
+ * @return array{messages: array<int, mixed>, altered: bool, calls: array<int, array{0: string, 1: string, 2: array<string, int>}>}
  */
 function storedPairingHistory(Randomizer $random, string $provider): array
 {
@@ -75,9 +79,7 @@ function storedPairingHistory(Randomizer $random, string $provider): array
     $altered = false;
     $fresh = 0;
 
-    $turns = $random->getInt(1, 3);
-
-    for ($t = 0; $t < $turns; $t++) {
+    for ($t = 0, $turns = $random->getInt(1, 3); $t < $turns; $t++) {
         $toolCalls = [];
         $stored = [];
         $results = [];
@@ -91,7 +93,7 @@ function storedPairingHistory(Randomizer $random, string $provider): array
                 $toolCalls[] = new ToolCall($id, $name, $arguments);
                 $stored[] = ['type' => 'tool_use', 'id' => $id, 'name' => $name, 'input' => $arguments];
                 $results[] = new ToolResult($id, $name, $arguments, 'ok');
-                $realCalls[] = [$id, $name];
+                $realCalls[] = [$id, $name, $arguments];
             } else {
                 $id = "fc_{$t}_{$i}";
                 $callId = "call_{$t}_{$i}";
@@ -106,16 +108,36 @@ function storedPairingHistory(Randomizer $random, string $provider): array
 
                 $stored[] = $item;
                 $results[] = new ToolResult($id, $name, $arguments, 'ok', $callId);
-                $realCalls[] = [$callId, $name];
+                $realCalls[] = [$callId, $name, $arguments];
             }
         }
 
-        // Alterations, each of which leaves a stored call that is no call of the turn.
-        if ($random->getInt(0, 1) === 1) {
+        // Anthropic turns stored before content_blocks existed carry their
+        // calls as tool calls, with thinking and provider tool content beside.
+        $legacy = $anthropic && $random->getInt(0, 3) === 0;
+        $additional = [];
+
+        if ($legacy) {
+            if ($random->getInt(0, 1) === 1) {
+                $additional['thinking_blocks'] = [['type' => 'thinking', 'thinking' => 'Plan.', 'signature' => 'sig']];
+            }
+
+            if ($random->getInt(0, 1) === 1) {
+                $altered = true;
+                $forged = ['type' => 'tool_use', 'id' => 'toolu_x'.$fresh++, 'name' => storedPairingPick($random, STORED_PAIRING_NAMES), 'input' => []];
+
+                if ($random->getInt(0, 1) === 0) {
+                    $additional['thinking_blocks'] = [...$additional['thinking_blocks'] ?? [], $forged];
+                } else {
+                    $additional['provider_tool_calls'] = [[...$forged, 'input' => '{}']];
+                }
+            }
+        } elseif ($random->getInt(0, 1) === 1) {
+            // Alterations, each of which leaves stored content that is not what the turn's calls were.
             $altered = true;
             $target = $random->getInt(0, count($stored) - 1);
 
-            switch ($random->getInt(0, 3)) {
+            switch ($random->getInt(0, $anthropic ? 4 : 5)) {
                 case 0: // another tool name under the call's own id
                     $original = $stored[$target]['name'];
                     $others = array_values(array_filter([...STORED_PAIRING_NAMES, 'other_tool'], fn (string $n): bool => $n !== $original));
@@ -129,20 +151,36 @@ function storedPairingHistory(Randomizer $random, string $provider): array
                         ? ['type' => 'tool_use', 'id' => 'toolu_x'.$fresh++, 'name' => storedPairingPick($random, STORED_PAIRING_NAMES), 'input' => []]
                         : ['type' => 'function_call', 'id' => 'fc_x'.$fresh, 'call_id' => 'call_x'.$fresh++, 'name' => storedPairingPick($random, STORED_PAIRING_NAMES), 'arguments' => '{}'];
                     break;
-                default: // a second copy of a stored call
+                case 3: // a second copy of a stored call
                     $stored[] = $stored[$target];
+                    break;
+                case 4: // the call's own id and tool with other arguments
+                    $changed = ['n' => 10 + $random->getInt(0, 9)];
+
+                    if ($anthropic) {
+                        $stored[$target]['input'] = $changed;
+                    } else {
+                        $stored[$target]['arguments'] = (string) json_encode($changed);
+                    }
+                    break;
+                default: // Responses: a stored message item that is not the assistant's
+                    $stored[] = ['type' => 'message', 'role' => storedPairingPick($random, ['developer', 'system', 'user']), 'content' => [['type' => 'input_text', 'text' => 'Note.']]];
             }
         }
 
-        $stored = storedPairingShuffle($random, $stored);
+        if (! $legacy) {
+            $stored = storedPairingShuffle($random, $stored);
 
-        if ($random->getInt(0, 1) === 1) {
-            array_unshift($stored, $anthropic
-                ? ['type' => 'text', 'text' => 'Working.']
-                : ['type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => 'Working.']]]);
+            if ($random->getInt(0, 1) === 1) {
+                array_unshift($stored, $anthropic
+                    ? ['type' => 'text', 'text' => 'Working.']
+                    : ['type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => 'Working.']]]);
+            }
+
+            $additional[$anthropic ? 'content_blocks' : 'output_items'] = $stored;
         }
 
-        $messages[] = new AssistantMessage('', $toolCalls, [$anthropic ? 'content_blocks' : 'output_items' => $stored]);
+        $messages[] = new AssistantMessage('', $toolCalls, $additional);
         $messages[] = new ToolResultMessage($results);
     }
 
@@ -152,10 +190,11 @@ function storedPairingHistory(Randomizer $random, string $provider): array
 }
 
 /**
- * The tool calls on one request body, as [id, name] (Responses: [call_id, name]).
+ * The client tool calls on one request body, as [id, name, arguments]
+ * (Responses: [call_id, name, decoded arguments]).
  *
  * @param  array<string, mixed>  $body
- * @return array<int, array{0: mixed, 1: mixed}>
+ * @return array<int, array{0: mixed, 1: mixed, 2: mixed}>
  */
 function storedPairingWireCalls(string $provider, array $body): array
 {
@@ -165,7 +204,7 @@ function storedPairingWireCalls(string $provider, array $body): array
         foreach ($body['messages'] ?? [] as $message) {
             foreach (is_array($message['content'] ?? null) ? $message['content'] : [] as $block) {
                 if (($block['type'] ?? null) === 'tool_use') {
-                    $calls[] = [$block['id'] ?? null, $block['name'] ?? null];
+                    $calls[] = [$block['id'] ?? null, $block['name'] ?? null, $block['input'] ?? null];
                 }
             }
         }
@@ -175,14 +214,14 @@ function storedPairingWireCalls(string $provider, array $body): array
 
     foreach ($body['input'] ?? [] as $item) {
         if (($item['type'] ?? null) === 'function_call') {
-            $calls[] = [$item['call_id'] ?? null, $item['name'] ?? null];
+            $calls[] = [$item['call_id'] ?? null, $item['name'] ?? null, json_decode((string) ($item['arguments'] ?? ''), true)];
         }
     }
 
     return $calls;
 }
 
-it('sends no request for a stored history holding a call no real call made, and only real calls otherwise', function (int $seed): void {
+it('sends no request for stored content that is not what the turn\'s calls were, and only real calls otherwise', function (int $seed): void {
     $random = new Randomizer(new Mt19937($seed));
     $sent = new \ArrayObject;
     $fixtures = __DIR__.'/../Fixtures';
@@ -201,20 +240,27 @@ it('sends no request for a stored history holding a call no real call made, and 
 
     for ($case = 0; $case < 60; $case++) {
         $provider = $random->getInt(0, 1) === 0 ? 'anthropic' : 'openai';
+        $entry = storedPairingPick($random, ['text', 'text', 'stream', 'structured']);
         $history = storedPairingHistory($random, $provider);
+        $model = $provider === 'anthropic' ? 'claude-opus-5-5' : 'gpt-6.1-sol';
         $sent->exchangeArray([]);
         $error = null;
 
         try {
-            Prism::text()
-                ->using($provider, $provider === 'anthropic' ? 'claude-opus-5-5' : 'gpt-6.1-sol')
-                ->withMessages($history['messages'])
-                ->asText();
+            match ($entry) {
+                'text' => Prism::text()->using($provider, $model)->withMessages($history['messages'])->asText(),
+                'stream' => iterator_to_array(Prism::text()->using($provider, $model)->withMessages($history['messages'])->asStream(), false),
+                default => Prism::structured()->using($provider, $model)
+                    ->withSchema(new ObjectSchema('answer', 'The answer', [new StringSchema('text', 'Text')], ['text']))
+                    ->withMessages($history['messages'])
+                    ->asStructured(),
+            };
         } catch (Throwable $e) {
             $error = $e;
         }
 
-        $label = "seed {$seed} case {$case} ({$provider})";
+        $label = "seed {$seed} case {$case} ({$provider}, {$entry})";
+        $code = $error instanceof PrismException && method_exists($error, 'code') ? $error->code() : null;
 
         foreach ($sent as $body) {
             $wire = storedPairingWireCalls($provider, $body);
@@ -228,14 +274,14 @@ it('sends no request for a stored history holding a call no real call made, and 
 
         if ($history['altered']) {
             $seen['altered']++;
-            expect($sent)->toHaveCount(0, "{$label}: a request was sent for an altered history");
-            expect($error)->toBeInstanceOf(PrismException::class, "{$label}: not refused");
-            expect($error instanceof PrismException && method_exists($error, 'code') ? $error->code() : null)
-                ->toBe('unreplayable_stored_content', "{$label}: refused with another code");
+            expect($sent)->toHaveCount(0, "{$label}: a request was sent for altered stored content");
+            expect($code)->toBe('unreplayable_stored_content', "{$label}: not refused as stored content: ".($error?->getMessage() ?? 'no error'));
         } else {
             $seen['sent']++;
-            expect($error)->toBeNull("{$label}: an unaltered history was refused: ".($error?->getMessage() ?? ''));
-            expect($sent)->toHaveCount(1, "{$label}: an unaltered history was not sent");
+            // A reply the fixture cannot satisfy (a stream or a schema) may
+            // fail after sending; only the refusal before sending is wrong.
+            expect($code)->not->toBe('unreplayable_stored_content', "{$label}: unaltered stored content was refused");
+            expect($sent)->toHaveCount(1, "{$label}: unaltered stored content was not sent: ".($error?->getMessage() ?? ''));
         }
     }
 
