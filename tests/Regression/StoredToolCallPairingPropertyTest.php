@@ -217,7 +217,11 @@ function storedPairingHistory(Randomizer $random, string $provider): array
 function storedPairingIsRealCall(string $provider, array $call, array $realCalls): bool
 {
     foreach ($realCalls as [$id, $name, $json]) {
-        if ($call[0] !== $id || $call[1] !== $name) {
+        if ($call[0] !== $id) {
+            continue;
+        }
+
+        if ($call[1] !== $name) {
             continue;
         }
 
@@ -234,9 +238,13 @@ function storedPairingIsRealCall(string $provider, array $call, array $realCalls
         foreach ($real as $key => $value) {
             $wire = $call[2][$key];
 
-            if (is_int($value) || is_float($value)
-                ? ! (is_int($wire) || is_float($wire)) || (float) $wire !== (float) $value
-                : $wire !== $value) {
+            $number = is_int($value) || is_float($value);
+
+            if ($number && (! is_numeric($wire) || is_string($wire) || (float) $wire !== (float) $value)) {
+                return false;
+            }
+
+            if (! $number && $wire !== $value) {
                 return false;
             }
         }

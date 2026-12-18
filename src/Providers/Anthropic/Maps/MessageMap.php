@@ -358,7 +358,7 @@ class MessageMap
      * Anything else would tell the provider something about the turn's tool
      * calls that is not what they were, and the request is refused.
      *
-     * @param  array<int, array<string, mixed>>  $contentBlocks
+     * @param  array<array-key, mixed>  $contentBlocks
      * @param  array<string, mixed>|null  $cacheControl
      * @return array<string, mixed>
      *
@@ -372,6 +372,7 @@ class MessageMap
             }
         }
 
+        /** @var array<int, array<string, mixed>> $contentBlocks */
         $content = ContentBlocks::forReplay($contentBlocks);
 
         $unclaimed = array_map(
