@@ -366,6 +366,42 @@ it('runs no gated call of an OpenAI Responses step whose two calls share one id 
 })->with('repeatedIdApproval mixed decisions');
 
 /*
+ * The repeated-id guard keys on the id the model gave the call: on Responses
+ * that is the call_id, not the item id. Two calls under one call_id with
+ * distinct item ids repeat an id as much as two calls with one item id.
+ */
+it('runs no gated call of an OpenAI Responses step whose two calls share one call_id under distinct item ids', function (array $decisions): void {
+    $twoCalls = repeatedIdApprovalResponsesTwoCalls('fc_first', 'fc_second');
+    $twoCalls['output'][0]['call_id'] = 'call_same';
+    $twoCalls['output'][1]['call_id'] = 'call_same';
+    Http::fakeSequence()->push($twoCalls)->whenEmpty(Http::response(repeatedIdApprovalResponsesText('Done.')));
+    $ran = [];
+    $code = null;
+
+    try {
+        $response = Prism::text()->using('openai', 'test-model')->withTools([repeatedIdApprovalTool($ran)])->withMaxSteps(3)
+            ->withPrompt('Weather in Paris and Rome')->asText();
+
+        $step = $response->steps->last();
+
+        Prism::text()->using('openai', 'test-model')->withTools([repeatedIdApprovalTool($ran)])->withMaxSteps(3)
+            ->withMessages([...$response->messages, repeatedIdApprovalDecisions($step->toolApprovalRequests, $decisions)])
+            ->asText();
+    } catch (PrismException $e) {
+        $code = $e->code();
+    }
+
+    $sent = json_decode((string) Http::recorded()->last()[0]->body(), true)['input'];
+    $outputs = array_values(array_filter($sent, fn (array $item): bool => ($item['type'] ?? null) === 'function_call_output'));
+
+    expect($ran)->toBe([])
+        ->and($code)->toBeNull()
+        ->and(Http::recorded())->toHaveCount(2)
+        ->and(array_column($outputs, 'output'))->toBe([G392_REASON, G392_REASON])
+        ->and(array_unique(array_column($outputs, 'call_id')))->toHaveCount(2);
+})->with('repeatedIdApproval mixed decisions');
+
+/*
  * A result belongs to one call. A gated call that shares its id with an
  * ungated call that already ran could be taken as done by that call's result,
  * so such a step is refused before anything runs. Found by the
