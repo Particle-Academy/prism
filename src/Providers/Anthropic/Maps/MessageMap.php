@@ -57,6 +57,14 @@ class MessageMap
      */
     protected static ?WeakMap $heldBlocks = null;
 
+    /**
+     * Per stored turn, the ids of its stored `tool_use` blocks that hold no
+     * call and share no call's id: each must be answered by a result.
+     *
+     * @var WeakMap<AssistantMessage, list<string>>|null
+     */
+    protected static ?WeakMap $unheldCalls = null;
+
     /** A key no stored block can carry, marking where a replayed block came from. */
     protected const RAW_INDEX = "\0prism_raw_index";
 
@@ -94,10 +102,11 @@ class MessageMap
 
         try {
             [$mapped, $derived, $ranks, $appended] = self::mapAndDerive($messages, $requestProviderOptions, $model);
+            self::refuseUnansweredStoredCalls($messages);
             $mapped = ToolCallWireIds::anthropic($mapped, $ranks, $appended);
             ToolCallIds::refuseDuplicatesInBlocks($mapped);
 
-            return [$mapped, $derived, static::$dropped];
+            return [$mapped, $derived, static::$dropped ?? []];
         } finally {
             static::$dropped = $outer;
         }
@@ -963,8 +972,11 @@ class MessageMap
         $holding = [];
         $calls = array_values($owner->toolCalls);
 
+        $sent = [];
+
         foreach ($kept as $at => $block) {
             $from = $block[self::RAW_INDEX];
+            $sent[$from] = true;
             unset($kept[$at][self::RAW_INDEX]);
             $stored = $raw[$from];
 
@@ -1029,6 +1041,25 @@ class MessageMap
             }
         }
 
+        $unheld = [];
+
+        foreach ($raw as $from => $block) {
+            // Only a block replay sends: one dropped (a declined fallback's
+            // call) asks nothing of a result.
+            if (($block['type'] ?? null) === 'tool_use' && isset($sent[$from]) && ! isset($holding[$from])
+                && is_string($block['id'] ?? null) && $block['id'] !== '' && ! in_array($block['id'], $callIds, true)) {
+                $unheld[] = $block['id'];
+            }
+        }
+
+        if (! self::$unheldCalls instanceof WeakMap) {
+            /** @var WeakMap<AssistantMessage, list<string>> $unheldMap */
+            $unheldMap = new WeakMap;
+            self::$unheldCalls = $unheldMap;
+        }
+
+        self::$unheldCalls[$owner] = $unheld;
+
         if (! self::$heldBlocks instanceof WeakMap || ! self::$appendedBlocks instanceof WeakMap) {
             /** @var WeakMap<AssistantMessage, array<int, int>> $heldMap */
             $heldMap = new WeakMap;
@@ -1063,6 +1094,58 @@ class MessageMap
             'role' => 'assistant',
             'content' => $cacheControl === null ? $content : ContentBlocks::withCacheControl($content, $cacheControl),
         ];
+    }
+
+    /**
+     * A stored `tool_use` no call of its turn holds is a call no result was
+     * checked against unless a result of that turn answers it: refused,
+     * before anything runs or is sent.
+     *
+     * @param  array<int, Message>  $messages
+     *
+     * @throws PrismException `unreplayable_stored_content`
+     */
+    protected static function refuseUnansweredStoredCalls(array $messages): void
+    {
+        // A run of assistant turns is answered by the results after it.
+        $pending = [];
+        $answering = false;
+
+        foreach ($messages as $message) {
+            if ($message instanceof AssistantMessage) {
+                if ($answering) {
+                    if ($pending !== []) {
+                        throw PrismException::unreplayableStoredContent();
+                    }
+
+                    $answering = false;
+                }
+
+                if (self::$unheldCalls instanceof WeakMap && is_array($message->additionalContent['content_blocks'] ?? null)) {
+                    $pending = [...$pending, ...(self::$unheldCalls[$message] ?? [])];
+                }
+
+                continue;
+            }
+
+            if ($message instanceof ToolResultMessage) {
+                $answering = true;
+
+                foreach ($message->toolResults as $toolResult) {
+                    $pending = array_values(array_diff($pending, [$toolResult->toolCallId]));
+                }
+
+                continue;
+            }
+
+            if ($pending !== []) {
+                throw PrismException::unreplayableStoredContent();
+            }
+        }
+
+        if ($pending !== []) {
+            throw PrismException::unreplayableStoredContent();
+        }
     }
 
     /**

@@ -229,6 +229,7 @@ function g521IdPaths(string $id): array
             new AssistantMessage('', additionalContent: ['output_items' => [
                 ['type' => 'function_call', 'id' => 'fc_1', 'call_id' => $id, 'name' => 'search', 'arguments' => '{}'],
             ]]),
+            new ToolResultMessage([new ToolResult('fc_1', 'search', [], 'ok', $id)]),
             new UserMessage('next'),
         ]],
         'openai replayed item id' => ['openai', [

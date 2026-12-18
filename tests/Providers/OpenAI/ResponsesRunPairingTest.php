@@ -89,7 +89,7 @@ it('answers a later tool call of the run before an earlier stored item that hold
         new UserMessage('go'),
         new AssistantMessage('', [new ToolCall('fc_b', 'f', ['q' => 1])], ['output_items' => [$decoy]]),
         new AssistantMessage('', [new ToolCall('c', 'f', ['q' => 2])]),
-        new ToolResultMessage([new ToolResult('fc_b', 'f', [], 'first'), new ToolResult('c', 'f', ['q' => 2], 'second')]),
+        new ToolResultMessage([new ToolResult('fc_b', 'f', [], 'first'), new ToolResult('c', 'f', ['q' => 2], 'second'), new ToolResult('', 'f', [], 'third', 'call_a')]),
         new UserMessage('again'),
     ]);
 

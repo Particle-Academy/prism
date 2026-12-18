@@ -47,6 +47,17 @@ class MessageMap
     protected array $answered = [];
 
     /**
+     * The latest assistant message's stored function_call items that hold no
+     * call and share no call's call_id, not yet answered: [call_id, item id].
+     *
+     * @var list<array{0: string, 1: string|null}>
+     */
+    protected array $unheld = [];
+
+    /** Whether results have been mapped since the latest assistant message. */
+    protected bool $resultsSince = false;
+
+    /**
      * @param  array<int, Message>  $messages
      * @param  SystemMessage[]  $systemPrompts
      */
@@ -71,6 +82,8 @@ class MessageMap
             $this->messages
         );
 
+        $this->refuseUnanswered();
+
         $this->mappedMessages = ToolCallWireIds::responses($this->mappedMessages, $this->ranks);
         ToolCallIds::refuseDuplicatesInItems($this->mappedMessages);
 
@@ -79,6 +92,10 @@ class MessageMap
 
     protected function mapMessage(Message $message): void
     {
+        if (! $message instanceof AssistantMessage && ! $message instanceof ToolResultMessage) {
+            $this->refuseUnanswered();
+        }
+
         match ($message::class) {
             UserMessage::class => $this->mapUserMessage($message),
             AssistantMessage::class => $this->mapAssistantMessage($message),
@@ -96,8 +113,32 @@ class MessageMap
         ];
     }
 
+    /**
+     * A stored function_call no call of its turn holds is a call no result
+     * was checked against unless a result of that turn answers it: refused,
+     * before anything runs or is sent.
+     *
+     * @throws PrismException `unreplayable_stored_content`
+     */
+    protected function refuseUnanswered(): void
+    {
+        if ($this->unheld !== []) {
+            throw PrismException::unreplayableStoredContent();
+        }
+    }
+
     protected function mapToolResultMessage(ToolResultMessage $message): void
     {
+        $this->resultsSince = true;
+
+        foreach ($message->toolResults as $toolResult) {
+            $this->unheld = array_values(array_filter(
+                $this->unheld,
+                fn (array $item): bool => ! in_array($item[0], [$toolResult->toolCallResultId, $toolResult->toolCallId], true)
+                    && ($item[1] === null || $item[1] !== $toolResult->toolCallId),
+            ));
+        }
+
         ToolCallWireIds::assertResultsAnswer($this->answering, $message->toolResults, $this->answered, self::callIdOf(...), $this->resultCallId(...));
 
         foreach ($message->toolResults as $toolResult) {
@@ -230,6 +271,12 @@ class MessageMap
 
     protected function mapAssistantMessage(AssistantMessage $message): void
     {
+        // A run of assistant messages is answered by the results after it.
+        if ($this->resultsSince) {
+            $this->refuseUnanswered();
+            $this->resultsSince = false;
+        }
+
         // Every call's call_id, whichever path sends it, for its results.
         foreach ($message->toolCalls as $toolCall) {
             $resultId = $toolCall->resultId ?? '';
@@ -365,6 +412,10 @@ class MessageMap
                     // different record of that id.
                     $contradicted = $contradicted || ($held === null && (new ToolCall('', '', $text))->hasMalformedArguments()
                         && in_array($item['call_id'], array_map(self::callIdOf(...), $toolCalls), true));
+
+                    if ($held === null && ! in_array($item['call_id'], array_map(self::callIdOf(...), $toolCalls), true)) {
+                        $this->unheld[] = [$item['call_id'], is_string($item['id'] ?? null) && $item['id'] !== '' ? $item['id'] : null];
+                    }
 
                     if ($held !== null) {
                         $taken[$held] = true;

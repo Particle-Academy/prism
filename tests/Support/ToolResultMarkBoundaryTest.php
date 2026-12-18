@@ -54,10 +54,10 @@ function boundaryRefusal(callable $fn): ?string
 }
 
 /** @param  array<string, mixed>  $additional */
-function boundaryMap(array $additional, array $toolCalls = []): array
+function boundaryMap(array $additional, array $toolCalls = [], array $results = []): array
 {
     return AnthropicMap::mapWithDerivedMarks(
-        [new UserMessage('hi'), new AssistantMessage('', $toolCalls, $additional)],
+        [new UserMessage('hi'), new AssistantMessage('', $toolCalls, $additional), ...($results === [] ? [] : [new ToolResultMessage($results)])],
         [],
         'claude-sonnet-5-5',
     );
@@ -244,7 +244,8 @@ it('records nothing in the request when its payload is only projected', function
 it('sends a tool call block\'s input as it ran, and treats the rest of a block with a tool_use_id as tool output', function (string $type): void {
     $call = ['type' => $type, 'id' => 'toolu_9', 'tool_use_id' => 'toolu_8', 'name' => 's', 'input' => ['q' => 'a', 'cache_control' => BOUNDARY_MARK], 'cache_control' => BOUNDARY_MARK];
 
-    [$mapped, , $dropped] = boundaryMap(['content_blocks' => [$call]]);
+    // A stored client call is sent only where a result answers it.
+    [$mapped, , $dropped] = boundaryMap(['content_blocks' => [$call]], [], $type === 'tool_use' ? [new ToolResult('toolu_9', 's', [], 'ok')] : []);
     $expected = $call;
     unset($expected['cache_control']);
 
@@ -277,7 +278,7 @@ it('strips and reports marks in every key of a tool call block but its input', f
 it('removes a tool call block\'s own mark without reporting it, when it answers nothing', function (): void {
     $call = ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 's', 'input' => ['cache_control' => BOUNDARY_MARK], 'cache_control' => BOUNDARY_MARK];
 
-    [$mapped, , $dropped] = boundaryMap(['content_blocks' => [$call]]);
+    [$mapped, , $dropped] = boundaryMap(['content_blocks' => [$call]], [], [new ToolResult('toolu_1', 's', [], 'ok')]);
 
     expect($mapped[1]['content'][0])->toBe(['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 's', 'input' => ['cache_control' => BOUNDARY_MARK]])
         ->and($dropped)->toBe([]);
