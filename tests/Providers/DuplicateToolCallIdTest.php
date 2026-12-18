@@ -309,7 +309,7 @@ beforeEach(function (): void {
 describe('the pinned corpus vectors', function (): void {
     it('pins the vectors file', function (): void {
         expect(hash_file('sha256', __DIR__.'/../Fixtures/wire-id-vectors.json'))
-            ->toBe('b1d0243e2b9f1a71f3bc6df28e7ef232152fbb2f6257722597ae5df6b90c4a27');
+            ->toBe('0fafe87014c7c8cf02a7b4dbccd1e3c54d82b612d954ee083b1e22603343d60c');
     });
 
     it('sends every vector as pinned', function (string $shape, string $name): void {
