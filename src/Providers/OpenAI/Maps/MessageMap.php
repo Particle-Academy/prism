@@ -215,10 +215,12 @@ class MessageMap
         $taken = [];
 
         foreach ($items as $item) {
-            if (! is_array($item) || ! OutputItems::isReplayable($item)) {
+            if (! is_array($item)) {
                 continue;
             }
-
+            if (! OutputItems::isReplayable($item)) {
+                continue;
+            }
             $item = OutputItems::normalize($item);
 
             if (($item['type'] ?? null) !== 'function_call') {

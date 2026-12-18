@@ -321,10 +321,12 @@ class MessageMap
 
         foreach ($raw as $from => $block) {
             /** @var array<string, mixed> $block */
-            if (($block['type'] ?? null) !== 'tool_use' || isset($holding[$from])) {
+            if (($block['type'] ?? null) !== 'tool_use') {
                 continue;
             }
-
+            if (isset($holding[$from])) {
+                continue;
+            }
             if (! array_key_exists('input', $block) && in_array($block['id'] ?? null, $callIds, true)) {
                 continue;
             }
