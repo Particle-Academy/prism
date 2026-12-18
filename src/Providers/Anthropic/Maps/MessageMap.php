@@ -58,11 +58,12 @@ class MessageMap
     protected static ?WeakMap $heldBlocks = null;
 
     /**
-     * Per stored turn, its stored `tool_use` blocks that hold no call: [id,
-     * whether a result can answer it]. Each must be answered by a result;
-     * one under a call's id takes none.
+     * Per stored turn, its sent stored `tool_use` blocks: [id, whether a
+     * result can answer it, whether it holds a call]. Each must be answered
+     * by a result; one under a call's id that holds none takes none. One
+     * that holds a call may be left for the run at the end of the request.
      *
-     * @var WeakMap<AssistantMessage, list<array{0: string, 1: bool}>>|null
+     * @var WeakMap<AssistantMessage, list<array{0: string, 1: bool, 2: bool}>>|null
      */
     protected static ?WeakMap $unheldCalls = null;
 
@@ -98,6 +99,7 @@ class MessageMap
      */
     public static function mapWithDerivedMarks(array $messages, array $requestProviderOptions = [], ?string $model = null): array
     {
+        self::refuseStoredContentBeforePairing(array_values($messages));
         $messages = StepResultOrder::messages(array_values($messages));
         // Every replayed tool output mark this mapping strips, for the send's
         // report; set for this call only.
@@ -175,6 +177,72 @@ class MessageMap
         ]);
 
         return [$blocks, [(string) $breakpoint]];
+    }
+
+    /**
+     * One refusal order over the whole request: a stored id that cannot be
+     * sent first, then stored content that cannot be read as stored, before
+     * any call or result is paired; a stored call nothing answers is refused
+     * last (refuseUnansweredStoredCalls()).
+     *
+     * @param  list<Message>  $messages
+     *
+     * @throws PrismException `invalid_tool_call_id`, `unreplayable_stored_content`
+     */
+    protected static function refuseStoredContentBeforePairing(array $messages): void
+    {
+        $stored = [];
+
+        foreach ($messages as $message) {
+            if (! $message instanceof AssistantMessage) {
+                continue;
+            }
+
+            $blocks = $message->additionalContent['content_blocks'] ?? null;
+
+            if (is_array($blocks)) {
+                $stored[] = [$blocks, true];
+            } elseif (is_array($message->additionalContent['thinking_blocks'] ?? null)) {
+                $stored[] = [$message->additionalContent['thinking_blocks'], false];
+            }
+        }
+
+        foreach ($stored as [$blocks, $isContent]) {
+            if (! $isContent) {
+                continue;
+            }
+
+            // Only what replay sends is paired: read as forReplay() keeps it.
+            $kept = array_filter($blocks, is_array(...)) === $blocks ? ContentBlocks::forReplay($blocks) : $blocks;
+
+            foreach ($kept as $block) {
+                if (! is_array($block)) {
+                    continue;
+                }
+
+                ToolCallIds::assertSendableIn($block);
+                $type = $block['type'] ?? null;
+
+                if (($type === 'tool_use' && array_key_exists('id', $block) && ! ReplayGuards::isWellFormedId($block['id']))
+                    || ($type === 'tool_result' && array_key_exists('tool_use_id', $block) && ! ReplayGuards::isWellFormedId($block['tool_use_id']))) {
+                    throw PrismException::invalidToolCallId();
+                }
+            }
+        }
+
+        foreach ($stored as [$blocks, $isContent]) {
+            if ($isContent) {
+                ReplayGuards::refuseAmbiguousStoredContent($blocks);
+            }
+
+            // A stored block never carries a role: roles belong to messages,
+            // and a block holding one is no block Anthropic sent.
+            foreach ($blocks as $block) {
+                if (is_array($block) && array_key_exists('role', $block)) {
+                    throw PrismException::unreplayableStoredContent();
+                }
+            }
+        }
     }
 
     /** Whether mapping met an unreadable stored tool_use under a call's id that holds no call. */
@@ -1008,7 +1076,7 @@ class MessageMap
                 if ($call !== null) {
                     $taken[$call] = true;
                     $held[$at] = $call;
-                    $holding[$from] = true;
+                    $holding[$from] = $calls[$call]->name;
                 }
             }
         }
@@ -1075,12 +1143,23 @@ class MessageMap
             // One under a call's id takes no result, so nothing answers it.
             if (($block['type'] ?? null) === 'tool_use' && isset($sent[$from]) && ! isset($holding[$from])
                 && is_string($block['id'] ?? null) && $block['id'] !== '') {
-                $unheld[] = [$block['id'], ! in_array($block['id'], $callIds, true)];
+                $unheld[] = [$block['id'], ! in_array($block['id'], $callIds, true), false];
+            }
+
+            // A block that holds a call under another tool's name sends a
+            // call its call does not: answered by that call's result, and
+            // one nothing answers before the conversation moves on is
+            // refused like a block that holds none. Left for the run, at the
+            // end of the request, it is answered when its call runs.
+            if (($block['type'] ?? null) === 'tool_use' && isset($sent[$from], $holding[$from])
+                && ($block['name'] ?? null) !== $holding[$from]
+                && is_string($block['id'] ?? null) && $block['id'] !== '') {
+                $unheld[] = [$block['id'], true, true];
             }
         }
 
         if (! self::$unheldCalls instanceof WeakMap) {
-            /** @var WeakMap<AssistantMessage, list<array{0: string, 1: bool}>> $unheldMap */
+            /** @var WeakMap<AssistantMessage, list<array{0: string, 1: bool, 2: bool}>> $unheldMap */
             $unheldMap = new WeakMap;
             self::$unheldCalls = $unheldMap;
         }
@@ -1174,7 +1253,7 @@ class MessageMap
             }
         }
 
-        if ($pending !== []) {
+        if (array_filter($pending, fn (array $block): bool => ! $block[2]) !== []) {
             throw PrismException::unreplayableStoredContent();
         }
     }

@@ -48,10 +48,11 @@ class MessageMap
 
     /**
      * The stored function_call items of the latest run that hold no call,
-     * not yet answered: [call_id, whether a result can answer it]. One
-     * under a call's call_id takes no result.
+     * not yet answered: [call_id, whether a result can answer it, whether
+     * it holds a call]. One under a call's call_id that holds none takes no
+     * result.
      *
-     * @var list<array{0: string, 1: bool}>
+     * @var list<array{0: string, 1: bool, 2: bool}>
      */
     protected array $unheld = [];
 
@@ -72,11 +73,61 @@ class MessageMap
         protected array $messages,
         protected array $systemPrompts
     ) {
+        self::refuseStoredContentBeforePairing($this->messages);
         // Responses answers a call by its call_id.
         $this->messages = StepResultOrder::messages(array_merge(
             $this->systemPrompts,
             $this->messages
         ), self::callIdOf(...), self::stepResultCallId(...));
+    }
+
+    /**
+     * One refusal order over the whole request: a stored call_id or item id
+     * that cannot be sent first, then stored content that cannot be read as
+     * stored, before any call or result is paired; a stored call nothing
+     * answers is refused last.
+     *
+     * @param  array<int, Message>  $messages
+     *
+     * @throws PrismException `invalid_tool_call_id`, `unreplayable_stored_content`
+     */
+    protected static function refuseStoredContentBeforePairing(array $messages): void
+    {
+        $stored = [];
+
+        foreach ($messages as $message) {
+            if ($message instanceof AssistantMessage && is_array($message->additionalContent['output_items'] ?? null) && $message->additionalContent['output_items'] !== []) {
+                $stored[] = $message->additionalContent['output_items'];
+            }
+        }
+
+        foreach ($stored as $items) {
+            foreach ($items as $item) {
+                if (! is_array($item) || ! OutputItems::isReplayable($item)) {
+                    continue;
+                }
+
+                $item = OutputItems::normalize($item);
+                ToolCallIds::assertSendableIn($item);
+
+                if (($item['type'] ?? null) !== 'function_call') {
+                    continue;
+                }
+
+                if (! ReplayGuards::isWellFormedId($item['call_id'] ?? null)
+                    || (array_key_exists('id', $item) && is_string($item['id']) && $item['id'] !== '' && ! ReplayGuards::isWellFormedId($item['id']))) {
+                    throw PrismException::invalidToolCallId();
+                }
+            }
+        }
+
+        foreach ($stored as $items) {
+            ReplayGuards::refuseAmbiguousStoredContent($items);
+
+            foreach ($items as $item) {
+                StoredContentTypes::assertUnambiguousKeys($item);
+            }
+        }
     }
 
     /**
@@ -89,7 +140,7 @@ class MessageMap
             $this->messages
         );
 
-        $this->refuseUnanswered();
+        $this->refuseUnanswered(atEnd: true);
 
         // An unreadable stored item under a call's call_id takes no result,
         // so nothing answers it: refused once the calls and results have
@@ -138,9 +189,12 @@ class MessageMap
      * here, and refused (`unreplayable_stored_content`) once every other
      * check has passed, before anything runs or is sent.
      */
-    protected function refuseUnanswered(): void
+    protected function refuseUnanswered(bool $atEnd = false): void
     {
-        $this->unanswered = $this->unanswered || $this->unheld !== [];
+        // At the end of the request, an item that holds a call is answered
+        // when its call runs.
+        $left = $atEnd ? array_filter($this->unheld, fn (array $item): bool => ! $item[2]) : $this->unheld;
+        $this->unanswered = $this->unanswered || $left !== [];
         $this->unheld = [];
     }
 
@@ -436,10 +490,18 @@ class MessageMap
                     $this->standIn = $this->standIn || ($standsIn && $underCall);
 
                     if ($held === null && ! $standsIn) {
-                        $this->unheld[] = [$item['call_id'], ! $underCall];
+                        $this->unheld[] = [$item['call_id'], ! $underCall, false];
                     }
 
                     if ($held !== null) {
+                        // Under another tool's name it sends a call its call
+                        // does not: answered by that call's result, and one
+                        // nothing answers before the conversation moves on is
+                        // refused like an item that holds none.
+                        if (($item['name'] ?? null) !== $toolCalls[$held]->name) {
+                            $this->unheld[] = [$item['call_id'], true, true];
+                        }
+
                         $taken[$held] = true;
                         $this->ranks[count($this->mappedMessages)] = $base + $held;
                     }
