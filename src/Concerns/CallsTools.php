@@ -453,6 +453,12 @@ trait CallsTools
      */
     protected function resolveToolApprovalsAndYieldEvents(StructuredRequest|TextRequest $request, string $messageId, bool $execute = true): Generator
     {
+        // Stored calls are judged as the caller handed them in, before a
+        // decision, a tool run or a denial adds a result of the run's own.
+        if ($execute && $request->tools() !== []) {
+            ReplayPreflight::storedCallsAsHandedIn(static::class, $request);
+        }
+
         // A resume the provider would refuse runs nothing. It is rehearsed
         // first on a copy: every call that will get a result gets an empty one,
         // placed where the resume puts it, and the provider's request is built

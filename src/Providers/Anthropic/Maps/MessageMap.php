@@ -70,6 +70,9 @@ class MessageMap
     /** Whether the mapping in progress met an unreadable stored tool_use under a call's id that holds no call. */
     protected static bool $standIn = false;
 
+    /** Whether the latest refusal was of a stored call nothing answers. */
+    protected static bool $refusedUnanswered = false;
+
     /** A key no stored block can carry, marking where a replayed block came from. */
     protected const RAW_INDEX = "\0prism_raw_index";
 
@@ -177,6 +180,31 @@ class MessageMap
         ]);
 
         return [$blocks, [(string) $breakpoint]];
+    }
+
+    /**
+     * The stored calls of the messages as the caller handed them in, before
+     * any pending call is resolved: a stored call that nothing the caller
+     * gave answers is refused, whatever result the run would add for its
+     * call. Every other refusal is left to the request as it is sent.
+     *
+     * @param  array<int, Message>  $messages
+     *
+     * @throws PrismException `unreplayable_stored_content`
+     */
+    public static function refuseUnansweredAsHandedIn(array $messages): void
+    {
+        self::$refusedUnanswered = false;
+
+        try {
+            self::mapWithDerivedMarks($messages);
+        } catch (PrismException $e) {
+            if (self::$refusedUnanswered) {
+                throw $e;
+            }
+        } finally {
+            self::$refusedUnanswered = false;
+        }
     }
 
     /**
@@ -1224,6 +1252,8 @@ class MessageMap
             if ($message instanceof AssistantMessage) {
                 if ($answering) {
                     if ($pending !== []) {
+                        self::$refusedUnanswered = true;
+
                         throw PrismException::unreplayableStoredContent();
                     }
 
@@ -1248,12 +1278,16 @@ class MessageMap
             }
 
             if ($pending !== []) {
-                throw PrismException::unreplayableStoredContent();
+                self::$refusedUnanswered = true;
+
+                        throw PrismException::unreplayableStoredContent();
             }
         }
 
         if ($pending !== []) {
-            throw PrismException::unreplayableStoredContent();
+            self::$refusedUnanswered = true;
+
+                        throw PrismException::unreplayableStoredContent();
         }
     }
 

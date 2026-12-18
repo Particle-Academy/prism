@@ -62,6 +62,9 @@ class MessageMap
     /** Whether a stored call no call holds was left unanswered. */
     protected bool $unanswered = false;
 
+    /** Whether the refusal was of a stored call nothing answers. */
+    protected bool $refusedUnanswered = false;
+
     /** Whether results have been mapped since the latest assistant message. */
     protected bool $resultsSince = false;
 
@@ -105,10 +108,36 @@ class MessageMap
 
         // Last, once every other check has passed.
         if ($this->unanswered) {
+            $this->refusedUnanswered = true;
+
             throw PrismException::unreplayableStoredContent();
         }
 
         return $this->mappedMessages;
+    }
+
+    /**
+     * The stored calls of the messages as the caller handed them in, before
+     * any pending call is resolved: a stored call that nothing the caller
+     * gave answers is refused, whatever result the run would add for its
+     * call. Every other refusal is left to the request as it is sent.
+     *
+     * @param  array<int, Message>  $messages
+     *
+     * @throws PrismException `unreplayable_stored_content`
+     */
+    public static function refuseUnansweredAsHandedIn(array $messages): void
+    {
+        $map = null;
+
+        try {
+            $map = new self($messages, []);
+            $map();
+        } catch (PrismException $e) {
+            if ($map instanceof self && $map->refusedUnanswered) {
+                throw $e;
+            }
+        }
     }
 
     /**
