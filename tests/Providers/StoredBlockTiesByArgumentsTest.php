@@ -229,11 +229,11 @@ it('refuses a stored server tool call with no usable id', function (string $type
 
 /*
  * A stored entry whose arguments cannot be read, holding no call, under a
- * call's own id is a second, different record of that id: results with
- * arguments paired by that id contradict it. Only the provider's identical
- * record of a malformed call ties, and replays.
+ * call's own id is a call with malformed arguments: refused as one before
+ * any result is paired with it. Only the provider's identical record of a
+ * malformed call ties, and replays.
  */
-it('refuses results with arguments where an unreadable stored entry holding no call shares their id', function (string $provider): void {
+it('refuses an unreadable stored entry holding no call under a call\'s id before its results are paired', function (string $provider): void {
     $stored = $provider === 'anthropic'
         ? ['content_blocks' => [['type' => 'tool_use', 'id' => 'a', 'name' => 'f', 'input' => '{bad']]]
         : ['output_items' => [['type' => 'function_call', 'id' => 'fc_a', 'call_id' => 'a', 'name' => 'f', 'arguments' => '{bad']]];
@@ -248,7 +248,7 @@ it('refuses results with arguments where an unreadable stored entry holding no c
     ]);
 
     expect($sent)->toBeFalse()
-        ->and($error?->code())->toBe('duplicate_tool_call_id');
+        ->and($error?->code())->toBe('malformed_tool_call_arguments');
 })->with(['anthropic', 'openai']);
 
 /*
@@ -299,11 +299,11 @@ it('sends a lone call\'s result whatever arguments it names', function (string $
 })->with(['anthropic', 'openai']);
 
 /*
- * An unreadable stored entry under a call's id that ties to no call takes no
- * result, so nothing answers it: refused as stored content nothing can be
- * sent for, once the other checks have passed.
+ * An unreadable stored entry under a call's id that ties to no call has
+ * nothing to send in its place: refused as a call with malformed arguments,
+ * even where the call's result is given.
  */
-it('refuses an unreadable stored entry under a call\'s id that nothing answers as unreplayable', function (string $provider): void {
+it('refuses an unreadable stored entry under a call\'s id that ties to no call as malformed', function (string $provider): void {
     $stored = $provider === 'anthropic'
         ? ['content_blocks' => [['type' => 'tool_use', 'id' => 'a', 'name' => 'f', 'input' => '{bad']]]
         : ['output_items' => [['type' => 'function_call', 'id' => 'fc_a', 'call_id' => 'a', 'name' => 'f', 'arguments' => '{bad']]];
@@ -315,5 +315,5 @@ it('refuses an unreadable stored entry under a call\'s id that nothing answers a
     ]);
 
     expect($sent)->toBeFalse()
-        ->and($error?->code())->toBe('unreplayable_stored_content');
+        ->and($error?->code())->toBe('malformed_tool_call_arguments');
 })->with(['anthropic', 'openai']);
