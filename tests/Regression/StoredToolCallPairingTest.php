@@ -302,6 +302,40 @@ describe('Anthropic stored content blocks', function (): void {
         expect(storedPairingCode($e))->toBe('unreplayable_stored_content');
     });
 
+    it('refuses a provider tool result whose type is not written as the provider writes it, sending nothing', function (string $type): void {
+        $sent = storedPairingTransport();
+
+        [$e] = storedPairingSend('anthropic', [
+            new UserMessage('Look it up.'),
+            new AssistantMessage('', [new ToolCall('toolu_1', 'lookup', ['q' => 'a'])], [
+                'provider_tool_calls' => [['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => '{}']],
+                'provider_tool_results' => [['type' => $type, 'tool_use_id' => 'srvtoolu_1', 'content' => []]],
+            ]),
+            new ToolResultMessage([new ToolResult('toolu_1', 'lookup', ['q' => 'a'], 'found')]),
+            new UserMessage('Thanks.'),
+        ]);
+
+        expect($sent)->toHaveCount(0);
+        expect(storedPairingCode($e))->toBe('unreplayable_stored_content');
+    })->with(['Web_search_tool_result', 'WEB_SEARCH_TOOL_RESULT', ' web_search_tool_result', 'web_search_tool_result ', "web_search_tool_result\n", 'web search_tool_result', '_tool_result', 'web_search_Tool_Result']);
+
+    it('sends provider tool results of each server tool type', function (string $type): void {
+        $sent = storedPairingTransport();
+
+        [$e] = storedPairingSend('anthropic', [
+            new UserMessage('Look it up.'),
+            new AssistantMessage('', [new ToolCall('toolu_1', 'lookup', ['q' => 'a'])], [
+                'provider_tool_calls' => [['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => '{}']],
+                'provider_tool_results' => [['type' => $type, 'tool_use_id' => 'srvtoolu_1', 'content' => []]],
+            ]),
+            new ToolResultMessage([new ToolResult('toolu_1', 'lookup', ['q' => 'a'], 'found')]),
+            new UserMessage('Thanks.'),
+        ]);
+
+        expect(storedPairingCode($e))->not->toBe('unreplayable_stored_content');
+        expect($sent)->toHaveCount(1);
+    })->with(['web_search_tool_result', 'web_fetch_tool_result', 'code_execution_tool_result', 'bash_code_execution_tool_result', 'mcp_tool_result']);
+
     it('refuses the same stored history on the stream and structured paths, sending nothing', function (string $entry): void {
         $sent = storedPairingTransport();
 

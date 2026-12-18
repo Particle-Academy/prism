@@ -6,8 +6,13 @@ namespace Tests\Regression;
 
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Streaming\StreamedMessages;
 use Prism\Prism\Tool;
+use Prism\Prism\ValueObjects\Messages\AssistantMessage;
+use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
+use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\ToolResult;
 use Throwable;
 
 /*
@@ -161,3 +166,71 @@ it('replays its own streamed Responses turn when the finished call item leaves o
     expect($error)->toBeNull();
     Http::assertSentCount(2);
 });
+
+/**
+ * A conversation stored as JSON through each message's toArray() and built
+ * back from it, the way a host keeps one.
+ *
+ * @param  array<int, mixed>  $messages
+ * @return array<int, mixed>
+ */
+function storedRoundTripRestore(array $messages): array
+{
+    $stored = json_decode((string) json_encode(array_map(fn (mixed $message): array => $message->toArray(), $messages)), true);
+
+    return array_map(fn (array $message): mixed => match ($message['type']) {
+        'user' => new UserMessage($message['content']),
+        'assistant' => new AssistantMessage(
+            $message['content'],
+            array_map(fn (array $call): ToolCall => new ToolCall($call['id'], $call['name'], $call['arguments'], $call['result_id'], $call['reasoning_id'], $call['reasoning_summary']), $message['tool_calls']),
+            $message['additional_content'],
+        ),
+        'tool_result' => new ToolResultMessage(array_map(
+            fn (array $result): ToolResult => new ToolResult($result['tool_call_id'], $result['tool_name'], $result['args'], $result['result'], $result['tool_call_result_id']),
+            $message['tool_results'],
+        )),
+    }, $stored);
+}
+
+it('re-sends a streamed conversation rebuilt from its events, however the model wrote a number', function (string $provider, string $arguments): void {
+    [$first, $second] = storedRoundTripBodies($provider, $arguments, true);
+    $headers = ['Content-Type' => 'text/event-stream'];
+    Http::fake(['*' => Http::sequence()->push($first, 200, $headers)->push($second, 200, $headers)->push($second, 200, $headers)])->preventStrayRequests();
+
+    $events = iterator_to_array(Prism::text()->using($provider, 'claude-opus-5-5')->withPrompt('Pay.')->withTools([storedRoundTripTool()])->withMaxSteps(3)->asStream(), false);
+    $error = null;
+
+    try {
+        iterator_to_array(Prism::text()->using($provider, 'claude-opus-5-5')
+            ->withMessages([new UserMessage('Pay.'), ...StreamedMessages::fromEvents($events)->all(), new UserMessage('Again.')])
+            ->asStream(), false);
+    } catch (Throwable $e) {
+        $error = $e::class.': '.$e->getMessage();
+    }
+
+    expect($error)->toBeNull();
+    Http::assertSentCount(3);
+})->with(['anthropic', 'openai'])->with('numbers as models write them');
+
+it('re-sends a conversation restored from JSON, however the model wrote a number', function (string $provider, string $entry, string $arguments): void {
+    $stream = $entry === 'stream';
+    $headers = $stream ? ['Content-Type' => 'text/event-stream'] : [];
+    [$first, $second] = storedRoundTripBodies($provider, $arguments, $stream);
+    Http::fake(['*' => Http::sequence()->push($first, 200, $headers)->push($second, 200, $headers)->push($second, 200, $headers)])->preventStrayRequests();
+
+    $request = Prism::text()->using($provider, 'claude-opus-5-5')->withPrompt('Pay.')->withTools([storedRoundTripTool()])->withMaxSteps(3);
+    $messages = $stream
+        ? [new UserMessage('Pay.'), ...StreamedMessages::fromEvents(iterator_to_array($request->asStream(), false))->all()]
+        : $request->asText()->messages->all();
+    $error = null;
+
+    try {
+        $again = Prism::text()->using($provider, 'claude-opus-5-5')->withMessages([...storedRoundTripRestore($messages), new UserMessage('Again.')]);
+        $stream ? iterator_to_array($again->asStream(), false) : $again->asText();
+    } catch (Throwable $e) {
+        $error = $e::class.': '.$e->getMessage();
+    }
+
+    expect($error)->toBeNull();
+    Http::assertSentCount(3);
+})->with(['anthropic', 'openai'])->with(['text', 'stream'])->with('numbers as models write them');
