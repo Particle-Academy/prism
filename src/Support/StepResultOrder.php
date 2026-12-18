@@ -118,7 +118,8 @@ class StepResultOrder
 
         foreach ($messages as $message) {
             if ($message instanceof AssistantMessage) {
-                foreach ($message->toolCalls as $toolCall) {
+                // A stored entry that holds no call counts too.
+                foreach ([...$message->toolCalls, ...self::storedEntries($message, $idOfCall)] as $toolCall) {
                     $id = $idOfCall instanceof Closure ? $idOfCall($toolCall) : $toolCall->id;
 
                     if (isset($seen[$id])) {
@@ -128,6 +129,10 @@ class StepResultOrder
                     $seen[$id] = true;
                 }
             }
+        }
+
+        if ($repeated !== []) {
+            self::assertStoredEntriesAnswered($messages, $idOfCall, $idOfResult, $repeated);
         }
 
         /** @var list<array{calls: ToolCall[], answers: list<int>}> $steps */
@@ -224,6 +229,105 @@ class StepResultOrder
 
         $check($calls, $results);
     }
+
+    /**
+     * The stored client calls of a message (Anthropic `tool_use` blocks,
+     * Responses `function_call` items) under an id no call of the message
+     * has: entries that hold no call, as calls of their stored name and
+     * arguments.
+     *
+     * @param  (Closure(ToolCall): string)|null  $idOfCall
+     * @return list<ToolCall>
+     */
+    protected static function storedEntries(AssistantMessage $message, ?Closure $idOfCall): array
+    {
+        $callIds = array_map(fn (ToolCall $toolCall): string => $idOfCall instanceof Closure ? $idOfCall($toolCall) : $toolCall->id, $message->toolCalls);
+        $entries = [];
+
+        foreach (['content_blocks' => ['tool_use', 'id', 'input'], 'output_items' => ['function_call', 'call_id', 'arguments']] as $key => [$type, $idKey, $argumentsKey]) {
+            $stored = $message->additionalContent[$key] ?? null;
+
+            if (! is_array($stored)) {
+                continue;
+            }
+
+            foreach ($stored as $entry) {
+                if (! is_array($entry)) {
+                    continue;
+                }
+                if (($entry['type'] ?? null) !== $type) {
+                    continue;
+                }
+                $id = $entry[$idKey] ?? null;
+                if (! is_string($id)) {
+                    continue;
+                }
+                if ($id === '') {
+                    continue;
+                }
+                if (in_array($id, $callIds, true)) {
+                    continue;
+                }
+
+                $arguments = $entry[$argumentsKey] ?? null;
+                $arguments = is_string($arguments) ? $arguments : (json_encode($arguments) ?: '');
+                $entries[] = new ToolCall($id, is_string($entry['name'] ?? null) ? $entry['name'] : '', $arguments, $idOfCall instanceof Closure ? $id : null);
+            }
+        }
+
+        return $entries;
+    }
+
+    /**
+     * Where an id repeats in the request, a result a stored entry holding no
+     * call takes is compared with that entry's stored name and arguments.
+     *
+     * @param  array<int, Message>  $messages
+     * @param  (Closure(ToolCall): string)|null  $idOfCall
+     * @param  (Closure(ToolResult, list<ToolCall>): string)|null  $idOfResult
+     * @param  array<array-key, true>  $repeated
+     *
+     * @throws PrismException with code duplicate_tool_call_id
+     */
+    protected static function assertStoredEntriesAnswered(array $messages, ?Closure $idOfCall, ?Closure $idOfResult, array $repeated): void
+    {
+        $entries = [];
+        $results = [];
+        $ids = [];
+        $ofResult = null;
+
+        foreach ([...$messages, null] as $message) {
+            if ($message === null || $message instanceof AssistantMessage) {
+                if ($entries !== []) {
+                    $answered = [];
+                    ToolCallWireIds::assertResultsAnswer($entries, $results, $answered, $idOfCall, $ofResult, $repeated);
+                }
+
+                if (! $message instanceof AssistantMessage) {
+                    continue;
+                }
+
+                $entries = array_values(array_filter(
+                    self::storedEntries($message, $idOfCall),
+                    fn (ToolCall $entry): bool => isset($repeated[$idOfCall instanceof Closure ? $idOfCall($entry) : $entry->id]),
+                ));
+                $ids = array_map(fn (ToolCall $entry): string => $idOfCall instanceof Closure ? $idOfCall($entry) : $entry->id, $entries);
+                $ofResult = $idOfResult instanceof Closure ? fn (ToolResult $toolResult): string => $idOfResult($toolResult, $entries) : null;
+                $results = [];
+
+                continue;
+            }
+
+            if ($message instanceof ToolResultMessage && $entries !== []) {
+                foreach ($message->toolResults as $toolResult) {
+                    if (in_array($ofResult instanceof Closure ? $ofResult($toolResult) : $toolResult->toolCallId, $ids, true)) {
+                        $results[] = $toolResult;
+                    }
+                }
+            }
+        }
+    }
+
     /**
      * Refuses a call or result whose own id is empty, with
      * `invalid_tool_call_id`, on a provider that answers a call by its id.
