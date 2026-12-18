@@ -199,7 +199,7 @@ class MessageMap
         try {
             self::mapWithDerivedMarks($messages);
         } catch (PrismException $e) {
-            if (self::$refusedUnanswered) {
+            if (self::wasRefusedUnanswered()) {
                 throw $e;
             }
         } finally {
@@ -271,6 +271,12 @@ class MessageMap
                 }
             }
         }
+    }
+
+    /** Whether the latest mapping refused a stored call nothing answers. */
+    protected static function wasRefusedUnanswered(): bool
+    {
+        return self::$refusedUnanswered;
     }
 
     /** Whether mapping met an unreadable stored tool_use under a call's id that holds no call. */
@@ -1280,14 +1286,14 @@ class MessageMap
             if ($pending !== []) {
                 self::$refusedUnanswered = true;
 
-                        throw PrismException::unreplayableStoredContent();
+                throw PrismException::unreplayableStoredContent();
             }
         }
 
         if ($pending !== []) {
             self::$refusedUnanswered = true;
 
-                        throw PrismException::unreplayableStoredContent();
+            throw PrismException::unreplayableStoredContent();
         }
     }
 
