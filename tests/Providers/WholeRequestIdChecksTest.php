@@ -154,3 +154,45 @@ it('compares a result with a call of unreadable arguments only where the result 
     'no arguments' => [[], null],
     'arguments' => [['q' => 'z'], 'duplicate_tool_call_id'],
 ]);
+
+/*
+ * A stored block or item that holds no call counts where an id repeats, by
+ * its id (on Responses, its call_id), and a result it takes is compared with
+ * its stored name and arguments.
+ */
+it('compares results wherever a stored entry holding no call repeats an id', function (string $case): void {
+    $stored = ['content_blocks' => [['type' => 'tool_use', 'id' => 'c1', 'name' => 'p', 'input' => ['q' => 'a']]]];
+    $item = ['output_items' => [['type' => 'function_call', 'id' => 'fc_s', 'call_id' => 'call_x', 'name' => 'p', 'arguments' => '{"q":"a"}']]];
+
+    $messages = match ($case) {
+        'S1 later step states the stored arguments' => ['anthropic', [
+            new UserMessage('go'), new AssistantMessage('', [], $stored), new ToolResultMessage([new ToolResult('c1', 'p', [], 'x')]),
+            new AssistantMessage('', [new ToolCall('c1', 'p', ['q' => 'b'])]), new ToolResultMessage([new ToolResult('c1', 'p', ['q' => 'a'], 'y')]), new UserMessage('z'),
+        ]],
+        'S1c stored entry\'s result states the later call\'s arguments' => ['anthropic', [
+            new UserMessage('go'), new AssistantMessage('', [], $stored), new ToolResultMessage([new ToolResult('c1', 'p', ['q' => 'b'], 'x')]),
+            new AssistantMessage('', [new ToolCall('c1', 'p', ['q' => 'b'])]), new ToolResultMessage([new ToolResult('c1', 'p', [], 'y')]), new UserMessage('z'),
+        ]],
+        'R10 stored item, later call under its call_id' => ['openai-responses', [
+            new UserMessage('go'), new AssistantMessage('', [], $item), new ToolResultMessage([new ToolResult('fc_s', 'p', [], 'x', 'call_x')]),
+            new AssistantMessage('', [new ToolCall('fc_2', 'p', ['q' => 'b'], 'call_x')]), new ToolResultMessage([new ToolResult('fc_2', 'p', ['q' => 'a'], 'y', 'call_x')]), new UserMessage('z'),
+        ]],
+    };
+
+    expect(wholeRequestSend(...$messages))->toBe(['duplicate_tool_call_id', 0]);
+})->with([
+    'S1 later step states the stored arguments',
+    'S1c stored entry\'s result states the later call\'s arguments',
+    'R10 stored item, later call under its call_id',
+]);
+
+it('sends results stating their own entry\'s arguments where a stored entry repeats an id', function (): void {
+    expect(wholeRequestSend('anthropic', [
+        new UserMessage('go'),
+        new AssistantMessage('', [], ['content_blocks' => [['type' => 'tool_use', 'id' => 'c1', 'name' => 'p', 'input' => ['q' => 'a']]]]),
+        new ToolResultMessage([new ToolResult('c1', 'p', ['q' => 'a'], 'x')]),
+        new AssistantMessage('', [new ToolCall('c1', 'p', ['q' => 'b'])]),
+        new ToolResultMessage([new ToolResult('c1', 'p', ['q' => 'b'], 'y')]),
+        new UserMessage('z'),
+    ]))->toBe(['uncoded', 1]);
+});

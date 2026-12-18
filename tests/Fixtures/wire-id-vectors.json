@@ -1972,7 +1972,7 @@
     }
   },
   "core": {
-    "note": "Core only, not the harness view: the request body core builds from messages, stored provider items replayed (output_items for OpenAI Responses, content_blocks for Anthropic). A user message is role and content. provider is openai-responses, openai-chat, mistral or anthropic. A tool call has id, name, arguments, call_id for a Responses call, and reasoning_id when it has one; a result names its call by id, carries name when it has one, carries call_id when it has one, arguments are the arguments it was run with (absent when the result carries none), and content is its text. expected.items is the Responses input list sent, expected.messages the Anthropic messages sent, expected.refused the typed refusal. The rule and the USED set are as above, and: calls that share an id pair with their results in the order of the MESSAGE, whatever order the body groups them in, never by arguments or name, and a result whose name or arguments contradict the call it pairs with in that order is refused with duplicate_tool_call_id, and an absent value, or arguments of {}, contradicts nothing; a stored item or block goes with its own call, by id and arguments, never by name and never by position, and is sent as stored; a stored item or block with no call on its message is renamed as a call is; a server_tool_use id joins USED and is renamed as a call is, its result block's tool_use_id with it; a stored item keeps the id the provider gave it, and an appended call takes the next free id; a call missing from the stored items, or from the stored content_blocks, is appended after them and renamed when its id is already in USED, never dropped; an appended call whose arguments are unusable (arguments given as a string that is not a JSON object) is refused with malformed_tool_call_arguments, answered or not; on Responses a result pairs with its call by call_id, not by item id, and an item id of \"\" is no item id, so the call is sent with no id key; a stored Anthropic tool_use or tool_result block with no id is refused with invalid_tool_call_id, as an empty id is, and other block types are sent as stored; a result naming a call of its message under another call_id is refused with unresolved_tool_result, and a call or result with no id with invalid_tool_call_id, an empty id being no id, before anything is sent; a result naming no call is sent under its call_id, else its own id; an item id equal to its call_id stays equal. Result order: Scope: one step (one assistant message's calls). A step whose call ids are all distinct is never reordered. Group results and calls by (id, STORED tool name): - A result whose id has exactly one call in the step goes to that call (name not needed). - Where an id repeats, a result goes to the calls with the same id AND the same stored tool name; within one (id, name) group, results fill those calls in ROW ORDER. - A result is UNPLACEABLE only if: it has no name while its id repeats; its id has no call in the step; or its (id, name) group has more results than calls. - If ANY result is unplaceable, the WHOLE step keeps row order. - Stable. Args are NEVER used to place. Names are the names AS STORED on the result rows. Then pair strictly in order and refuse any contradiction (name mismatch; contradicting args, where absent/{} make no claim; count mismatch; late result) with duplicate_tool_call_id. A step is one assistant message with calls and every tool-result message that answers it, up to the next assistant message with calls; its results are placed together across all of those messages, then given back to the messages in the places they held, each message keeping its number of results. A result that names no call of its own step pairs with no call of a later step either: it is sent under its call_id, else its own id, which joins USED, so a later call whose item id equals it is renamed. Stored result blocks pair only with a call block of their own kind: a *_tool_result block with a server_tool_use or mcp_tool_use block, a tool_result with a tool_use; a result block whose id names only a call block of the other kind is refused with duplicate_tool_call_id. A stored item or block that holds no call takes no result when it shares its id (or, on Responses, its call_id) with a call of its message: a result beyond the call's own is refused with duplicate_tool_call_id. The contradiction check covers the whole request: wherever a call's id repeats anywhere in the request, in another step as well as in its own, a result whose name or arguments contradict the call it pairs with is refused with duplicate_tool_call_id; only an id that appears once in the whole request leaves its result's arguments uncompared.",
+    "note": "Core only, not the harness view: the request body core builds from messages, stored provider items replayed (output_items for OpenAI Responses, content_blocks for Anthropic). A user message is role and content. provider is openai-responses, openai-chat, mistral or anthropic. A tool call has id, name, arguments, call_id for a Responses call, and reasoning_id when it has one; a result names its call by id, carries name when it has one, carries call_id when it has one, arguments are the arguments it was run with (absent when the result carries none), and content is its text. expected.items is the Responses input list sent, expected.messages the Anthropic messages sent, expected.refused the typed refusal. The rule and the USED set are as above, and: calls that share an id pair with their results in the order of the MESSAGE, whatever order the body groups them in, never by arguments or name, and a result whose name or arguments contradict the call it pairs with in that order is refused with duplicate_tool_call_id, and an absent value, or arguments of {}, contradicts nothing; a stored item or block goes with its own call, by id and arguments, never by name and never by position, and is sent as stored; a stored item or block with no call on its message is renamed as a call is; a server_tool_use id joins USED and is renamed as a call is, its result block's tool_use_id with it; a stored item keeps the id the provider gave it, and an appended call takes the next free id; a call missing from the stored items, or from the stored content_blocks, is appended after them and renamed when its id is already in USED, never dropped; an appended call whose arguments are unusable (arguments given as a string that is not a JSON object) is refused with malformed_tool_call_arguments, answered or not; on Responses a result pairs with its call by call_id, not by item id, and an item id of \"\" is no item id, so the call is sent with no id key; a stored Anthropic tool_use or tool_result block with no id is refused with invalid_tool_call_id, as an empty id is, and other block types are sent as stored; a result naming a call of its message under another call_id is refused with unresolved_tool_result, and a call or result with no id with invalid_tool_call_id, an empty id being no id, before anything is sent; a result naming no call is sent under its call_id, else its own id; an item id equal to its call_id stays equal. Result order: Scope: one step (one assistant message's calls). A step whose call ids are all distinct is never reordered. Group results and calls by (id, STORED tool name): - A result whose id has exactly one call in the step goes to that call (name not needed). - Where an id repeats, a result goes to the calls with the same id AND the same stored tool name; within one (id, name) group, results fill those calls in ROW ORDER. - A result is UNPLACEABLE only if: it has no name while its id repeats; its id has no call in the step; or its (id, name) group has more results than calls. - If ANY result is unplaceable, the WHOLE step keeps row order. - Stable. Args are NEVER used to place. Names are the names AS STORED on the result rows. Then pair strictly in order and refuse any contradiction (name mismatch; contradicting args, where absent/{} make no claim; count mismatch; late result) with duplicate_tool_call_id. A step is one assistant message with calls and every tool-result message that answers it, up to the next assistant message with calls; its results are placed together across all of those messages, then given back to the messages in the places they held, each message keeping its number of results. A result that names no call of its own step pairs with no call of a later step either: it is sent under its call_id, else its own id, which joins USED, so a later call whose item id equals it is renamed. Stored result blocks pair only with a call block of their own kind: a *_tool_result block with a server_tool_use or mcp_tool_use block, a tool_result with a tool_use; a result block whose id names only a call block of the other kind is refused with duplicate_tool_call_id. A stored item or block that holds no call takes no result when it shares its id (or, on Responses, its call_id) with a call of its message: a result beyond the call's own is refused with duplicate_tool_call_id. The contradiction check covers the whole request: wherever a call's id repeats anywhere in the request, in another step as well as in its own, a result whose name or arguments contradict the call it pairs with is refused with duplicate_tool_call_id; only an id that appears once in the whole request leaves its result's arguments uncompared. Replayed content that holds no call counts as well: a stored block or item holding no call counts by its id (and, on Responses, its call_id) when finding the ids that repeat, and a result it takes is compared with its stored name and arguments.",
     "vectors": [
       {
         "id": "core-same-call-id-in-message-order",
@@ -5652,6 +5652,213 @@
                   "q": "a"
                 },
                 "content": "ok a again"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "again"
+          }
+        ],
+        "expected": {
+          "refused": "duplicate_tool_call_id"
+        }
+      },
+      {
+        "id": "core-stored-block-without-call-repeats-id-contradiction-later-step",
+        "title": "a stored tool_use block holding no call shares its id with a later step's call, and that step's result states the stored block's arguments: refused, nothing sent",
+        "provider": "anthropic",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [],
+            "content_blocks": [
+              {
+                "type": "tool_use",
+                "id": "c1",
+                "name": "probe",
+                "input": {
+                  "q": "a"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "c1",
+                "name": "probe",
+                "arguments": {},
+                "content": "ok a"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "probe",
+                "arguments": {
+                  "q": "b"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "c1",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok b"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "again"
+          }
+        ],
+        "expected": {
+          "refused": "duplicate_tool_call_id"
+        }
+      },
+      {
+        "id": "core-stored-block-without-call-repeats-id-contradiction-own-step",
+        "title": "a stored tool_use block holding no call shares its id with a later step's call, and the stored block's own result states the later call's arguments: refused, nothing sent",
+        "provider": "anthropic",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [],
+            "content_blocks": [
+              {
+                "type": "tool_use",
+                "id": "c1",
+                "name": "probe",
+                "input": {
+                  "q": "a"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "c1",
+                "name": "probe",
+                "arguments": {
+                  "q": "b"
+                },
+                "content": "ok a"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "c1",
+                "name": "probe",
+                "arguments": {
+                  "q": "b"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "c1",
+                "name": "probe",
+                "arguments": {},
+                "content": "ok b"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "again"
+          }
+        ],
+        "expected": {
+          "refused": "duplicate_tool_call_id"
+        }
+      },
+      {
+        "id": "core-stored-item-without-call-repeats-call-id-contradiction",
+        "title": "a stored function_call item holding no call shares its call_id with a later step's call, and that step's result states the stored item's arguments: refused, nothing sent",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [],
+            "output_items": [
+              {
+                "type": "function_call",
+                "id": "fc_s",
+                "call_id": "call_x",
+                "name": "probe",
+                "arguments": "{\"q\":\"a\"}",
+                "status": "completed"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_s",
+                "name": "probe",
+                "arguments": {},
+                "call_id": "call_x",
+                "content": "ok a"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "fc_2",
+                "name": "probe",
+                "arguments": {
+                  "q": "b"
+                },
+                "call_id": "call_x"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_2",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                },
+                "call_id": "call_x",
+                "content": "ok b"
               }
             ]
           },
