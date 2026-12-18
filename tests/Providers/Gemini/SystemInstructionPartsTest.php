@@ -102,6 +102,6 @@ it('keys the Vertex stable prefix as before with one system prompt', function ()
     $prefix = '{"contents":[{"role":"user","parts":[{"text":"The manual"}]},{"role":"model","parts":[{"text":"Understood."}]}]}';
 
     expect(json_encode((new MessageMap(array_slice($messages, 0, 2), []))(), JSON_THROW_ON_ERROR))->toBe($prefix)
-        ->and(Http::recorded(fn ($request): bool => str_contains($request->url(), 'cachedContents')))->toHaveCount(1)
+        ->and(Http::recorded(fn ($request): bool => str_contains((string) $request->url(), 'cachedContents')))->toHaveCount(1)
         ->and(Http::recorded(fn ($request): bool => ($request->data()['cachedContent'] ?? null) === 'projects/test-project/locations/us-central1/cachedContents/123'))->toHaveCount(2);
 });

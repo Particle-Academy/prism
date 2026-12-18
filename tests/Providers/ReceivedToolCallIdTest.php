@@ -10,6 +10,7 @@ use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Tool;
+use Prism\Prism\ValueObjects\ToolCall;
 
 /*
 |--------------------------------------------------------------------------
@@ -160,7 +161,7 @@ it('gives each of two calls received without ids its own id', function (): void 
     $tool = (new Tool)->as('probe')->for('probe')->withStringParameter('q', 'q')->using(fn (string $q): string => 'ran');
 
     $response = Prism::text()->using('groq', 'm')->withPrompt('p')->withTools([$tool])->withMaxSteps(3)->asText();
-    $ids = array_map(fn ($call): string => $call->id, $response->steps[0]->toolCalls);
+    $ids = array_map(fn (ToolCall $call): string => $call->id, $response->steps[0]->toolCalls);
 
     expect($ids)->toHaveCount(2)
         ->and($ids[0])->not->toBe($ids[1]);
@@ -272,7 +273,7 @@ it('gives parallel Responses calls received without item ids distinct ids', func
     $tool = (new Tool)->as('probe')->for('probe')->withStringParameter('q', 'q')->using(fn (string $q): string => 'ran '.$q);
     $response = Prism::text()->using('openai', 'm')->withPrompt('p')->withTools([$tool])->withMaxSteps(3)->asText();
 
-    $ids = array_map(fn ($toolCall): string => $toolCall->id, $response->steps[0]->toolCalls);
+    $ids = array_map(fn (ToolCall $toolCall): string => $toolCall->id, $response->steps[0]->toolCalls);
 
     expect($ids)->toHaveCount(2)
         ->and($ids[0])->toMatch('/\Aopenai_[0-9A-Z]{26}\z/')

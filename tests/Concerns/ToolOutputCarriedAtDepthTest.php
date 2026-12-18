@@ -118,7 +118,7 @@ it('fails only the call whose output holds an unsendable value at depth', functi
     expect($sent)->toBe(['t1' => CARRIED_UNSENDABLE, 't2' => 'plain ok']);
 })->with([
     'a closure' => [fn (): callable => fn (): int => 1],
-    'an object with a protected property' => [fn (): object => carriedHidden()],
+    'an object with a protected property' => [carriedHidden(...)],
     'an ArrayObject' => [fn (): object => new ArrayObject(['a' => 1])],
     'a plain object holding a closure' => [function (): stdClass {
         $object = new stdClass;
