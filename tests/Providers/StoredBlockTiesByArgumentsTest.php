@@ -297,3 +297,23 @@ it('sends a lone call\'s result whatever arguments it names', function (string $
     expect($sent)->toBeTrue()
         ->and($error?->code())->toBeNull();
 })->with(['anthropic', 'openai']);
+
+/*
+ * An unreadable stored entry under a call's id that ties to no call takes no
+ * result, so nothing answers it: refused as stored content nothing can be
+ * sent for, once the other checks have passed.
+ */
+it('refuses an unreadable stored entry under a call\'s id that nothing answers as unreplayable', function (string $provider): void {
+    $stored = $provider === 'anthropic'
+        ? ['content_blocks' => [['type' => 'tool_use', 'id' => 'a', 'name' => 'f', 'input' => '{bad']]]
+        : ['output_items' => [['type' => 'function_call', 'id' => 'fc_a', 'call_id' => 'a', 'name' => 'f', 'arguments' => '{bad']]];
+
+    [$sent, $error] = tieSend($provider, [
+        new UserMessage('go'),
+        new AssistantMessage('', [new ToolCall('a', 'f', ['q' => '1'], $provider === 'openai' ? 'a' : null)], $stored),
+        new ToolResultMessage([new ToolResult('a', 'f', ['q' => '1'], 'one', $provider === 'openai' ? 'a' : null)]),
+    ]);
+
+    expect($sent)->toBeFalse()
+        ->and($error?->code())->toBe('unreplayable_stored_content');
+})->with(['anthropic', 'openai']);
