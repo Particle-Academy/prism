@@ -1,0 +1,244 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Regression;
+
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Facades\Prism;
+use Prism\Prism\ValueObjects\Messages\AssistantMessage;
+use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
+use Prism\Prism\ValueObjects\Messages\UserMessage;
+use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\ToolResult;
+use Random\Engine\Mt19937;
+use Random\Randomizer;
+use Throwable;
+
+/*
+ * Random stored histories, entered through Prism::text() over a fake
+ * transport. The generator knows whether it altered a stored call so that it
+ * no longer is a call of its turn; the oracle reads only the wire:
+ *
+ * - altered: no request reaches the transport, and the refusal carries
+ *   `unreplayable_stored_content`;
+ * - not altered: exactly one request is sent;
+ * - whenever a request is sent, every tool call on it is one a real call of
+ *   the history made (same id and tool name), and each appears once.
+ *
+ * Inputs are drawn with Randomizer::getInt() only, so the run is the same on
+ * every supported PHP version.
+ */
+
+beforeEach(function (): void {
+    config()->set('prism.providers.anthropic.api_key', 'fake-key');
+    config()->set('prism.providers.openai.api_key', 'fake-key');
+});
+
+const STORED_PAIRING_NAMES = ['lookup', 'search', 'fetch'];
+
+/**
+ * @param  array<int, mixed>  $list
+ */
+function storedPairingPick(Randomizer $random, array $list): mixed
+{
+    return $list[$random->getInt(0, count($list) - 1)];
+}
+
+/**
+ * @param  array<int, mixed>  $list
+ * @return array<int, mixed>
+ */
+function storedPairingShuffle(Randomizer $random, array $list): array
+{
+    for ($i = count($list) - 1; $i > 0; $i--) {
+        $j = $random->getInt(0, $i);
+        [$list[$i], $list[$j]] = [$list[$j], $list[$i]];
+    }
+
+    return $list;
+}
+
+/**
+ * One random history for a provider, and whether a stored call in it was
+ * altered so it is no call of its turn.
+ *
+ * @return array{messages: array<int, mixed>, altered: bool, calls: array<int, array{0: string, 1: string}>}
+ */
+function storedPairingHistory(Randomizer $random, string $provider): array
+{
+    $anthropic = $provider === 'anthropic';
+    $messages = [new UserMessage('Start.')];
+    $realCalls = [];
+    $altered = false;
+    $fresh = 0;
+
+    $turns = $random->getInt(1, 3);
+
+    for ($t = 0; $t < $turns; $t++) {
+        $toolCalls = [];
+        $stored = [];
+        $results = [];
+
+        for ($i = 0, $k = $random->getInt(1, 3); $i < $k; $i++) {
+            $name = storedPairingPick($random, STORED_PAIRING_NAMES);
+            $arguments = ['n' => $random->getInt(0, 9)];
+
+            if ($anthropic) {
+                $id = "toolu_{$t}_{$i}";
+                $toolCalls[] = new ToolCall($id, $name, $arguments);
+                $stored[] = ['type' => 'tool_use', 'id' => $id, 'name' => $name, 'input' => $arguments];
+                $results[] = new ToolResult($id, $name, $arguments, 'ok');
+                $realCalls[] = [$id, $name];
+            } else {
+                $id = "fc_{$t}_{$i}";
+                $callId = "call_{$t}_{$i}";
+                $json = (string) json_encode($arguments);
+                $toolCalls[] = new ToolCall($id, $name, $json, $callId);
+                $item = ['type' => 'function_call', 'id' => $id, 'call_id' => $callId, 'name' => $name, 'arguments' => $json];
+
+                // A streamed item may be kept without an item id.
+                if ($random->getInt(0, 3) === 0) {
+                    unset($item['id']);
+                }
+
+                $stored[] = $item;
+                $results[] = new ToolResult($id, $name, $arguments, 'ok', $callId);
+                $realCalls[] = [$callId, $name];
+            }
+        }
+
+        // Alterations, each of which leaves a stored call that is no call of the turn.
+        if ($random->getInt(0, 1) === 1) {
+            $altered = true;
+            $target = $random->getInt(0, count($stored) - 1);
+
+            switch ($random->getInt(0, 3)) {
+                case 0: // another tool name under the call's own id
+                    $original = $stored[$target]['name'];
+                    $others = array_values(array_filter([...STORED_PAIRING_NAMES, 'other_tool'], fn (string $n): bool => $n !== $original));
+                    $stored[$target]['name'] = storedPairingPick($random, $others);
+                    break;
+                case 1: // an id no call has (for Responses, the call_id; the item id is kept)
+                    $stored[$target][$anthropic ? 'id' : 'call_id'] = ($anthropic ? 'toolu_x' : 'call_x').$fresh++;
+                    break;
+                case 2: // a stored call beside the turn's calls that none of them made
+                    $stored[] = $anthropic
+                        ? ['type' => 'tool_use', 'id' => 'toolu_x'.$fresh++, 'name' => storedPairingPick($random, STORED_PAIRING_NAMES), 'input' => []]
+                        : ['type' => 'function_call', 'id' => 'fc_x'.$fresh, 'call_id' => 'call_x'.$fresh++, 'name' => storedPairingPick($random, STORED_PAIRING_NAMES), 'arguments' => '{}'];
+                    break;
+                default: // a second copy of a stored call
+                    $stored[] = $stored[$target];
+            }
+        }
+
+        $stored = storedPairingShuffle($random, $stored);
+
+        if ($random->getInt(0, 1) === 1) {
+            array_unshift($stored, $anthropic
+                ? ['type' => 'text', 'text' => 'Working.']
+                : ['type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => 'Working.']]]);
+        }
+
+        $messages[] = new AssistantMessage('', $toolCalls, [$anthropic ? 'content_blocks' : 'output_items' => $stored]);
+        $messages[] = new ToolResultMessage($results);
+    }
+
+    $messages[] = new UserMessage('Go on.');
+
+    return ['messages' => $messages, 'altered' => $altered, 'calls' => $realCalls];
+}
+
+/**
+ * The tool calls on one request body, as [id, name] (Responses: [call_id, name]).
+ *
+ * @param  array<string, mixed>  $body
+ * @return array<int, array{0: mixed, 1: mixed}>
+ */
+function storedPairingWireCalls(string $provider, array $body): array
+{
+    $calls = [];
+
+    if ($provider === 'anthropic') {
+        foreach ($body['messages'] ?? [] as $message) {
+            foreach (is_array($message['content'] ?? null) ? $message['content'] : [] as $block) {
+                if (($block['type'] ?? null) === 'tool_use') {
+                    $calls[] = [$block['id'] ?? null, $block['name'] ?? null];
+                }
+            }
+        }
+
+        return $calls;
+    }
+
+    foreach ($body['input'] ?? [] as $item) {
+        if (($item['type'] ?? null) === 'function_call') {
+            $calls[] = [$item['call_id'] ?? null, $item['name'] ?? null];
+        }
+    }
+
+    return $calls;
+}
+
+it('sends no request for a stored history holding a call no real call made, and only real calls otherwise', function (int $seed): void {
+    $random = new Randomizer(new Mt19937($seed));
+    $sent = new \ArrayObject;
+    $fixtures = __DIR__.'/../Fixtures';
+
+    Http::fake(function (Request $request) use ($sent, $fixtures) {
+        $sent[] = json_decode((string) $request->body(), true);
+
+        return Http::response((string) file_get_contents(
+            str_contains($request->url(), 'v1/messages')
+                ? "{$fixtures}/anthropic/generate-text-with-a-prompt-1.json"
+                : "{$fixtures}/openai/generate-text-with-a-prompt-1.json"
+        ));
+    })->preventStrayRequests();
+
+    $seen = ['altered' => 0, 'sent' => 0];
+
+    for ($case = 0; $case < 60; $case++) {
+        $provider = $random->getInt(0, 1) === 0 ? 'anthropic' : 'openai';
+        $history = storedPairingHistory($random, $provider);
+        $sent->exchangeArray([]);
+        $error = null;
+
+        try {
+            Prism::text()
+                ->using($provider, $provider === 'anthropic' ? 'claude-opus-5-5' : 'gpt-6.1-sol')
+                ->withMessages($history['messages'])
+                ->asText();
+        } catch (Throwable $e) {
+            $error = $e;
+        }
+
+        $label = "seed {$seed} case {$case} ({$provider})";
+
+        foreach ($sent as $body) {
+            $wire = storedPairingWireCalls($provider, $body);
+
+            foreach ($wire as $call) {
+                expect(in_array($call, $history['calls'], true))->toBeTrue("{$label}: a call on the wire that no real call made");
+            }
+
+            expect(count(array_unique(array_map(serialize(...), $wire))))->toBe(count($wire), "{$label}: one call sent twice");
+        }
+
+        if ($history['altered']) {
+            $seen['altered']++;
+            expect($sent)->toHaveCount(0, "{$label}: a request was sent for an altered history");
+            expect($error)->toBeInstanceOf(PrismException::class, "{$label}: not refused");
+            expect($error instanceof PrismException && method_exists($error, 'code') ? $error->code() : null)
+                ->toBe('unreplayable_stored_content', "{$label}: refused with another code");
+        } else {
+            $seen['sent']++;
+            expect($error)->toBeNull("{$label}: an unaltered history was refused: ".($error?->getMessage() ?? ''));
+            expect($sent)->toHaveCount(1, "{$label}: an unaltered history was not sent");
+        }
+    }
+
+    // Both outcomes must be exercised, or the property says nothing.
+    expect($seen['altered'])->toBeGreaterThan(0)->and($seen['sent'])->toBeGreaterThan(0);
+})->with([1, 7, 42, 2026, 12345]);
