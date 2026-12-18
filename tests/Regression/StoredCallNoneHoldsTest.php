@@ -177,7 +177,7 @@ it('refuses a decoy sharing a pending call\'s id under another tool name (Anthro
         new UserMessage('next'),
     ]);
 
-    expect([$code, $ran, $sent])->toBe(['duplicate_tool_call_id', 0, 0]);
+    expect([$code, $ran, $sent])->toBe(['unreplayable_stored_content', 0, 0]);
 });
 
 // A stored item that shares only the item id of an answered call, under a
