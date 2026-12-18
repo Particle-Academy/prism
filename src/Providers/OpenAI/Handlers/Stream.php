@@ -608,11 +608,9 @@ class Stream
             $index = (int) data_get($data, 'output_index', count($this->state->toolCalls()));
             $existing = $this->state->toolCalls()[$index] ?? [];
             $providerId = ToolCallId::remember($existing['provider_id'] ?? null, data_get($data, 'item.id'));
-            $callId = data_get($data, 'item.call_id');
-            if (! is_string($callId) || $callId === '') {
-                throw (new PrismException(sprintf('OpenAI function call at output index %d requires a non-empty provider call_id.', $index)))
-                    ->withStreamFailureUsage($this->streamFailureUsage());
-            }
+            // A call_id the provider did not send is given when received,
+            // as for a call id on every other provider.
+            $callId = $existing['call_id'] ?? ToolCallId::resolve(ToolCallId::remember(null, data_get($data, 'item.call_id')), 'openai');
 
             $toolCall = [
                 'id' => ToolCallId::resolve($existing['id'] ?? $providerId, 'openai'),

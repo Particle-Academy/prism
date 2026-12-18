@@ -36,6 +36,7 @@ use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallDeltaEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
+use Prism\Prism\Streaming\ToolCallId;
 use Prism\Prism\Support\Json;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Citation;
@@ -246,7 +247,7 @@ class Stream
             }
 
             $toolCalls[] = new ToolCall(
-                id: $block['id'] ?? EventID::generate(),
+                id: ToolCallId::resolve($block['id'] ?? null, 'anthropic', null, '/\A[a-zA-Z0-9_-]+\z/D'),
                 name: $block['name'] ?? 'unknown',
                 arguments: $this->normalizeToolInput($this->state->toolCalls()[$index]['input'] ?? ''),
             );
@@ -347,6 +348,17 @@ class Stream
         );
         // Stored as the event sent it, empty objects kept, to be replayed.
         $replayed = $this->replayedFromEvent('content_block');
+
+        // A tool_use block received without an id is given one now, stored
+        // with it and run, answered and replayed under it.
+        if (($contentBlock['type'] ?? null) === 'tool_use' && ($contentBlock['id'] ?? '') === '') {
+            $contentBlock['id'] = ToolCallId::resolve(null, 'anthropic', null, '/\A[a-zA-Z0-9_-]+\z/D');
+
+            if (is_array($replayed)) {
+                $replayed['id'] = $contentBlock['id'];
+            }
+        }
+
         $this->state->startContentBlock($event['index'] ?? 0, is_array($replayed) ? $replayed : $contentBlock);
 
         return match ($this->state->currentBlockType()) {
@@ -655,7 +667,7 @@ class Stream
     {
         if ($this->state->currentBlockIndex() !== null) {
             $this->state->addToolCall($this->state->currentBlockIndex(), [
-                'id' => $contentBlock['id'] ?? EventID::generate(),
+                'id' => ToolCallId::resolve($contentBlock['id'] ?? null, 'anthropic', null, '/\A[a-zA-Z0-9_-]+\z/D'),
                 'name' => $contentBlock['name'] ?? 'unknown',
                 'input' => '',
             ]);

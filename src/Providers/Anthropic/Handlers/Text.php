@@ -139,7 +139,7 @@ class Text
      */
     protected function addStep(array $toolResults = [], array $toolApprovalRequests = []): void
     {
-        $data = $this->httpResponse->json();
+        $data = $this->reply();
 
         $this->responseBuilder->addStep(new Step(
             text: $this->tempResponse->text,
@@ -159,7 +159,7 @@ class Text
 
     protected function prepareTempResponse(): void
     {
-        $data = $this->httpResponse->json();
+        $data = $this->reply();
 
         $this->tempResponse = new Response(
             steps: new Collection,

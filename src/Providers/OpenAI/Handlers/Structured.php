@@ -63,7 +63,7 @@ class Structured
 
         $this->validateResponse($response);
 
-        $data = $response->json();
+        $data = OutputItems::withReceivedIds($response->json());
 
         /** @var array<array-key, mixed> $output */
         $output = data_get($data, 'output', []);

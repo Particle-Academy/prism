@@ -15,6 +15,8 @@ use Prism\Prism\Providers\OpenAI\Concerns\ValidatesResponse;
 use Prism\Prism\Providers\OpenAI\Maps\ChatCompletionsFinishReasonMap;
 use Prism\Prism\Providers\OpenAI\Maps\ChatCompletionsUsageMap;
 use Prism\Prism\Providers\OpenAI\Maps\RequestPayloadMap;
+use Prism\Prism\Streaming\ToolCallId;
+use Prism\Prism\Support\ReceivedToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\Text\ResponseBuilder;
@@ -44,7 +46,7 @@ class Text
 
         $this->validateResponse($response);
 
-        $data = $response->json();
+        $data = ReceivedToolCallIds::fill($response, $response->json(), 'choices.0.message.tool_calls', 'openai');
 
         $refusal = data_get($data, 'choices.0.message.refusal');
         if (is_string($refusal) && $refusal !== '') {
@@ -147,7 +149,7 @@ class Text
     protected function mapToolCalls(array $toolCalls): array
     {
         return array_map(fn (array $toolCall): ToolCall => new ToolCall(
-            id: data_get($toolCall, 'id'),
+            id: ToolCallId::resolve(data_get($toolCall, 'id'), 'openai'),
             name: data_get($toolCall, 'function.name'),
             arguments: data_get($toolCall, 'function.arguments'),
         ), $toolCalls);

@@ -13,6 +13,7 @@ use Prism\Prism\Providers\Requesty\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\Requesty\Concerns\ValidatesResponses;
 use Prism\Prism\Providers\Requesty\Maps\MessageMap;
 use Prism\Prism\Providers\Requesty\Maps\ToolCallMap;
+use Prism\Prism\Support\ReceivedToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\Text\ResponseBuilder;
@@ -111,7 +112,7 @@ class Text
             ], $this->buildRequestOptions($request))
         );
 
-        return $response->json() ?? [];
+        return ReceivedToolCallIds::fill($response, $response->json() ?? [], 'choices.0.message.tool_calls', 'requesty');
     }
 
     /**

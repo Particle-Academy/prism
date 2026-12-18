@@ -56,7 +56,7 @@ class Structured
 
         $this->sendRequest();
 
-        $data = $this->httpResponse->json();
+        $data = $this->reply();
 
         $tempResponse = $this->buildTempResponse();
 
@@ -274,7 +274,7 @@ class Structured
      */
     protected function addStep(array $toolCalls, Response $tempResponse, array $toolResults = [], array $toolApprovalRequests = []): void
     {
-        $data = $this->httpResponse->json();
+        $data = $this->reply();
         $isStructuredStep = $this->determineIfStructuredStep($toolCalls, $toolResults);
 
         $this->responseBuilder->addStep(new Step(
@@ -336,7 +336,7 @@ class Structured
 
     protected function buildTempResponse(): Response
     {
-        $data = $this->httpResponse->json();
+        $data = $this->reply();
 
         $baseResponse = new Response(
             steps: new Collection,

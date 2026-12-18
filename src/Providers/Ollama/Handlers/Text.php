@@ -12,6 +12,8 @@ use Prism\Prism\Providers\Ollama\Concerns\MapsUsage;
 use Prism\Prism\Providers\Ollama\Concerns\ValidatesResponse;
 use Prism\Prism\Providers\Ollama\Maps\MessageMap;
 use Prism\Prism\Providers\Ollama\Maps\ToolMap;
+use Prism\Prism\Streaming\ToolCallId;
+use Prism\Prism\Support\ReceivedToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response;
 use Prism\Prism\Text\ResponseBuilder;
@@ -80,7 +82,7 @@ class Text
                 ], $request->providerOptions())),
             ]);
 
-        return $response->json();
+        return ReceivedToolCallIds::fill($response, $response->json(), 'message.tool_calls', 'ollama');
     }
 
     /**
@@ -158,7 +160,7 @@ class Text
     protected function mapToolCalls(array $toolCalls): array
     {
         return array_map(fn (array $toolCall): ToolCall => new ToolCall(
-            id: data_get($toolCall, 'id') ?? '',
+            id: ToolCallId::resolve(data_get($toolCall, 'id'), 'ollama'),
             name: data_get($toolCall, 'function.name'),
             arguments: data_get($toolCall, 'function.arguments'),
         ), $toolCalls);

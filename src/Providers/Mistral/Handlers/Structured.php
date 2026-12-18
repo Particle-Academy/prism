@@ -19,10 +19,13 @@ use Prism\Prism\Providers\Mistral\Maps\MessageMap;
 use Prism\Prism\Providers\Mistral\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Mistral\Maps\ToolMap;
 use Prism\Prism\Providers\Support\PromptCacheOptions;
+use Prism\Prism\Streaming\EventID;
+use Prism\Prism\Streaming\ToolCallId;
 use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Structured\ResponseBuilder;
 use Prism\Prism\Structured\Step;
+use Prism\Prism\Support\ReceivedToolCallIds;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
@@ -69,7 +72,7 @@ class Structured
 
         $this->validateResponse($response);
 
-        $data = $response->json();
+        $data = ReceivedToolCallIds::fill($response, $response->json(), 'choices.0.message.tool_calls', 'mistral', fallback: static fn (): string => substr(EventID::generate('mistral'), -9), format: '/\A[a-zA-Z0-9]{9}\z/D');
 
         if ($this->mapFinishReason($data) === FinishReason::ToolCalls) {
             return $this->handleToolCalls($data, $request, $response);
@@ -239,7 +242,11 @@ class Structured
         }
 
         return array_map(fn ($toolCall): ToolCall => new ToolCall(
-            id: data_get($toolCall, 'id'),
+            id: ToolCallId::resolve(
+                data_get($toolCall, 'id'), 'mistral',
+                static fn (): string => substr(EventID::generate('mistral'), -9),
+                '/\A[a-zA-Z0-9]{9}\z/D',
+            ),
             name: data_get($toolCall, 'function.name'),
             arguments: data_get($toolCall, 'function.arguments'),
         ), $toolCalls);

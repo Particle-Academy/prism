@@ -59,7 +59,7 @@ class Text
 
         $this->validateResponse($response);
 
-        $data = $response->json();
+        $data = OutputItems::withReceivedIds($response->json());
 
         $this->citations = $this->extractCitations($data);
 

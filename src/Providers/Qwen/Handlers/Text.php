@@ -16,6 +16,7 @@ use Prism\Prism\Providers\Qwen\Maps\MessageMap;
 use Prism\Prism\Providers\Qwen\Maps\ToolCallMap;
 use Prism\Prism\Providers\Qwen\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Qwen\Maps\ToolMap;
+use Prism\Prism\Support\ReceivedToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\Text\ResponseBuilder;
@@ -135,7 +136,7 @@ class Text
         /** @var Response $response */
         $response = $this->client->post($endpoint, $payload);
 
-        return $response->json();
+        return ReceivedToolCallIds::fill($response, $response->json(), 'output.choices.0.message.tool_calls', 'qwen');
     }
 
     /**
