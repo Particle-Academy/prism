@@ -47,10 +47,11 @@ class MessageMap
     protected array $answered = [];
 
     /**
-     * The latest assistant message's stored function_call items that hold no
-     * call and share no call's call_id, not yet answered: [call_id, item id].
+     * The stored function_call items of the latest run that hold no call,
+     * not yet answered: [call_id, whether a result can answer it]. One
+     * under a call's call_id takes no result.
      *
-     * @var list<array{0: string, 1: string|null}>
+     * @var list<array{0: string, 1: bool}>
      */
     protected array $unheld = [];
 
@@ -147,11 +148,16 @@ class MessageMap
     {
         $this->resultsSince = true;
 
+        // A stored item is answered by call_id only: the result's own, else
+        // that of the call it names, else the id it is sent under. One under
+        // a call's call_id that holds no call takes no result.
         foreach ($message->toolResults as $toolResult) {
+            $callId = $toolResult->toolCallResultId !== null && $toolResult->toolCallResultId !== ''
+                ? $toolResult->toolCallResultId
+                : ($this->callIds[$toolResult->toolCallId] ?? $toolResult->toolCallId);
             $this->unheld = array_values(array_filter(
                 $this->unheld,
-                fn (array $item): bool => ! in_array($item[0], [$toolResult->toolCallResultId, $toolResult->toolCallId], true)
-                    && ($item[1] === null || $item[1] !== $toolResult->toolCallId),
+                fn (array $item): bool => ! $item[1] || $item[0] !== $callId,
             ));
         }
 
@@ -429,8 +435,8 @@ class MessageMap
                     $unreadable = $unreadable || ($standsIn && ! $underCall);
                     $this->standIn = $this->standIn || ($standsIn && $underCall);
 
-                    if ($held === null && ! in_array($item['call_id'], array_map(self::callIdOf(...), $toolCalls), true)) {
-                        $this->unheld[] = [$item['call_id'], is_string($item['id'] ?? null) && $item['id'] !== '' ? $item['id'] : null];
+                    if ($held === null && ! $standsIn) {
+                        $this->unheld[] = [$item['call_id'], ! $underCall];
                     }
 
                     if ($held !== null) {

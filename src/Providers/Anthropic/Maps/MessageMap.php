@@ -58,10 +58,11 @@ class MessageMap
     protected static ?WeakMap $heldBlocks = null;
 
     /**
-     * Per stored turn, the ids of its stored `tool_use` blocks that hold no
-     * call and share no call's id: each must be answered by a result.
+     * Per stored turn, its stored `tool_use` blocks that hold no call: [id,
+     * whether a result can answer it]. Each must be answered by a result;
+     * one under a call's id takes none.
      *
-     * @var WeakMap<AssistantMessage, list<string>>|null
+     * @var WeakMap<AssistantMessage, list<array{0: string, 1: bool}>>|null
      */
     protected static ?WeakMap $unheldCalls = null;
 
@@ -1071,14 +1072,15 @@ class MessageMap
         foreach ($raw as $from => $block) {
             // Only a block replay sends: one dropped (a declined fallback's
             // call) asks nothing of a result.
+            // One under a call's id takes no result, so nothing answers it.
             if (($block['type'] ?? null) === 'tool_use' && isset($sent[$from]) && ! isset($holding[$from])
-                && is_string($block['id'] ?? null) && $block['id'] !== '' && ! in_array($block['id'], $callIds, true)) {
-                $unheld[] = $block['id'];
+                && is_string($block['id'] ?? null) && $block['id'] !== '') {
+                $unheld[] = [$block['id'], ! in_array($block['id'], $callIds, true)];
             }
         }
 
         if (! self::$unheldCalls instanceof WeakMap) {
-            /** @var WeakMap<AssistantMessage, list<string>> $unheldMap */
+            /** @var WeakMap<AssistantMessage, list<array{0: string, 1: bool}>> $unheldMap */
             $unheldMap = new WeakMap;
             self::$unheldCalls = $unheldMap;
         }
@@ -1161,7 +1163,7 @@ class MessageMap
                 $answering = true;
 
                 foreach ($message->toolResults as $toolResult) {
-                    $pending = array_values(array_diff($pending, [$toolResult->toolCallId]));
+                    $pending = array_values(array_filter($pending, fn (array $block): bool => ! $block[1] || $block[0] !== $toolResult->toolCallId));
                 }
 
                 continue;

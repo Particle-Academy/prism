@@ -403,7 +403,12 @@ class ToolCallWireIds
             }
 
             $call = $calls[$k];
-            $args = self::canonicalArguments($toolResult->args === [] ? null : $toolResult->args);
+            // Only arguments that are a mapping make a claim: none, {} or a
+            // list state nothing to compare.
+            // Declared as a mapping, but a list can still be passed in.
+            /** @var array<mixed> $given */
+            $given = $toolResult->args;
+            $args = self::canonicalArguments(array_is_list($given) ? null : $given);
 
             // Found by an id several calls of the step share, a result naming
             // another of them by its own id contradicts the call it lands on.
