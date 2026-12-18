@@ -196,3 +196,18 @@ it('sends results stating their own entry\'s arguments where a stored entry repe
         new UserMessage('z'),
     ]))->toBe(['uncoded', 1]);
 });
+
+// Only arguments that are a mapping make a claim: a list states nothing to
+// compare. (Arguments as text cannot be held by a tool result here.)
+it('sends a result whose arguments are a list where the id repeats', function (string $route): void {
+    $rid = $route === 'openai-responses' ? 'c1' : null;
+
+    expect(wholeRequestSend($route, [
+        new UserMessage('go'),
+        new AssistantMessage('', [new ToolCall('c1', 'probe', ['q' => 'a'], $rid)]),
+        new ToolResultMessage([new ToolResult('c1', 'probe', ['q'], 'ok a', $rid)]),
+        new AssistantMessage('', [new ToolCall('c1', 'probe', ['q' => 'b'], $rid)]),
+        new ToolResultMessage([new ToolResult('c1', 'probe', ['q'], 'again', $rid)]),
+        new UserMessage('again'),
+    ]))->toBe(['uncoded', 1]);
+})->with('every route');
