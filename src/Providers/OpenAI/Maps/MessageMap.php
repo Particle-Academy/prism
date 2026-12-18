@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prism\Prism\Providers\OpenAI\Maps;
 
 use Exception;
+use JsonException;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
@@ -153,10 +154,12 @@ class MessageMap
     protected static function refuseStoredContentBeforePairing(array $messages): void
     {
         $stored = [];
+        $owners = [];
 
         foreach ($messages as $message) {
             if ($message instanceof AssistantMessage && is_array($message->additionalContent['output_items'] ?? null) && $message->additionalContent['output_items'] !== []) {
                 $stored[] = $message->additionalContent['output_items'];
+                $owners[] = $message;
             }
         }
 
@@ -187,6 +190,54 @@ class MessageMap
 
             foreach ($items as $item) {
                 StoredContentTypes::assertUnambiguousKeys($item);
+            }
+        }
+
+        foreach ($stored as $at => $items) {
+            self::refuseUnreadableStoredCalls($items, $owners[$at]);
+        }
+    }
+
+    /**
+     * A stored function_call that records no call of its message and whose
+     * arguments cannot be read has nothing to send in their place: refused as
+     * a call with malformed arguments, under a call's call_id or not. A
+     * call's own record holds it whatever its arguments, as mapOutputItems()
+     * reads it, and is sent.
+     *
+     * @param  array<array-key, mixed>  $items
+     *
+     * @throws PrismException `malformed_tool_call_arguments`
+     */
+    protected static function refuseUnreadableStoredCalls(array $items, AssistantMessage $owner): void
+    {
+        $toolCalls = array_values($owner->toolCalls);
+        $taken = [];
+
+        foreach ($items as $item) {
+            if (! is_array($item) || ! OutputItems::isReplayable($item)) {
+                continue;
+            }
+
+            $item = OutputItems::normalize($item);
+
+            if (($item['type'] ?? null) !== 'function_call') {
+                continue;
+            }
+
+            $text = $item['arguments'] ?? '';
+            $held = is_string($item['call_id'] ?? null)
+                ? ToolCallWireIds::storedCallOf($toolCalls, $taken, $item['call_id'], $text, self::callIdOf(...), is_string($item['name'] ?? null) ? $item['name'] : null)
+                : null;
+
+            if ($held !== null) {
+                $taken[$held] = true;
+
+                continue;
+            }
+
+            if ((new ToolCall('', '', $text))->hasMalformedArguments()) {
+                throw PrismException::malformedToolCallArguments(is_string($item['name'] ?? null) ? $item['name'] : '', new JsonException('The stored arguments cannot be read.'));
             }
         }
     }

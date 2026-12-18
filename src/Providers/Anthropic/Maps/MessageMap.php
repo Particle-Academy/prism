@@ -229,9 +229,9 @@ class MessageMap
             $blocks = $message->additionalContent['content_blocks'] ?? null;
 
             if (is_array($blocks)) {
-                $stored[] = [$blocks, true];
+                $stored[] = [$blocks, true, $message];
             } elseif (is_array($message->additionalContent['thinking_blocks'] ?? null)) {
-                $stored[] = [$message->additionalContent['thinking_blocks'], false];
+                $stored[] = [$message->additionalContent['thinking_blocks'], false, $message];
             }
         }
 
@@ -269,6 +269,70 @@ class MessageMap
                 if (is_array($block) && array_key_exists('role', $block)) {
                     throw PrismException::unreplayableStoredContent();
                 }
+            }
+        }
+
+        foreach ($stored as [$blocks, $isContent, $message]) {
+            if ($isContent) {
+                self::refuseUnreadableStoredCalls(array_values($blocks), $message);
+            }
+        }
+    }
+
+    /**
+     * A stored tool_use that records no call of its turn and whose input
+     * cannot be read has nothing to send in its place: refused as a call
+     * with malformed arguments, under a call's id or not. A call's own
+     * record holds it whatever its input, as mapAssistantContentBlocks()
+     * reads it, and is sent.
+     *
+     * @param  list<mixed>  $raw
+     *
+     * @throws PrismException `malformed_tool_call_arguments`
+     */
+    protected static function refuseUnreadableStoredCalls(array $raw, AssistantMessage $owner): void
+    {
+        $marked = [];
+
+        foreach ($raw as $index => $block) {
+            /** @var array<string, mixed> $block */
+            $marked[] = [...$block, self::RAW_INDEX => $index];
+        }
+
+        $calls = array_values($owner->toolCalls);
+        $callIds = array_map(fn (ToolCall $toolCall): string => $toolCall->id, $calls);
+        $taken = [];
+        $holding = [];
+
+        foreach (ContentBlocks::forReplay($marked) as $block) {
+            $from = $block[self::RAW_INDEX];
+            /** @var array<string, mixed> $stored */
+            $stored = $raw[$from];
+
+            if (($stored['type'] ?? null) === 'tool_use' && is_string($stored['id'] ?? null)) {
+                $call = ToolCallWireIds::storedCallOf($calls, $taken, $stored['id'], $stored['input'] ?? null, null, is_string($stored['name'] ?? null) ? $stored['name'] : null);
+
+                if ($call !== null) {
+                    $taken[$call] = true;
+                    $holding[$from] = true;
+                }
+            }
+        }
+
+        foreach ($raw as $from => $block) {
+            /** @var array<string, mixed> $block */
+            if (($block['type'] ?? null) !== 'tool_use' || isset($holding[$from])) {
+                continue;
+            }
+
+            if (! array_key_exists('input', $block) && in_array($block['id'] ?? null, $callIds, true)) {
+                continue;
+            }
+
+            $input = $block['input'] ?? null;
+
+            if (! is_array($input) && ! is_object($input) && (! is_string($input) || (new ToolCall('', '', $input))->hasMalformedArguments())) {
+                throw PrismException::malformedToolCallArguments(is_string($block['name'] ?? null) ? $block['name'] : '', new JsonException('The stored input cannot be read.'));
             }
         }
     }
