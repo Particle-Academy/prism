@@ -86,6 +86,8 @@ Do not substitute the unguarded fetch after a refusal. See [remote media](/input
 
 `PrismRefusalException::code()` returns `response_refused`; `refusal()` exposes the provider's refusal text explicitly. `PrismRunException::code()` identifies `run_incomplete`, `run_failed` or `run_cancelled`. Its accessors include `status()`, `runId()`, `incompleteReason()`, `incompleteDetails()`, `output()`, `citations()`, `usage()` and `usageDetails()`. These diagnostics can contain partial answers and sensitive content. See [Perplexity run failures](/providers/perplexity#failures-arrive-as-http-200).
 
+`PrismException::code()` returns the stable code of a refusal, or `null` when it has none. `unreplayable_stored_content` means an assistant message carried stored provider content (Anthropic `content_blocks`, OpenAI Responses `output_items`) holding a tool call that is not one of the message's own tool calls: the same id (for Responses, `call_id`) and tool name, each call held once. Nothing is sent. When you restore a stored conversation, restore each assistant message with its tool calls as well as its additional content.
+
 ## Provider mappings
 
 Exception mapping varies by integration. The table covers rate-limit, overload and request-size mappings; keep a fallback for generic failures.

@@ -205,7 +205,7 @@ class MessageMap
         $cacheControl = self::normalizeCacheControl($message);
 
         if (is_array($message->additionalContent['content_blocks'] ?? null)) {
-            return self::mapAssistantContentBlocks($message->additionalContent['content_blocks'], $cacheControl);
+            return self::mapAssistantContentBlocks($message, $message->additionalContent['content_blocks'], $cacheControl);
         }
 
         $content = self::mapAssistantThinking($message);
@@ -335,13 +335,44 @@ class MessageMap
     }
 
     /**
+     * The stored blocks are sent in place of the turn's calls, so each stored
+     * tool_use must BE one of those calls: same id, same tool name, and no two
+     * blocks claiming one call. Anything else would tell the provider a tool
+     * was called that no call of the turn made, and the request is refused.
+     *
      * @param  array<int, array<string, mixed>>  $contentBlocks
      * @param  array<string, mixed>|null  $cacheControl
      * @return array<string, mixed>
+     *
+     * @throws PrismException `unreplayable_stored_content`
      */
-    protected static function mapAssistantContentBlocks(array $contentBlocks, ?array $cacheControl): array
+    protected static function mapAssistantContentBlocks(AssistantMessage $message, array $contentBlocks, ?array $cacheControl): array
     {
         $content = ContentBlocks::forReplay($contentBlocks);
+
+        $unclaimed = $message->toolCalls;
+
+        foreach ($content as $block) {
+            if (($block['type'] ?? null) !== 'tool_use') {
+                continue;
+            }
+
+            $held = null;
+
+            foreach ($unclaimed as $key => $toolCall) {
+                if (($block['id'] ?? null) === $toolCall->id && ($block['name'] ?? null) === $toolCall->name) {
+                    $held = $key;
+
+                    break;
+                }
+            }
+
+            if ($held === null) {
+                throw PrismException::unreplayableStoredContent();
+            }
+
+            unset($unclaimed[$held]);
+        }
 
         return [
             'role' => 'assistant',

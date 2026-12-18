@@ -6,6 +6,7 @@ namespace Prism\Prism\Providers\OpenAI\Maps;
 
 use Exception;
 use Prism\Prism\Contracts\Message;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
@@ -178,6 +179,8 @@ class MessageMap
      */
     protected function mapOutputItems(array $outputItems, array $toolCalls = []): void
     {
+        self::refuseUnpairedFunctionCalls($outputItems, $toolCalls);
+
         foreach ($outputItems as $item) {
             if (OutputItems::isReplayable($item)) {
                 /** @var array<string, mixed> $item */
@@ -193,6 +196,51 @@ class MessageMap
 
                 $this->mappedMessages[] = $item;
             }
+        }
+    }
+
+    /**
+     * The stored items are sent in place of the turn's calls, so each stored
+     * function_call must BE one of those calls: the call's call_id and tool
+     * name, with no two items claiming one call. Results pair by call_id, so
+     * an item sharing only an item id holds no call. (The item id itself is
+     * the provider's reference and may arrive after the call was named, so it
+     * is not compared.) Anything else would tell the provider a tool was
+     * called that no call of the turn made, and the request is refused.
+     *
+     * @param  array<array-key, mixed>  $outputItems
+     * @param  array<array-key, ToolCall>  $toolCalls
+     *
+     * @throws PrismException `unreplayable_stored_content`
+     */
+    protected static function refuseUnpairedFunctionCalls(array $outputItems, array $toolCalls): void
+    {
+        $unclaimed = $toolCalls;
+
+        foreach ($outputItems as $item) {
+            if (! OutputItems::isReplayable($item)) {
+                continue;
+            }
+            if (($item['type'] ?? null) !== 'function_call') {
+                continue;
+            }
+
+            $held = null;
+
+            foreach ($unclaimed as $key => $toolCall) {
+                if (($item['call_id'] ?? null) === ($toolCall->resultId ?? $toolCall->id)
+                    && ($item['name'] ?? null) === $toolCall->name) {
+                    $held = $key;
+
+                    break;
+                }
+            }
+
+            if ($held === null) {
+                throw PrismException::unreplayableStoredContent();
+            }
+
+            unset($unclaimed[$held]);
         }
     }
 }
