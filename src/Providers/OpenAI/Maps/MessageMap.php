@@ -23,6 +23,7 @@ use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
 use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\ToolResult;
+use WeakMap;
 
 class MessageMap
 {
@@ -49,9 +50,8 @@ class MessageMap
 
     /**
      * The stored function_call items of the latest run that hold no call,
-     * or hold one under another tool's name, not yet answered: [call_id,
-     * whether a result can answer it]. One under a call's call_id that holds
-     * none takes no result.
+     * not yet answered: [call_id, whether a result can answer it]. One under
+     * a call's call_id takes no result.
      *
      * @var list<array{0: string, 1: bool}>
      */
@@ -70,6 +70,14 @@ class MessageMap
     protected bool $resultsSince = false;
 
     /**
+     * The calls whose unusable arguments are sent empty beside their result
+     * (refuseStoredContentBeforePairing()).
+     *
+     * @var WeakMap<ToolCall, true>
+     */
+    protected WeakMap $emptyArguments;
+
+    /**
      * @param  array<int, Message>  $messages
      * @param  SystemMessage[]  $systemPrompts
      */
@@ -77,7 +85,7 @@ class MessageMap
         protected array $messages,
         protected array $systemPrompts
     ) {
-        self::refuseStoredContentBeforePairing($this->messages);
+        $this->emptyArguments = self::refuseStoredContentBeforePairing($this->messages);
         // Responses answers a call by its call_id.
         $this->messages = StepResultOrder::messages(array_merge(
             $this->systemPrompts,
@@ -147,11 +155,19 @@ class MessageMap
      * stored, before any call or result is paired; a stored call nothing
      * answers is refused last.
      *
-     * @param  array<int, Message>  $messages
+     * A call whose arguments cannot be used, on a message with stored items
+     * that do not hold it, is compared with nothing. When a stored
+     * function_call anywhere in the request carries its call_id it is refused
+     * as a call with malformed arguments; when none does and a result of its
+     * turn answers it, it is sent with empty arguments beside that result.
+     * One nothing answers is refused where it is appended.
      *
-     * @throws PrismException `invalid_tool_call_id`, `unreplayable_stored_content`
+     * @param  array<int, Message>  $messages
+     * @return WeakMap<ToolCall, true> the calls sent with empty arguments
+     *
+     * @throws PrismException `invalid_tool_call_id`, `unreplayable_stored_content`, `malformed_tool_call_arguments`
      */
-    protected static function refuseStoredContentBeforePairing(array $messages): void
+    protected static function refuseStoredContentBeforePairing(array $messages): WeakMap
     {
         $stored = [];
         $owners = [];
@@ -193,8 +209,165 @@ class MessageMap
             }
         }
 
+        // Every call_id a stored function_call claims, anywhere in the request.
+        $claimed = [];
+
+        foreach ($stored as $items) {
+            foreach ($items as $item) {
+                if (! is_array($item) || ! OutputItems::isReplayable($item)) {
+                    continue;
+                }
+
+                $item = OutputItems::normalize($item);
+
+                if (($item['type'] ?? null) === 'function_call' && is_string($item['call_id'] ?? null)) {
+                    $claimed[$item['call_id']] = true;
+                }
+            }
+        }
+
+        /** @var WeakMap<ToolCall, true> $emptyArguments */
+        $emptyArguments = new WeakMap;
+        $claimedUnusable = null;
+        $unusableIds = [];
+        $messages = array_values($messages);
+
+        foreach ($stored as $at => $items) {
+            $held = self::storedHolding($items, $owners[$at]);
+
+            foreach (array_values($owners[$at]->toolCalls) as $index => $toolCall) {
+                if (isset($held[$index]) || ! $toolCall->hadMalformedArguments()) {
+                    continue;
+                }
+
+                $unusableIds[self::callIdOf($toolCall)] = true;
+
+                if (isset($claimed[self::callIdOf($toolCall)])) {
+                    $claimedUnusable ??= $toolCall;
+                } elseif (self::isAnsweredAfter($messages, $owners[$at], $toolCall)) {
+                    $emptyArguments[$toolCall] = true;
+                }
+            }
+        }
+
+        foreach ($stored as $at => $items) {
+            self::refuseStoredCallsUnderAnotherName($items, $owners[$at], $unusableIds);
+        }
+
+        $claimedUnusable?->assertUsableArguments();
+
         foreach ($stored as $at => $items) {
             self::refuseUnreadableStoredCalls($items, $owners[$at]);
+        }
+
+        return $emptyArguments;
+    }
+
+    /**
+     * Whether a result of the turn after $owner, before the next user or
+     * assistant message, answers the call by its call_id.
+     *
+     * @param  list<Message>  $messages
+     */
+    protected static function isAnsweredAfter(array $messages, AssistantMessage $owner, ToolCall $toolCall): bool
+    {
+        $after = false;
+        $calls = array_values($owner->toolCalls);
+
+        foreach ($messages as $message) {
+            if ($message === $owner) {
+                $after = true;
+
+                continue;
+            }
+
+            if (! $after) {
+                continue;
+            }
+
+            if (! $message instanceof ToolResultMessage) {
+                return false;
+            }
+
+            foreach ($message->toolResults as $toolResult) {
+                if (self::stepResultCallId($toolResult, $calls) === self::callIdOf($toolCall)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Which calls of the message its stored function_call items hold, by
+     * call index: read as mapOutputItems() reads them.
+     *
+     * @param  array<array-key, mixed>  $items
+     * @return array<int, true>
+     */
+    protected static function storedHolding(array $items, AssistantMessage $owner): array
+    {
+        $toolCalls = array_values($owner->toolCalls);
+        $taken = [];
+
+        foreach ($items as $item) {
+            if (! is_array($item) || ! OutputItems::isReplayable($item)) {
+                continue;
+            }
+
+            $item = OutputItems::normalize($item);
+
+            if (($item['type'] ?? null) !== 'function_call' || ! is_string($item['call_id'] ?? null)) {
+                continue;
+            }
+
+            $held = ToolCallWireIds::storedCallOf($toolCalls, $taken, $item['call_id'], $item['arguments'] ?? '', self::callIdOf(...), is_string($item['name'] ?? null) ? $item['name'] : null);
+
+            if ($held !== null) {
+                $taken[$held] = true;
+            }
+        }
+
+        return $taken;
+    }
+
+    /**
+     * A stored function_call under the call_id of a call of its message,
+     * under a tool name no call of that call_id has, records a call the
+     * message did not make: refused as stored content, before its arguments
+     * are compared with anything. The call_id of a call whose arguments
+     * cannot be used is compared with nothing here.
+     *
+     * @param  array<array-key, mixed>  $items
+     * @param  array<string, true>  $unusableIds
+     *
+     * @throws PrismException `unreplayable_stored_content`
+     */
+    protected static function refuseStoredCallsUnderAnotherName(array $items, AssistantMessage $owner, array $unusableIds = []): void
+    {
+        $names = [];
+
+        foreach ($owner->toolCalls as $toolCall) {
+            if (! isset($unusableIds[self::callIdOf($toolCall)])) {
+                $names[self::callIdOf($toolCall)][$toolCall->name] = true;
+            }
+        }
+
+        foreach ($items as $item) {
+            if (! is_array($item) || ! OutputItems::isReplayable($item)) {
+                continue;
+            }
+
+            $item = OutputItems::normalize($item);
+
+            if (($item['type'] ?? null) !== 'function_call' || ! is_string($item['call_id'] ?? null) || ! isset($names[$item['call_id']])) {
+                continue;
+            }
+
+            if (! is_string($item['name'] ?? null) || ! isset($names[$item['call_id']][$item['name']])) {
+                throw PrismException::unreplayableStoredContent();
+            }
         }
     }
 
@@ -575,14 +748,6 @@ class MessageMap
                     }
 
                     if ($held !== null) {
-                        // Under another tool's name it sends a call its call
-                        // does not: answered by that call's result, and one
-                        // nothing answers is refused like an item that holds
-                        // none, at the end of the request too.
-                        if (($item['name'] ?? null) !== $toolCalls[$held]->name) {
-                            $this->unheld[] = [$item['call_id'], true];
-                        }
-
                         $taken[$held] = true;
                         $this->ranks[count($this->mappedMessages)] = $base + $held;
                     }
@@ -596,8 +761,15 @@ class MessageMap
         // after them: the stored items keep the provider's ids.
         foreach ($toolCalls as $index => $toolCall) {
             if (! isset($taken[$index])) {
-                $toolCall->assertUsableArguments();
-                $this->mappedMessages[] = $this->functionCallItem($toolCall);
+                // Unusable arguments no stored item claims, answered by a
+                // result of the turn, are sent empty beside it.
+                $empty = $this->emptyArguments->offsetExists($toolCall);
+
+                if (! $empty) {
+                    $toolCall->assertUsableArguments();
+                }
+
+                $this->mappedMessages[] = $this->functionCallItem($toolCall, $empty);
             }
         }
 
@@ -611,7 +783,7 @@ class MessageMap
      *
      * @throws PrismException with code invalid_tool_call_id
      */
-    protected function functionCallItem(ToolCall $toolCall): array
+    protected function functionCallItem(ToolCall $toolCall, bool $emptyArguments = false): array
     {
         ToolCallIds::assertSendable($toolCall->id);
 
@@ -621,7 +793,7 @@ class MessageMap
             'call_id' => $this->callId($toolCall),
             'type' => 'function_call',
             'name' => $toolCall->name,
-            'arguments' => $toolCall->argumentsAsJson(),
+            'arguments' => $emptyArguments ? '{}' : $toolCall->argumentsAsJson(),
         ];
     }
 }

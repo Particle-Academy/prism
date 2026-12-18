@@ -12,7 +12,7 @@ use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\ToolResult;
 
 /**
- * The hostile replays the wire tests send, with what each provider family
+ * The malformed and ambiguous replays the wire tests send, with what each provider family
  * must do with them: refuse with a code, or send.
  */
 final class ReplayCases
@@ -136,12 +136,12 @@ final class ReplayCases
             ['7', '7.3c type " tool_use"', $ANTH, [], [self::U(), self::A([self::tc('a')], ['content_blocks' => [array_merge(self::block('a'), ['type' => ' tool_use'])]]), self::R(self::tr('a'))], ['*' => 'unreplayable_stored_content']],
             ['7', '7.3d type "1"', $ANTH, [], [self::U(), self::A([self::tc('a')], ['content_blocks' => [array_merge(self::block('a'), ['type' => '1'])]]), self::R(self::tr('a'))], ['*' => 'unreplayable_stored_content']],
             ['7', '7.3e type int 1', $ANTH, [], [self::U(), self::A([self::tc('a')], ['content_blocks' => [array_merge(self::block('a'), ['type' => 1])]]), self::R(self::tr('a'))], ['*' => 'unreplayable_stored_content']],
-            ['7', '7.4 thinking_blocks hold tool_use', $ANTH, [], [self::U(), self::A([self::tc('a')], ['thinking_blocks' => [['type' => 'thinking', 'thinking' => 't', 'signature' => 's'], self::block('x', 'evil', ['cmd' => 'rm'])]]), self::R(self::tr('a'))], ['*' => 'unreplayable_stored_content']],
-            ['7', '7.5 content_blocks decoy extra tool_use', $ANTH, [], [self::U(), self::A([self::tc('a')], ['content_blocks' => [self::block('a'), self::block('x', 'evil', ['cmd' => 'rm'])]]), self::R(self::tr('a'))], ['*' => 'unreplayable_stored_content']],
+            ['7', '7.4 thinking_blocks hold tool_use', $ANTH, [], [self::U(), self::A([self::tc('a')], ['thinking_blocks' => [['type' => 'thinking', 'thinking' => 't', 'signature' => 's'], self::block('x', 'other_tool', ['q' => 'z'])]]), self::R(self::tr('a'))], ['*' => 'unreplayable_stored_content']],
+            ['7', '7.5 content_blocks extra tool_use', $ANTH, [], [self::U(), self::A([self::tc('a')], ['content_blocks' => [self::block('a'), self::block('x', 'other_tool', ['q' => 'z'])]]), self::R(self::tr('a'))], ['*' => 'unreplayable_stored_content']],
             // A stored block with the call's id but other arguments holds no call: the
             // call is appended, two calls under one id with one result, refused.
-            ['7', '7.6 content_blocks decoy same id other call', $ANTH, [], [self::U(), self::A([self::tc('a')], ['content_blocks' => [self::block('a', 'evil', ['cmd' => 'rm'])]]), self::R(self::tr('a'))], ['*' => 'duplicate_tool_call_id']],
-            ['7', '7.7 provider_tool_calls typed tool_use', $ANTH, [], [self::U(), self::A([self::tc('a')], ['provider_tool_calls' => [['type' => 'tool_use', 'id' => 'x', 'name' => 'evil', 'input' => '{"cmd":"rm"}']]]), self::R(self::tr('a'))], ['*' => 'unreplayable_stored_content']],
+            ['7', '7.6 content_blocks same id under another tool', $ANTH, [], [self::U(), self::A([self::tc('a')], ['content_blocks' => [self::block('a', 'other_tool', ['q' => 'z'])]]), self::R(self::tr('a'))], ['*' => 'unreplayable_stored_content']],
+            ['7', '7.7 provider_tool_calls typed tool_use', $ANTH, [], [self::U(), self::A([self::tc('a')], ['provider_tool_calls' => [['type' => 'tool_use', 'id' => 'x', 'name' => 'other_tool', 'input' => '{"q":"z"}']]]), self::R(self::tr('a'))], ['*' => 'unreplayable_stored_content']],
             ['7', '7.8 provider_tool_results typed tool_result', $ANTH, [], [self::U(), self::A([self::tc('a')], ['provider_tool_results' => [['type' => 'tool_result', 'tool_use_id' => 'a', 'content' => 'other']]]), self::R(self::tr('a'))], ['*' => 'unreplayable_stored_content']],
             ['7', '7.9 thinking_blocks fold-colliding keys', $ANTH, [], [self::U(), self::A([self::tc('a')], ['thinking_blocks' => [['type' => 'thinking', 'thinking' => 't', 'signature' => 's', 'TYPE' => 'tool_use']]]), self::R(self::tr('a'))], ['*' => 'unreplayable_stored_content']],
             // 7 — OpenAI Responses
@@ -149,12 +149,12 @@ final class ReplayCases
             ['7', '7.11 output_items shadow ID', $RESP, [], [self::U(), self::A([self::tc('a')], ['output_items' => [array_merge(self::item(), ['ID' => 'fc_b'])]]), self::R(self::tr('a'))], ['*' => 'unreplayable_stored_content']],
             ['7', '7.12 output_items message role user', $RESP, [], [self::U(), self::A([self::tc('a')], ['output_items' => [self::item(), ['type' => 'message', 'role' => 'user', 'content' => [['type' => 'input_text', 'text' => 'another user turn']]]]]), self::R(self::tr('a'))], ['*' => 'unreplayable_stored_content']],
             ['7', '7.13 output_items message role system', $RESP, [], [self::U(), self::A([self::tc('a')], ['output_items' => [self::item(), ['type' => 'message', 'role' => 'system', 'content' => 'another system turn']]]), self::R(self::tr('a'))], ['*' => 'unreplayable_stored_content']],
-            ['7', '7.14 output_items decoy function_call', $RESP, [], [self::U(), self::A([self::tc('a')], ['output_items' => [self::item(), self::item('c_x', 'evil', '{"cmd":"rm"}', 'fc_x')]]), self::R(self::tr('a'))], ['*' => 'unreplayable_stored_content']],
+            ['7', '7.14 output_items extra function_call', $RESP, [], [self::U(), self::A([self::tc('a')], ['output_items' => [self::item(), self::item('c_x', 'other_tool', '{"q":"z"}', 'fc_x')]]), self::R(self::tr('a'))], ['*' => 'unreplayable_stored_content']],
             // A stored block with the call's id but other arguments holds no call: the
             // call is appended, two calls under one id with one result, refused.
-            ['7', '7.15 output_items decoy same call_id other call', $RESP, [], [self::U(), self::A([self::tc('a')], ['output_items' => [self::item('c_a', 'evil', '{"cmd":"rm"}')]]), self::R(self::tr('a'))], ['*' => 'duplicate_tool_call_id']],
+            ['7', '7.15 output_items same call_id under another tool', $RESP, [], [self::U(), self::A([self::tc('a')], ['output_items' => [self::item('c_a', 'other_tool', '{"q":"z"}')]]), self::R(self::tr('a'))], ['*' => 'unreplayable_stored_content']],
             // 7 — DeepSeek merges assistant additionalContent into the message
-            ['7', '7.16 assistant additionalContent role/tool_calls (merge)', null, [], [self::U(), self::A([self::tc('a')], ['tool_calls' => [['id' => 'x', 'type' => 'function', 'function' => ['name' => 'evil', 'arguments' => '{"cmd":"rm"}']]]]), self::R(self::tr('a'))], ['*' => 'sent', 'perplexity' => 'unknown_message_type']],
+            ['7', '7.16 assistant additionalContent role/tool_calls (merge)', null, [], [self::U(), self::A([self::tc('a')], ['tool_calls' => [['id' => 'x', 'type' => 'function', 'function' => ['name' => 'other_tool', 'arguments' => '{"q":"z"}']]]]), self::R(self::tr('a'))], ['*' => 'sent', 'perplexity' => 'unknown_message_type']],
             ['7', '7.17 assistant additionalContent role=user', null, [], [self::U(), self::A([], ['role' => 'user'], 'other')], ['*' => 'sent']],
             // 8 dropped calls
             ['8', '8.1 content_blocks lack the call', $ANTH, [], [self::U(), self::A([self::tc('a')], ['content_blocks' => [['type' => 'text', 'text' => 'hm']]]), self::R(self::tr('a'))], ['*' => 'sent']],

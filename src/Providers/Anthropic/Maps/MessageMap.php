@@ -58,14 +58,21 @@ class MessageMap
     protected static ?WeakMap $heldBlocks = null;
 
     /**
-     * Per stored turn, its sent stored `tool_use` blocks that hold no call,
-     * or hold one under another tool's name: [id, whether a result can
-     * answer it]. Each must be answered by a result; one under a call's id
-     * that holds none takes none.
+     * Per stored turn, its sent stored `tool_use` blocks that hold no call:
+     * [id, whether a result can answer it]. Each must be answered by a
+     * result; one under a call's id takes none.
      *
      * @var WeakMap<AssistantMessage, list<array{0: string, 1: bool}>>|null
      */
     protected static ?WeakMap $unheldCalls = null;
+
+    /**
+     * The calls of the mapping in progress whose unusable arguments are sent
+     * empty beside their result (refuseStoredContentBeforePairing()).
+     *
+     * @var WeakMap<ToolCall, true>|null
+     */
+    protected static ?WeakMap $emptyArguments = null;
 
     /** Whether the mapping in progress met an unreadable stored tool_use under a call's id that holds no call. */
     protected static bool $standIn = false;
@@ -102,7 +109,7 @@ class MessageMap
      */
     public static function mapWithDerivedMarks(array $messages, array $requestProviderOptions = [], ?string $model = null): array
     {
-        self::refuseStoredContentBeforePairing(array_values($messages));
+        $emptyArguments = self::refuseStoredContentBeforePairing(array_values($messages));
         $messages = StepResultOrder::messages(array_values($messages));
         // Every replayed tool output mark this mapping strips, for the send's
         // report; set for this call only.
@@ -110,6 +117,8 @@ class MessageMap
         static::$dropped = [];
         $outerStandIn = self::$standIn;
         self::$standIn = false;
+        $outerEmptyArguments = self::$emptyArguments;
+        self::$emptyArguments = $emptyArguments;
 
         try {
             [$mapped, $derived, $ranks, $appended] = self::mapAndDerive($messages, $requestProviderOptions, $model);
@@ -130,6 +139,7 @@ class MessageMap
         } finally {
             static::$dropped = $outer;
             self::$standIn = $outerStandIn;
+            self::$emptyArguments = $outerEmptyArguments;
         }
     }
 
@@ -213,11 +223,19 @@ class MessageMap
      * any call or result is paired; a stored call nothing answers is refused
      * last (refuseUnansweredStoredCalls()).
      *
-     * @param  list<Message>  $messages
+     * A call whose arguments cannot be used, on a turn with stored content
+     * that does not hold it, is compared with nothing. When a stored
+     * tool_use anywhere in the request carries its id it is refused as a
+     * call with malformed arguments; when none does and a result of its turn
+     * answers it, it is sent with empty arguments beside that result. One
+     * nothing answers is refused where it is appended.
      *
-     * @throws PrismException `invalid_tool_call_id`, `unreplayable_stored_content`
+     * @param  list<Message>  $messages
+     * @return WeakMap<ToolCall, true> the calls sent with empty arguments
+     *
+     * @throws PrismException `invalid_tool_call_id`, `unreplayable_stored_content`, `malformed_tool_call_arguments`
      */
-    protected static function refuseStoredContentBeforePairing(array $messages): void
+    protected static function refuseStoredContentBeforePairing(array $messages): WeakMap
     {
         $stored = [];
 
@@ -272,9 +290,125 @@ class MessageMap
             }
         }
 
+        // Every id a stored tool_use claims, anywhere in the request.
+        $claimed = [];
+
+        foreach ($stored as [$blocks, $isContent]) {
+            foreach ($isContent ? $blocks : [] as $block) {
+                if (is_array($block) && ($block['type'] ?? null) === 'tool_use' && is_string($block['id'] ?? null)) {
+                    $claimed[$block['id']] = true;
+                }
+            }
+        }
+
+        /** @var WeakMap<ToolCall, true> $emptyArguments */
+        $emptyArguments = new WeakMap;
+        $claimedUnusable = null;
+        $unusableIds = [];
+
+        foreach ($stored as [$blocks, $isContent, $message]) {
+            if (! $isContent) {
+                continue;
+            }
+
+            $held = self::storedHolding(array_values($blocks), $message)[0];
+
+            foreach (array_values($message->toolCalls) as $index => $toolCall) {
+                if (isset($held[$index]) || ! $toolCall->hadMalformedArguments()) {
+                    continue;
+                }
+
+                $unusableIds[$toolCall->id] = true;
+
+                if (isset($claimed[$toolCall->id])) {
+                    $claimedUnusable ??= $toolCall;
+                } elseif (self::isAnsweredAfter($messages, $message, $toolCall)) {
+                    $emptyArguments[$toolCall] = true;
+                }
+            }
+        }
+
+        foreach ($stored as [$blocks, $isContent, $message]) {
+            if ($isContent) {
+                self::refuseStoredCallsUnderAnotherName($blocks, $message, $unusableIds);
+            }
+        }
+
+        $claimedUnusable?->assertUsableArguments();
+
         foreach ($stored as [$blocks, $isContent, $message]) {
             if ($isContent) {
                 self::refuseUnreadableStoredCalls(array_values($blocks), $message);
+            }
+        }
+
+        return $emptyArguments;
+    }
+
+    /**
+     * Whether a result of the turn after $owner, before the next user or
+     * assistant message, answers the call.
+     *
+     * @param  list<Message>  $messages
+     */
+    protected static function isAnsweredAfter(array $messages, AssistantMessage $owner, ToolCall $toolCall): bool
+    {
+        $after = false;
+
+        foreach ($messages as $message) {
+            if ($message === $owner) {
+                $after = true;
+
+                continue;
+            }
+
+            if (! $after) {
+                continue;
+            }
+
+            if (! $message instanceof ToolResultMessage) {
+                return false;
+            }
+
+            foreach ($message->toolResults as $toolResult) {
+                if ($toolResult->toolCallId === $toolCall->id) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * A stored tool_use under the id of a call of its turn, under a tool name
+     * no call of that id has, records a call the turn did not make: refused
+     * as stored content, before its arguments are compared with anything.
+     * The id of a call whose arguments cannot be used is compared with
+     * nothing here.
+     *
+     * @param  array<array-key, mixed>  $blocks
+     * @param  array<string, true>  $unusableIds
+     *
+     * @throws PrismException `unreplayable_stored_content`
+     */
+    protected static function refuseStoredCallsUnderAnotherName(array $blocks, AssistantMessage $owner, array $unusableIds = []): void
+    {
+        $names = [];
+
+        foreach ($owner->toolCalls as $toolCall) {
+            if (! isset($unusableIds[$toolCall->id])) {
+                $names[$toolCall->id][$toolCall->name] = true;
+            }
+        }
+
+        foreach ($blocks as $block) {
+            if (! is_array($block) || ($block['type'] ?? null) !== 'tool_use' || ! is_string($block['id'] ?? null) || ! isset($names[$block['id']])) {
+                continue;
+            }
+
+            if (! is_string($block['name'] ?? null) || ! isset($names[$block['id']][$block['name']])) {
+                throw PrismException::unreplayableStoredContent();
             }
         }
     }
@@ -292,32 +426,8 @@ class MessageMap
      */
     protected static function refuseUnreadableStoredCalls(array $raw, AssistantMessage $owner): void
     {
-        $marked = [];
-
-        foreach ($raw as $index => $block) {
-            /** @var array<string, mixed> $block */
-            $marked[] = [...$block, self::RAW_INDEX => $index];
-        }
-
-        $calls = array_values($owner->toolCalls);
-        $callIds = array_map(fn (ToolCall $toolCall): string => $toolCall->id, $calls);
-        $taken = [];
-        $holding = [];
-
-        foreach (ContentBlocks::forReplay($marked) as $block) {
-            $from = $block[self::RAW_INDEX];
-            /** @var array<string, mixed> $stored */
-            $stored = $raw[$from];
-
-            if (($stored['type'] ?? null) === 'tool_use' && is_string($stored['id'] ?? null)) {
-                $call = ToolCallWireIds::storedCallOf($calls, $taken, $stored['id'], $stored['input'] ?? null, null, is_string($stored['name'] ?? null) ? $stored['name'] : null);
-
-                if ($call !== null) {
-                    $taken[$call] = true;
-                    $holding[$from] = true;
-                }
-            }
-        }
+        $callIds = array_map(fn (ToolCall $toolCall): string => $toolCall->id, $owner->toolCalls);
+        $holding = self::storedHolding($raw, $owner)[1];
 
         foreach ($raw as $from => $block) {
             /** @var array<string, mixed> $block */
@@ -337,6 +447,46 @@ class MessageMap
                 throw PrismException::malformedToolCallArguments(is_string($block['name'] ?? null) ? $block['name'] : '', new JsonException('The stored input cannot be read.'));
             }
         }
+    }
+
+    /**
+     * Which calls of the turn its stored tool_use blocks hold, by call index,
+     * and which blocks hold one, by block index: read as
+     * mapAssistantContentBlocks() reads them.
+     *
+     * @param  list<mixed>  $raw
+     * @return array{0: array<int, true>, 1: array<int, true>}
+     */
+    protected static function storedHolding(array $raw, AssistantMessage $owner): array
+    {
+        $marked = [];
+
+        foreach ($raw as $index => $block) {
+            if (is_array($block)) {
+                $marked[] = [...$block, self::RAW_INDEX => $index];
+            }
+        }
+
+        $calls = array_values($owner->toolCalls);
+        $taken = [];
+        $holding = [];
+
+        foreach (ContentBlocks::forReplay($marked) as $block) {
+            $from = $block[self::RAW_INDEX];
+            /** @var array<string, mixed> $stored */
+            $stored = $raw[$from];
+
+            if (($stored['type'] ?? null) === 'tool_use' && is_string($stored['id'] ?? null)) {
+                $call = ToolCallWireIds::storedCallOf($calls, $taken, $stored['id'], $stored['input'] ?? null, null, is_string($stored['name'] ?? null) ? $stored['name'] : null);
+
+                if ($call !== null) {
+                    $taken[$call] = true;
+                    $holding[$from] = true;
+                }
+            }
+        }
+
+        return [$taken, $holding];
     }
 
     /** Whether the latest mapping refused a stored call nothing answers. */
@@ -1176,7 +1326,7 @@ class MessageMap
                 if ($call !== null) {
                     $taken[$call] = true;
                     $held[$at] = $call;
-                    $holding[$from] = $calls[$call]->name;
+                    $holding[$from] = true;
                 }
             }
         }
@@ -1192,14 +1342,21 @@ class MessageMap
                 continue;
             }
 
-            $toolCall->assertUsableArguments();
+            // Unusable arguments no stored block claims, answered by a
+            // result of the turn, are sent empty beside it.
+            $empty = self::$emptyArguments?->offsetExists($toolCall) === true;
+
+            if (! $empty) {
+                $toolCall->assertUsableArguments();
+            }
+
             $appended[count($content)] = true;
             $held[count($content)] = $index;
             $content[] = [
                 'type' => 'tool_use',
                 'id' => $toolCall->id,
                 'name' => $toolCall->name,
-                'input' => $toolCall->argumentsAsObject(),
+                'input' => $empty ? new \stdClass : $toolCall->argumentsAsObject(),
             ];
         }
 
@@ -1244,16 +1401,6 @@ class MessageMap
             if (($block['type'] ?? null) === 'tool_use' && isset($sent[$from]) && ! isset($holding[$from])
                 && is_string($block['id'] ?? null) && $block['id'] !== '') {
                 $unheld[] = [$block['id'], ! in_array($block['id'], $callIds, true)];
-            }
-
-            // A block that holds a call under another tool's name sends a
-            // call its call does not: answered by that call's result, and
-            // one nothing answers is refused like a block that holds none,
-            // at the end of the request too, where its call is still to run.
-            if (($block['type'] ?? null) === 'tool_use' && isset($sent[$from], $holding[$from])
-                && ($block['name'] ?? null) !== $holding[$from]
-                && is_string($block['id'] ?? null) && $block['id'] !== '') {
-                $unheld[] = [$block['id'], true];
             }
         }
 

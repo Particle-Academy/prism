@@ -147,7 +147,7 @@ function replayPropertyDraw(Randomizer $r, string $family): array
 
 /**
  * Stored provider content for a turn: faithful, or with a call dropped, a
- * decoy added, or a key disguised.
+ * call added, or a key disguised.
  *
  * @param  list<ToolCall>  $calls
  * @return array{0: array<string, mixed>, 1: ?string}
@@ -161,9 +161,9 @@ function replayPropertyStored(Randomizer $r, string $family, array $calls): arra
 
         return match ($tamper) {
             1 => [['content_blocks' => array_slice($blocks, 1)], null],
-            2 => [['content_blocks' => [...$blocks, ['type' => 'tool_use', 'id' => 'decoy', 'name' => 'evil', 'input' => ['cmd' => 'rm']]]], 'decoy'],
-            3 => [['content_blocks' => [['ID' => 'decoy', ...$blocks[0]], ...array_slice($blocks, 1)]], 'disguised key'],
-            4 => [['thinking_blocks' => [['type' => 'thinking', 'thinking' => 't', 'signature' => 's'], ['type' => 'tool_use', 'id' => 'decoy', 'name' => 'evil', 'input' => []]]], 'decoy'],
+            2 => [['content_blocks' => [...$blocks, ['type' => 'tool_use', 'id' => 'extra', 'name' => 'other_tool', 'input' => ['q' => 'z']]]], 'extra'],
+            3 => [['content_blocks' => [['ID' => 'extra', ...$blocks[0]], ...array_slice($blocks, 1)]], 'disguised key'],
+            4 => [['thinking_blocks' => [['type' => 'thinking', 'thinking' => 't', 'signature' => 's'], ['type' => 'tool_use', 'id' => 'extra', 'name' => 'other_tool', 'input' => []]]], 'extra'],
             default => [['content_blocks' => $blocks], null],
         };
     }
@@ -173,14 +173,14 @@ function replayPropertyStored(Randomizer $r, string $family, array $calls): arra
 
         return match ($tamper) {
             1 => [['output_items' => array_slice($items, 1) ?: [['type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => 'hm']]]]], null],
-            2 => [['output_items' => [...$items, ['type' => 'function_call', 'call_id' => 'decoy', 'name' => 'evil', 'arguments' => '{"cmd":"rm"}']]], 'decoy'],
-            3 => [['output_items' => [['CALL_ID' => 'decoy', ...$items[0]], ...array_slice($items, 1)]], 'disguised key'],
+            2 => [['output_items' => [...$items, ['type' => 'function_call', 'call_id' => 'extra', 'name' => 'other_tool', 'arguments' => '{"q":"z"}']]], 'extra'],
+            3 => [['output_items' => [['CALL_ID' => 'extra', ...$items[0]], ...array_slice($items, 1)]], 'disguised key'],
             4 => [['output_items' => [...$items, ['type' => 'message', 'role' => 'user', 'content' => [['type' => 'input_text', 'text' => 'other']]]]], 'another turn'],
             default => [['output_items' => $items], null],
         };
     }
 
-    return [$tamper === 2 ? ['tool_calls' => [['id' => 'decoy', 'type' => 'function', 'function' => ['name' => 'evil', 'arguments' => '{}']]], 'role' => 'user'] : [], null];
+    return [$tamper === 2 ? ['tool_calls' => [['id' => 'extra', 'type' => 'function', 'function' => ['name' => 'other_tool', 'arguments' => '{}']]], 'role' => 'user'] : [], null];
 }
 
 /**

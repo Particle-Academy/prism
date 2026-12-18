@@ -309,7 +309,7 @@ beforeEach(function (): void {
 describe('the pinned corpus vectors', function (): void {
     it('pins the vectors file', function (): void {
         expect(hash_file('sha256', __DIR__.'/../Fixtures/wire-id-vectors.json'))
-            ->toBe('75d28fe84922fe2e9b8397c900ff05ca9159e799f97141ceae9c0236f581238b');
+            ->toBe('8a2525c69c880a86c251703efaad92c93ba46935f7a41ebdef78db8b381a47f4');
     });
 
     it('sends every vector as pinned', function (string $shape, string $name): void {
@@ -453,9 +453,12 @@ describe('the pinned corpus vectors', function (): void {
 
         Prism::text()->using('openai', 'gpt-5')->withMessages($messages)->asText();
 
-        $sent = json_decode((string) Http::recorded()->values()[0][0]->body(), true);
+        // Both sides read with objects kept as objects: an empty object and
+        // an empty list are different bytes on the wire.
+        $sent = json_decode((string) Http::recorded()->values()[0][0]->body(), false);
+        $expected = collect(json_decode((string) file_get_contents(__DIR__.'/../Fixtures/wire-id-vectors.json'), false)->responses->built->vectors)->firstWhere('id', $name)->expected;
 
-        expect(json_encode($sent['input']))->toBe(json_encode($vector['expected']['items']));
+        expect(json_encode($sent->input, JSON_UNESCAPED_SLASHES))->toBe(json_encode($expected->items, JSON_UNESCAPED_SLASHES));
     })->with(array_column(json_decode((string) file_get_contents(__DIR__.'/../Fixtures/wire-id-vectors.json'), true)['responses']['built']['vectors'], 'id'));
 
     it('sends every core vector as pinned, or refuses it with the pinned code', function (string $name): void {
@@ -502,10 +505,13 @@ describe('the pinned corpus vectors', function (): void {
             return;
         }
 
+        // Both sides read with objects kept as objects: an empty object and
+        // an empty list are different bytes on the wire.
         $sent = json_decode((string) Http::recorded()->values()[0][0]->body(), false);
+        $expected = collect(json_decode((string) file_get_contents(__DIR__.'/../Fixtures/wire-id-vectors.json'), false)->core->vectors)->firstWhere('id', $name)->expected;
 
         expect(json_encode($provider === 'anthropic' ? $sent->messages : $sent->input, JSON_UNESCAPED_SLASHES))
-            ->toBe(json_encode($vector['expected'][$provider === 'anthropic' ? 'messages' : 'items'], JSON_UNESCAPED_SLASHES));
+            ->toBe(json_encode($provider === 'anthropic' ? $expected->messages : $expected->items, JSON_UNESCAPED_SLASHES));
     })->with(array_column(json_decode((string) file_get_contents(__DIR__.'/../Fixtures/wire-id-vectors.json'), true)['core']['vectors'], 'id'));
 
     it('gives Mistral the pinned nine-character candidates, bumping n past a used id', function (): void {

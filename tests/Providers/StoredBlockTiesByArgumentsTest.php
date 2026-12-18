@@ -140,18 +140,21 @@ it('replays the provider\'s own record of a call whose arguments cannot be read'
     'Responses' => ['openai', ['type' => 'function_call', 'id' => 'fc_m', 'call_id' => 'call_m', 'name' => 'g', 'arguments' => '{"q":']],
 ]);
 
-it('never ties a placeholder, another name or other text to a call whose arguments cannot be read', function (string $provider, array $stored): void {
+// A call whose arguments cannot be read is compared with nothing: a stored
+// call that claims its id and is not its identical record is refused as a
+// call with malformed arguments, under its name or another.
+it('never ties a placeholder, another name or other text to a call whose arguments cannot be read', function (string $provider, array $stored, string $code): void {
     [$sent, $error] = tieSend($provider, tieOwnRecord($provider, $stored));
 
     expect($sent)->toBeFalse()
-        ->and($error?->code())->toBe('malformed_tool_call_arguments');
+        ->and($error?->code())->toBe($code);
 })->with([
-    'Anthropic, an empty placeholder' => ['anthropic', ['type' => 'tool_use', 'id' => 'call_m', 'name' => 'g', 'input' => []]],
-    'Anthropic, another name' => ['anthropic', ['type' => 'tool_use', 'id' => 'call_m', 'name' => 'f', 'input' => '{"q":']],
-    'Anthropic, other text' => ['anthropic', ['type' => 'tool_use', 'id' => 'call_m', 'name' => 'g', 'input' => '{"q":1']],
-    'Responses, an empty placeholder' => ['openai', ['type' => 'function_call', 'id' => 'fc_m', 'call_id' => 'call_m', 'name' => 'g', 'arguments' => '{}']],
-    'Responses, another name' => ['openai', ['type' => 'function_call', 'id' => 'fc_m', 'call_id' => 'call_m', 'name' => 'f', 'arguments' => '{"q":']],
-    'Responses, other text' => ['openai', ['type' => 'function_call', 'id' => 'fc_m', 'call_id' => 'call_m', 'name' => 'g', 'arguments' => '{"q":1']],
+    'Anthropic, an empty placeholder' => ['anthropic', ['type' => 'tool_use', 'id' => 'call_m', 'name' => 'g', 'input' => []], 'malformed_tool_call_arguments'],
+    'Anthropic, another name' => ['anthropic', ['type' => 'tool_use', 'id' => 'call_m', 'name' => 'f', 'input' => '{"q":'], 'malformed_tool_call_arguments'],
+    'Anthropic, other text' => ['anthropic', ['type' => 'tool_use', 'id' => 'call_m', 'name' => 'g', 'input' => '{"q":1'], 'malformed_tool_call_arguments'],
+    'Responses, an empty placeholder' => ['openai', ['type' => 'function_call', 'id' => 'fc_m', 'call_id' => 'call_m', 'name' => 'g', 'arguments' => '{}'], 'malformed_tool_call_arguments'],
+    'Responses, another name' => ['openai', ['type' => 'function_call', 'id' => 'fc_m', 'call_id' => 'call_m', 'name' => 'f', 'arguments' => '{"q":'], 'malformed_tool_call_arguments'],
+    'Responses, other text' => ['openai', ['type' => 'function_call', 'id' => 'fc_m', 'call_id' => 'call_m', 'name' => 'g', 'arguments' => '{"q":1'], 'malformed_tool_call_arguments'],
 ]);
 
 it('refuses a stored content block that is not an object', function (): void {
@@ -255,7 +258,7 @@ it('refuses an unreadable stored entry holding no call under a call\'s id before
  * A stored block or item that holds no call, under an id a call of its turn
  * has, answers nothing: a result beyond the calls of that id is one too many.
  */
-dataset('a decoy beside a call of its id', [
+dataset('a stored call beside a call of its id', [
     'anthropic, unreadable call and its record' => ['anthropic', true],
     'anthropic, readable call and its record' => ['anthropic', false],
     'openai, unreadable call and its record' => ['openai', true],
@@ -284,7 +287,7 @@ it('gives a stored entry holding no call no result under a call\'s id', function
 
     expect($sent)->toBeFalse()
         ->and($error?->code())->toBe('duplicate_tool_call_id');
-})->with('a decoy beside a call of its id');
+})->with('a stored call beside a call of its id');
 
 // A lone call's result is not checked against the call's arguments.
 it('sends a lone call\'s result whatever arguments it names', function (string $provider): void {

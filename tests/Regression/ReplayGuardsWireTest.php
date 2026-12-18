@@ -104,7 +104,7 @@ dataset('replay wire targets', function (): iterable {
     }
 });
 
-it('refuses, or sends safely, every hostile replay', function (array $target, string $entry): void {
+it('refuses, or sends safely, every malformed or ambiguous replay', function (array $target, string $entry): void {
     expect(replayWireRun($target, $entry))->toBe([]);
 })->with('replay wire targets');
 

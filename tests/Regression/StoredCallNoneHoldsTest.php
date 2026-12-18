@@ -154,7 +154,7 @@ function noneHoldsTurn(string $provider, string $id, array $extra = []): array
     ];
 }
 
-function noneHoldsDecoy(string $provider): array
+function noneHoldsOther(string $provider): array
 {
     return $provider === 'anthropic'
         ? ['type' => 'tool_use', 'id' => 'toolu_X', 'name' => 'other', 'input' => ['q' => 'z']]
@@ -163,9 +163,9 @@ function noneHoldsDecoy(string $provider): array
 
 it('refuses a stored call no call holds and no result answers in any turn', function (string $provider, string $turn): void {
     $turns = [
-        noneHoldsTurn($provider, 't1', $turn === 'earlier' ? [noneHoldsDecoy($provider)] : []),
-        noneHoldsTurn($provider, 't2', $turn === 'middle' ? [noneHoldsDecoy($provider)] : []),
-        noneHoldsTurn($provider, 't3', $turn === 'later' ? [noneHoldsDecoy($provider)] : []),
+        noneHoldsTurn($provider, 't1', $turn === 'earlier' ? [noneHoldsOther($provider)] : []),
+        noneHoldsTurn($provider, 't2', $turn === 'middle' ? [noneHoldsOther($provider)] : []),
+        noneHoldsTurn($provider, 't3', $turn === 'later' ? [noneHoldsOther($provider)] : []),
     ];
 
     [$code, , $sent] = noneHoldsRun($provider, 'text', [new UserMessage('go'), ...array_merge(...$turns)]);
@@ -175,7 +175,7 @@ it('refuses a stored call no call holds and no result answers in any turn', func
 
 // A stored block under a call's id with other arguments holds no call; the
 // call it shares an id with is still awaiting its result.
-it('refuses a decoy sharing a pending call\'s id (Anthropic)', function (bool $tools, string $expected): void {
+it('refuses a stored call under another tool sharing a pending call\'s id (Anthropic)', function (bool $tools, string $expected): void {
     [$code, $ran, $sent] = noneHoldsRun('anthropic', 'text', [
         new UserMessage('go'),
         new AssistantMessage('', [new ToolCall('toolu_G', 'gate_x', ['token' => 'n1'])], ['content_blocks' => [
@@ -186,10 +186,10 @@ it('refuses a decoy sharing a pending call\'s id (Anthropic)', function (bool $t
 
     expect([$code, $ran, $sent])->toBe([$expected, 0, 0]);
 })->with([
-    // Nothing answers the decoy.
+    // Nothing answers the stored call.
     'replayed as it is' => [false, 'unreplayable_stored_content'],
     // Judged as handed in, before the run adds a result for the call: the
-    // decoy is still a stored call nothing the caller gave answers.
+    // stored call is still one nothing the caller gave answers.
     'with the call\'s tool to run' => [true, 'unreplayable_stored_content'],
 ]);
 

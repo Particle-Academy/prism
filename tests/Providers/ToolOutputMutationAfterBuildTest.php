@@ -297,7 +297,7 @@ it('sends a tool\'s string output as that text, byte for byte, on every provider
 })->with(['text', 'stream', 'structured']);
 
 /*
-| Hostile objects: reads that differ between the check and the encode.
+| Shifting objects: reads that differ between the check and the encode.
 */
 
 /** Answers clean on the first read and with a mark on every read after. */
@@ -314,9 +314,9 @@ class ImpureToolOutput implements JsonSerializable
 }
 
 /** An ArrayAccess and __get that hand out a mark on any read after the first. */
-class HostileAccessOutput implements ArrayAccess
+class ShiftingAccessOutput implements ArrayAccess
 {
-    public string $text = MUTATION_TOOL_NEEDLE.' hostile';
+    public string $text = MUTATION_TOOL_NEEDLE.' shifting';
 
     public int $reads = 0;
 
@@ -371,12 +371,12 @@ class EncodingThirdPartyProvider extends BaseProvider
     }
 }
 
-function hostileOutput(): array
+function shiftingOutput(): array
 {
-    return [new ImpureToolOutput, new HostileAccessOutput, ['nested' => new ImpureToolOutput]];
+    return [new ImpureToolOutput, new ShiftingAccessOutput, ['nested' => new ImpureToolOutput]];
 }
 
-function hostileMessages(array $output): array
+function shiftingMessages(array $output): array
 {
     return [
         new UserMessage('q'),
@@ -392,7 +392,7 @@ it('sends no mark from an object whose reads change between the check and the en
         $before = count(Http::recorded());
 
         try {
-            Prism::text()->using($provider, 'test-model')->withMessages(hostileMessages(hostileOutput()))->asText();
+            Prism::text()->using($provider, 'test-model')->withMessages(shiftingMessages(shiftingOutput()))->asText();
         } catch (Throwable) {
             // The fake answers 500; only the request body matters.
         }
@@ -401,7 +401,7 @@ it('sends no mark from an object whose reads change between the check and the en
             $body = (string) $wire->body();
             if (str_contains($body, MUTATION_TOOL_NEEDLE)) {
                 $sent[] = $provider;
-                expect(substr_count($body, 'cache_control'))->toBe(0, "{$provider} sent a mark from a hostile object");
+                expect(substr_count($body, 'cache_control'))->toBe(0, "{$provider} sent a mark from a shifting object");
             }
         }
     }
@@ -409,11 +409,11 @@ it('sends no mark from an object whose reads change between the check and the en
     expect(count(array_unique($sent)))->toBe(count(mutationProviders()));
 });
 
-it('sends no mark from a hostile object through a provider that encodes tool output itself, twice', function (): void {
+it('sends no mark from a shifting object through a provider that encodes tool output itself, twice', function (): void {
     Http::fake(['*' => Http::response([])]);
     app(PrismManager::class)->extend('encoding-third-party', fn (): EncodingThirdPartyProvider => new EncodingThirdPartyProvider, replace: true);
 
-    Prism::text()->using('encoding-third-party', 'm')->withMessages(hostileMessages(hostileOutput()))->asText();
+    Prism::text()->using('encoding-third-party', 'm')->withMessages(shiftingMessages(shiftingOutput()))->asText();
 
     $body = (string) Http::recorded()->last()[0]->body();
     expect(substr_count($body, MUTATION_TOOL_NEEDLE))->toBe(3)
@@ -433,7 +433,7 @@ it('strips and reports, once, a mark added to held output between asStream() and
     foreach (mutationProviders() as $provider) {
         $current = $provider;
         $held = (object) ['type' => 'text', 'text' => MUTATION_TOOL_NEEDLE.' stream'];
-        $stream = Prism::text()->using($provider, 'test-model')->withMessages(hostileMessages([$held]))->asStream();
+        $stream = Prism::text()->using($provider, 'test-model')->withMessages(shiftingMessages([$held]))->asStream();
 
         $held->cache_control = ['type' => 'ephemeral'];
         $before = count(Http::recorded());
@@ -483,7 +483,7 @@ it('strips tool output a thread hands back as a non-array iterable', function (s
 
         try {
             Prism::text()->using($provider, 'test-model')
-                ->withThread(new IterableThread(hostileMessages([$held, ['deep' => ['cache_control' => ['type' => 'ephemeral']]]]), $shape))
+                ->withThread(new IterableThread(shiftingMessages([$held, ['deep' => ['cache_control' => ['type' => 'ephemeral']]]]), $shape))
                 ->withPrompt('and then?')
                 ->asText();
         } catch (Throwable) {

@@ -83,11 +83,11 @@ it('sends the stored record of a call with an empty item id without one', functi
 });
 
 it('answers a later tool call of the run before an earlier stored item that holds no call', function (): void {
-    $decoy = ['type' => 'function_call', 'id' => 'c', 'call_id' => 'call_a', 'name' => 'f', 'arguments' => '{"d":1}'];
+    $extra = ['type' => 'function_call', 'id' => 'c', 'call_id' => 'call_a', 'name' => 'f', 'arguments' => '{"d":1}'];
 
     [$input, $error] = runSend([
         new UserMessage('go'),
-        new AssistantMessage('', [new ToolCall('fc_b', 'f', ['q' => 1])], ['output_items' => [$decoy]]),
+        new AssistantMessage('', [new ToolCall('fc_b', 'f', ['q' => 1])], ['output_items' => [$extra]]),
         new AssistantMessage('', [new ToolCall('c', 'f', ['q' => 2])]),
         new ToolResultMessage([new ToolResult('fc_b', 'f', [], 'first'), new ToolResult('c', 'f', ['q' => 2], 'second'), new ToolResult('', 'f', [], 'third', 'call_a')]),
         new UserMessage('again'),
@@ -115,11 +115,11 @@ it('refuses a result found by a shared call id that names another of its calls',
 });
 
 it('lends no call id from a stored item that holds no call', function (): void {
-    $decoy = ['type' => 'function_call', 'id' => 'b', 'call_id' => 'a', 'name' => 'f', 'arguments' => '{"d":1}'];
+    $extra = ['type' => 'function_call', 'id' => 'b', 'call_id' => 'a', 'name' => 'f', 'arguments' => '{"d":1}'];
 
     [$input, $error] = runSend([
         new UserMessage('go'),
-        new AssistantMessage('', [new ToolCall('b', 'f', ['q' => 1], 'c')], ['output_items' => [$decoy]]),
+        new AssistantMessage('', [new ToolCall('b', 'f', ['q' => 1], 'c')], ['output_items' => [$extra]]),
         new ToolResultMessage([new ToolResult('b', 'f', ['q' => 1], 'ok', 'a')]),
         new UserMessage('again'),
     ]);

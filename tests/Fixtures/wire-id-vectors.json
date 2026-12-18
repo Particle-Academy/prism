@@ -1972,7 +1972,7 @@
     }
   },
   "core": {
-    "note": "Core only, not the harness view: the request body core builds from messages, stored provider items replayed (output_items for OpenAI Responses, content_blocks for Anthropic). A user message is role and content. provider is openai-responses, openai-chat, mistral or anthropic. A tool call has id, name, arguments, call_id for a Responses call, and reasoning_id when it has one; a result names its call by id, carries name when it has one, carries call_id when it has one, arguments are the arguments it was run with (absent when the result carries none), and content is its text. expected.items is the Responses input list sent, expected.messages the Anthropic messages sent, expected.refused the typed refusal. The rule and the USED set are as above, and: calls that share an id pair with their results in the order of the MESSAGE, whatever order the body groups them in, never by arguments or name, and a result whose name or arguments contradict the call it pairs with in that order is refused with duplicate_tool_call_id, and an absent value, or arguments of {}, contradicts nothing; a stored item or block goes with its own call, by id and arguments, never by name and never by position, and is sent as stored; a stored item or block with no call on its message is renamed as a call is; a server_tool_use id joins USED and is renamed as a call is, its result block's tool_use_id with it; a stored item keeps the id the provider gave it, and an appended call takes the next free id; a call missing from the stored items, or from the stored content_blocks, is appended after them and renamed when its id is already in USED, never dropped; an appended call whose arguments are unusable (arguments given as a string that is not a JSON object) is refused with malformed_tool_call_arguments, answered or not; on Responses a result pairs with its call by call_id, not by item id, and an item id of \"\" is no item id, so the call is sent with no id key; a stored Anthropic tool_use or tool_result block with no id is refused with invalid_tool_call_id, as an empty id is, and other block types are sent as stored; a result naming a call of its message under another call_id is refused with unresolved_tool_result, and a call or result with no id with invalid_tool_call_id, an empty id being no id, before anything is sent; a result naming no call is sent under its call_id, else its own id; an item id equal to its call_id stays equal. Result order: Scope: one step (one assistant message's calls). A step whose call ids are all distinct is never reordered. Group results and calls by (id, STORED tool name): - A result whose id has exactly one call in the step goes to that call (name not needed). - Where an id repeats, a result goes to the calls with the same id AND the same stored tool name; within one (id, name) group, results fill those calls in ROW ORDER. - A result is UNPLACEABLE only if: it has no name while its id repeats; its id has no call in the step; or its (id, name) group has more results than calls. - If ANY result is unplaceable, the WHOLE step keeps row order. - Stable. Args are NEVER used to place. Names are the names AS STORED on the result rows. Then pair strictly in order and refuse any contradiction (name mismatch; contradicting args, where absent/{} make no claim; count mismatch; late result) with duplicate_tool_call_id. A step is one assistant message with calls and every tool-result message that answers it, up to the next assistant message with calls; its results are placed together across all of those messages, then given back to the messages in the places they held, each message keeping its number of results. A result that names no call of its own step pairs with no call of a later step either: it is sent under its call_id, else its own id, which joins USED, so a later call whose item id equals it is renamed. Stored result blocks pair only with a call block of their own kind: a *_tool_result block with a server_tool_use or mcp_tool_use block, a tool_result with a tool_use; a result block whose id names only a call block of the other kind is refused with duplicate_tool_call_id. A stored item or block that holds no call takes no result when it shares its id (or, on Responses, its call_id) with a call of its message: a result beyond the call's own is refused with duplicate_tool_call_id. The contradiction check covers the whole request: wherever a call's id repeats anywhere in the request, in another step as well as in its own, a result whose name or arguments contradict the call it pairs with is refused with duplicate_tool_call_id; only an id that appears once in the whole request leaves its result's arguments uncompared. Replayed content that holds no call counts as well: a stored block or item holding no call counts by its id (and, on Responses, its call_id) when finding the ids that repeat, and a result it takes is compared with its stored name and arguments. One refusal order holds over the whole request: an invalid id (invalid_tool_call_id) first; then stored content that cannot be read as checked (unreplayable_stored_content); then pairing (malformed_tool_call_arguments, then duplicate_tool_call_id); then a stored call no call holds and no result answers (unreplayable_stored_content). On Responses a call with no call_id is sent under its own id as its call_id, and that call_id counts when finding the ids that repeat; call ids and Responses call_ids are counted apart.",
+    "note": "Core only, not the harness view: the request body core builds from messages, stored provider items replayed (output_items for OpenAI Responses, content_blocks for Anthropic). A user message is role and content. provider is openai-responses, openai-chat, mistral or anthropic. A tool call has id, name, arguments, call_id for a Responses call, and reasoning_id when it has one; a result names its call by id, carries name when it has one, carries call_id when it has one, arguments are the arguments it was run with (absent when the result carries none), and content is its text. expected.items is the Responses input list sent, expected.messages the Anthropic messages sent, expected.refused the typed refusal. The rule and the USED set are as above, and: calls that share an id pair with their results in the order of the MESSAGE, whatever order the body groups them in, never by arguments or name, and a result whose name or arguments contradict the call it pairs with in that order is refused with duplicate_tool_call_id, and an absent value, or arguments of {}, contradicts nothing; a stored item or block goes with its own call, by id, never by position, and is sent as stored when it carries that call's tool name and arguments; a stored item or block that shares a call's id (on Responses, its item id or call_id) on that call's message but names another tool is refused with unreplayable_stored_content, whatever its arguments, and one that names the same tool with other arguments is refused with duplicate_tool_call_id; a stored item or block with no call on its message is renamed as a call is; a server_tool_use id joins USED and is renamed as a call is, its result block's tool_use_id with it; a stored item keeps the id the provider gave it, and an appended call takes the next free id; a call missing from the stored items, or from the stored content_blocks, is appended after them and renamed when its id is already in USED, never dropped; a call whose arguments are unusable (arguments given as a string that is not a JSON object) is sent with empty arguments ({} on Anthropic, \"{}\" on Responses) beside its own result when it is answered and no stored entry anywhere in the request claims its id (on Responses, its call_id), whatever else the stored content holds, and is refused with malformed_tool_call_arguments when it is not answered; where a stored entry claims its id, one with the same tool name and the same argument text holds it and is sent with empty arguments, and any other claim is refused with malformed_tool_call_arguments, nothing being compared when either side's arguments are unusable; which result answers such a call is the host's choice, and the harness answers one only with \"not run\"; on Responses a result pairs with its call by call_id, not by item id, and an item id of \"\" is no item id, so the call is sent with no id key; a stored Anthropic tool_use or tool_result block with no id is refused with invalid_tool_call_id, as an empty id is, and other block types are sent as stored; a result naming a call of its message under another call_id is refused with unresolved_tool_result, and a call or result with no id with invalid_tool_call_id, an empty id being no id, before anything is sent; a result naming no call is sent under its call_id, else its own id; an item id equal to its call_id stays equal. Result order: Scope: one step (one assistant message's calls). A step whose call ids are all distinct is never reordered. Group results and calls by (id, STORED tool name): - A result whose id has exactly one call in the step goes to that call (name not needed). - Where an id repeats, a result goes to the calls with the same id AND the same stored tool name; within one (id, name) group, results fill those calls in ROW ORDER. - A result is UNPLACEABLE only if: it has no name while its id repeats; its id has no call in the step; or its (id, name) group has more results than calls. - If ANY result is unplaceable, the WHOLE step keeps row order. - Stable. Args are NEVER used to place. Names are the names AS STORED on the result rows. Then pair strictly in order and refuse any contradiction (name mismatch; contradicting args, where absent/{} make no claim; count mismatch; late result) with duplicate_tool_call_id. A step is one assistant message with calls and every tool-result message that answers it, up to the next assistant message with calls; its results are placed together across all of those messages, then given back to the messages in the places they held, each message keeping its number of results. A result that names no call of its own step pairs with no call of a later step either: it is sent under its call_id, else its own id, which joins USED, so a later call whose item id equals it is renamed. Stored result blocks pair only with a call block of their own kind: a *_tool_result block with a server_tool_use or mcp_tool_use block, a tool_result with a tool_use; a result block whose id names only a call block of the other kind is refused with duplicate_tool_call_id. A stored item or block that holds no call takes no result when it shares its id (or, on Responses, its call_id) with a call of its message: a result beyond the call's own is refused with duplicate_tool_call_id. The contradiction check covers the whole request: wherever a call's id repeats anywhere in the request, in another step as well as in its own, a result whose name or arguments contradict the call it pairs with is refused with duplicate_tool_call_id; only an id that appears once in the whole request leaves its result's arguments uncompared. Replayed content that holds no call counts as well: a stored block or item holding no call counts by its id (and, on Responses, its call_id) when finding the ids that repeat, and a result it takes is compared with its stored name and arguments. One refusal order holds over the whole request: an invalid id (invalid_tool_call_id) first; then stored content that cannot be read as checked (unreplayable_stored_content); then pairing (malformed_tool_call_arguments, then duplicate_tool_call_id); then a stored call no call holds and no result answers (unreplayable_stored_content). On Responses a call with no call_id is sent under its own id as its call_id, and that call_id counts when finding the ids that repeat; call ids and Responses call_ids are counted apart.",
     "vectors": [
       {
         "id": "core-same-call-id-in-message-order",
@@ -4779,7 +4779,7 @@
       },
       {
         "id": "core-anthropic-appended-call-unusable-arguments",
-        "title": "an appended call whose arguments are not a JSON object, answered: refused",
+        "title": "an appended call whose arguments are not a JSON object, answered, no stored block claiming its id: sent with empty arguments beside its result",
         "provider": "anthropic",
         "messages": [
           {
@@ -4834,12 +4834,56 @@
           }
         ],
         "expected": {
-          "refused": "malformed_tool_call_arguments"
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "tool_use",
+                  "id": "toolu_a",
+                  "name": "probe",
+                  "input": {
+                    "q": "a"
+                  }
+                },
+                {
+                  "type": "tool_use",
+                  "id": "toolu_b",
+                  "name": "probe",
+                  "input": {}
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "tool_result",
+                  "tool_use_id": "toolu_a",
+                  "content": "ok a"
+                },
+                {
+                  "type": "tool_result",
+                  "tool_use_id": "toolu_b",
+                  "content": "ok b"
+                }
+              ]
+            }
+          ]
         }
       },
       {
         "id": "core-responses-appended-call-unusable-arguments",
-        "title": "a Responses call missing from the stored items, whose arguments are not a JSON object, answered: refused",
+        "title": "a Responses call missing from the stored items, whose arguments are not a JSON object, answered, no stored item claiming its call_id: sent with empty arguments beside its result",
         "provider": "openai-responses",
         "messages": [
           {
@@ -4898,12 +4942,1075 @@
           }
         ],
         "expected": {
+          "items": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "input_text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "type": "function_call",
+              "id": "fc_1",
+              "call_id": "call_1",
+              "name": "probe",
+              "arguments": "{\"q\":\"a\"}",
+              "status": "completed"
+            },
+            {
+              "id": "fc_2",
+              "call_id": "call_2",
+              "type": "function_call",
+              "name": "probe",
+              "arguments": "{}"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "call_1",
+              "output": "ok a"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "call_2",
+              "output": "ok b"
+            }
+          ]
+        }
+      },
+      {
+        "id": "core-anthropic-unusable-arguments-answered-empty-blocks",
+        "title": "a call whose arguments are not a JSON object, answered, with an empty stored block list: sent with empty arguments beside its result",
+        "provider": "anthropic",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "toolu_b",
+                "name": "probe",
+                "arguments": "]"
+              }
+            ],
+            "content_blocks": []
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "toolu_b",
+                "name": "probe",
+                "arguments": {},
+                "content": "not run"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "tool_use",
+                  "id": "toolu_b",
+                  "name": "probe",
+                  "input": {}
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "tool_result",
+                  "tool_use_id": "toolu_b",
+                  "content": "not run"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "core-anthropic-unusable-arguments-answered-text-only-blocks",
+        "title": "a call whose arguments are not a JSON object, answered, with stored content holding only text: the text is sent as stored, the call with empty arguments beside its result",
+        "provider": "anthropic",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "toolu_b",
+                "name": "probe",
+                "arguments": "]"
+              }
+            ],
+            "content_blocks": [
+              {
+                "type": "text",
+                "text": "Checking."
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "toolu_b",
+                "name": "probe",
+                "arguments": {},
+                "content": "not run"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Checking."
+                },
+                {
+                  "type": "tool_use",
+                  "id": "toolu_b",
+                  "name": "probe",
+                  "input": {}
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "tool_result",
+                  "tool_use_id": "toolu_b",
+                  "content": "not run"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "core-anthropic-unusable-arguments-answered-beside-stored-call",
+        "title": "a call whose arguments are not a JSON object, answered, beside another call the stored blocks hold: the stored block is sent as stored, the call with empty arguments beside its result",
+        "provider": "anthropic",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "toolu_a",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                }
+              },
+              {
+                "id": "toolu_b",
+                "name": "probe",
+                "arguments": "]"
+              }
+            ],
+            "content_blocks": [
+              {
+                "type": "tool_use",
+                "id": "toolu_a",
+                "name": "probe",
+                "input": {
+                  "q": "a"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "toolu_a",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              },
+              {
+                "id": "toolu_b",
+                "name": "probe",
+                "arguments": {},
+                "content": "not run"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "tool_use",
+                  "id": "toolu_a",
+                  "name": "probe",
+                  "input": {
+                    "q": "a"
+                  }
+                },
+                {
+                  "type": "tool_use",
+                  "id": "toolu_b",
+                  "name": "probe",
+                  "input": {}
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "tool_result",
+                  "tool_use_id": "toolu_a",
+                  "content": "ok a"
+                },
+                {
+                  "type": "tool_result",
+                  "tool_use_id": "toolu_b",
+                  "content": "not run"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "core-anthropic-unusable-arguments-unanswered",
+        "title": "a call whose arguments are not a JSON object, unanswered, beside an answered call the stored blocks hold: refused",
+        "provider": "anthropic",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "toolu_a",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                }
+              },
+              {
+                "id": "toolu_b",
+                "name": "probe",
+                "arguments": "]"
+              }
+            ],
+            "content_blocks": [
+              {
+                "type": "tool_use",
+                "id": "toolu_a",
+                "name": "probe",
+                "input": {
+                  "q": "a"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "toolu_a",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "again"
+          }
+        ],
+        "expected": {
           "refused": "malformed_tool_call_arguments"
         }
       },
       {
-        "id": "core-anthropic-stored-block-ties-by-id-and-arguments",
-        "title": "a stored tool_use block whose name differs from its call's but whose id and arguments match is that call's block: sent as stored, nothing appended",
+        "id": "core-anthropic-unusable-arguments-claimed-same-name-other-arguments",
+        "title": "a call whose arguments are not a JSON object, answered, whose id a stored block with the same tool name and readable arguments claims: nothing is compared, refused as unusable arguments",
+        "provider": "anthropic",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "toolu_b",
+                "name": "probe",
+                "arguments": "]"
+              }
+            ],
+            "content_blocks": [
+              {
+                "type": "tool_use",
+                "id": "toolu_b",
+                "name": "probe",
+                "input": {
+                  "q": "b"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "toolu_b",
+                "name": "probe",
+                "arguments": {},
+                "content": "not run"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "refused": "malformed_tool_call_arguments"
+        }
+      },
+      {
+        "id": "core-anthropic-unusable-arguments-claimed-other-name",
+        "title": "a call whose arguments are not a JSON object, answered, whose id a stored block with another tool name and readable arguments claims: nothing is compared, refused as unusable arguments",
+        "provider": "anthropic",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "toolu_b",
+                "name": "probe",
+                "arguments": "]"
+              }
+            ],
+            "content_blocks": [
+              {
+                "type": "tool_use",
+                "id": "toolu_b",
+                "name": "lookup",
+                "input": {
+                  "q": "b"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "toolu_b",
+                "name": "probe",
+                "arguments": {},
+                "content": "not run"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "refused": "malformed_tool_call_arguments"
+        }
+      },
+      {
+        "id": "core-anthropic-unusable-arguments-claimed-same-name-same-text",
+        "title": "a call whose arguments are not a JSON object, answered, whose stored block has the same id, tool name and argument text: the block holds the call and is sent with empty arguments beside its result",
+        "provider": "anthropic",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "toolu_b",
+                "name": "probe",
+                "arguments": "]"
+              }
+            ],
+            "content_blocks": [
+              {
+                "type": "tool_use",
+                "id": "toolu_b",
+                "name": "probe",
+                "input": "]"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "toolu_b",
+                "name": "probe",
+                "arguments": {},
+                "content": "not run"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "tool_use",
+                  "id": "toolu_b",
+                  "name": "probe",
+                  "input": {}
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "tool_result",
+                  "tool_use_id": "toolu_b",
+                  "content": "not run"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "core-anthropic-unusable-arguments-claimed-same-name-other-unreadable-text",
+        "title": "a call whose arguments are not a JSON object, answered, whose id a stored block with the same tool name and other unreadable argument text claims: refused as unusable arguments",
+        "provider": "anthropic",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "toolu_b",
+                "name": "probe",
+                "arguments": "]"
+              }
+            ],
+            "content_blocks": [
+              {
+                "type": "tool_use",
+                "id": "toolu_b",
+                "name": "probe",
+                "input": "{bad"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "toolu_b",
+                "name": "probe",
+                "arguments": {},
+                "content": "not run"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "refused": "malformed_tool_call_arguments"
+        }
+      },
+      {
+        "id": "core-responses-unusable-arguments-answered-empty-items",
+        "title": "a call whose arguments are not a JSON object, answered, with an empty stored item list: sent with empty arguments beside its result",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "fc_2",
+                "name": "probe",
+                "arguments": "]",
+                "call_id": "call_2"
+              }
+            ],
+            "output_items": []
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_2",
+                "name": "probe",
+                "call_id": "call_2",
+                "arguments": {},
+                "content": "not run"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "items": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "input_text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "id": "fc_2",
+              "call_id": "call_2",
+              "type": "function_call",
+              "name": "probe",
+              "arguments": "{}"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "call_2",
+              "output": "not run"
+            }
+          ]
+        }
+      },
+      {
+        "id": "core-responses-unusable-arguments-answered-text-only-items",
+        "title": "a call whose arguments are not a JSON object, answered, with stored content holding only text: the text is sent as stored, the call with empty arguments beside its result",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "fc_2",
+                "name": "probe",
+                "arguments": "]",
+                "call_id": "call_2"
+              }
+            ],
+            "output_items": [
+              {
+                "type": "message",
+                "id": "msg_1",
+                "role": "assistant",
+                "status": "completed",
+                "content": [
+                  {
+                    "type": "output_text",
+                    "text": "Checking."
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_2",
+                "name": "probe",
+                "call_id": "call_2",
+                "arguments": {},
+                "content": "not run"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "items": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "input_text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "type": "message",
+              "id": "msg_1",
+              "role": "assistant",
+              "status": "completed",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": "Checking."
+                }
+              ]
+            },
+            {
+              "id": "fc_2",
+              "call_id": "call_2",
+              "type": "function_call",
+              "name": "probe",
+              "arguments": "{}"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "call_2",
+              "output": "not run"
+            }
+          ]
+        }
+      },
+      {
+        "id": "core-responses-unusable-arguments-answered-beside-stored-call",
+        "title": "a call whose arguments are not a JSON object, answered, beside another call the stored items hold: the stored item is sent as stored, the call with empty arguments beside its result",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "fc_1",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                },
+                "call_id": "call_1"
+              },
+              {
+                "id": "fc_2",
+                "name": "probe",
+                "arguments": "]",
+                "call_id": "call_2"
+              }
+            ],
+            "output_items": [
+              {
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_1",
+                "name": "probe",
+                "arguments": "{\"q\":\"a\"}",
+                "status": "completed"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_1",
+                "name": "probe",
+                "call_id": "call_1",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              },
+              {
+                "id": "fc_2",
+                "name": "probe",
+                "call_id": "call_2",
+                "arguments": {},
+                "content": "not run"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "items": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "input_text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "type": "function_call",
+              "id": "fc_1",
+              "call_id": "call_1",
+              "name": "probe",
+              "arguments": "{\"q\":\"a\"}",
+              "status": "completed"
+            },
+            {
+              "id": "fc_2",
+              "call_id": "call_2",
+              "type": "function_call",
+              "name": "probe",
+              "arguments": "{}"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "call_1",
+              "output": "ok a"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "call_2",
+              "output": "not run"
+            }
+          ]
+        }
+      },
+      {
+        "id": "core-responses-unusable-arguments-unanswered",
+        "title": "a call whose arguments are not a JSON object, unanswered, beside an answered call the stored items hold: refused",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "fc_1",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                },
+                "call_id": "call_1"
+              },
+              {
+                "id": "fc_2",
+                "name": "probe",
+                "arguments": "]",
+                "call_id": "call_2"
+              }
+            ],
+            "output_items": [
+              {
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_1",
+                "name": "probe",
+                "arguments": "{\"q\":\"a\"}",
+                "status": "completed"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_1",
+                "name": "probe",
+                "call_id": "call_1",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "again"
+          }
+        ],
+        "expected": {
+          "refused": "malformed_tool_call_arguments"
+        }
+      },
+      {
+        "id": "core-responses-unusable-arguments-claimed-same-name-other-arguments",
+        "title": "a call whose arguments are not a JSON object, answered, whose id a stored item with the same tool name and readable arguments claims: nothing is compared, refused as unusable arguments",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "fc_2",
+                "name": "probe",
+                "arguments": "]",
+                "call_id": "call_2"
+              }
+            ],
+            "output_items": [
+              {
+                "type": "function_call",
+                "id": "fc_2",
+                "call_id": "call_2",
+                "name": "probe",
+                "arguments": "{\"q\":\"b\"}",
+                "status": "completed"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_2",
+                "name": "probe",
+                "call_id": "call_2",
+                "arguments": {},
+                "content": "not run"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "refused": "malformed_tool_call_arguments"
+        }
+      },
+      {
+        "id": "core-responses-unusable-arguments-claimed-other-name",
+        "title": "a call whose arguments are not a JSON object, answered, whose id a stored item with another tool name and readable arguments claims: nothing is compared, refused as unusable arguments",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "fc_2",
+                "name": "probe",
+                "arguments": "]",
+                "call_id": "call_2"
+              }
+            ],
+            "output_items": [
+              {
+                "type": "function_call",
+                "id": "fc_2",
+                "call_id": "call_2",
+                "name": "lookup",
+                "arguments": "{\"q\":\"b\"}",
+                "status": "completed"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_2",
+                "name": "probe",
+                "call_id": "call_2",
+                "arguments": {},
+                "content": "not run"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "refused": "malformed_tool_call_arguments"
+        }
+      },
+      {
+        "id": "core-responses-unusable-arguments-claimed-same-name-same-text",
+        "title": "a call whose arguments are not a JSON object, answered, whose stored item has the same id, tool name and argument text: the item holds the call and is sent with empty arguments beside its result",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "fc_2",
+                "name": "probe",
+                "arguments": "]",
+                "call_id": "call_2"
+              }
+            ],
+            "output_items": [
+              {
+                "type": "function_call",
+                "id": "fc_2",
+                "call_id": "call_2",
+                "name": "probe",
+                "arguments": "]",
+                "status": "completed"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_2",
+                "name": "probe",
+                "call_id": "call_2",
+                "arguments": {},
+                "content": "not run"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "items": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "input_text",
+                  "text": "go"
+                }
+              ]
+            },
+            {
+              "type": "function_call",
+              "id": "fc_2",
+              "call_id": "call_2",
+              "name": "probe",
+              "arguments": "{}",
+              "status": "completed"
+            },
+            {
+              "type": "function_call_output",
+              "call_id": "call_2",
+              "output": "not run"
+            }
+          ]
+        }
+      },
+      {
+        "id": "core-responses-unusable-arguments-claimed-same-name-other-unreadable-text",
+        "title": "a call whose arguments are not a JSON object, answered, whose id a stored item with the same tool name and other unreadable argument text claims: refused as unusable arguments",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "fc_2",
+                "name": "probe",
+                "arguments": "]",
+                "call_id": "call_2"
+              }
+            ],
+            "output_items": [
+              {
+                "type": "function_call",
+                "id": "fc_2",
+                "call_id": "call_2",
+                "name": "probe",
+                "arguments": "{bad",
+                "status": "completed"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_2",
+                "name": "probe",
+                "call_id": "call_2",
+                "arguments": {},
+                "content": "not run"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "refused": "malformed_tool_call_arguments"
+        }
+      },
+      {
+        "id": "core-anthropic-stored-block-other-name",
+        "title": "a stored tool_use block with its call's id and arguments but another tool name, answered: refused, never sent",
         "provider": "anthropic",
         "messages": [
           {
@@ -4946,40 +6053,258 @@
           }
         ],
         "expected": {
-          "messages": [
-            {
-              "role": "user",
-              "content": [
-                {
-                  "type": "text",
-                  "text": "go"
+          "refused": "unreplayable_stored_content"
+        }
+      },
+      {
+        "id": "core-responses-stored-item-other-name",
+        "title": "a stored function_call item with its call's item id, call_id and arguments but another tool name, answered: refused, never sent",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "fc_1",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                },
+                "call_id": "call_1"
+              }
+            ],
+            "output_items": [
+              {
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_1",
+                "name": "lookup",
+                "arguments": "{\"q\":\"a\"}",
+                "status": "completed"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_1",
+                "name": "probe",
+                "call_id": "call_1",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "refused": "unreplayable_stored_content"
+        }
+      },
+      {
+        "id": "core-anthropic-stored-block-other-arguments",
+        "title": "a stored tool_use block with its call's id and tool name but other arguments, answered: refused as a contradiction, never sent",
+        "provider": "anthropic",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "toolu_1",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
                 }
-              ]
-            },
-            {
-              "role": "assistant",
-              "content": [
-                {
-                  "type": "tool_use",
-                  "id": "toolu_1",
-                  "name": "lookup",
-                  "input": {
-                    "q": "a"
-                  }
+              }
+            ],
+            "content_blocks": [
+              {
+                "type": "tool_use",
+                "id": "toolu_1",
+                "name": "probe",
+                "input": {
+                  "q": "b"
                 }
-              ]
-            },
-            {
-              "role": "user",
-              "content": [
-                {
-                  "type": "tool_result",
-                  "tool_use_id": "toolu_1",
-                  "content": "ok a"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "toolu_1",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "refused": "duplicate_tool_call_id"
+        }
+      },
+      {
+        "id": "core-responses-stored-item-other-arguments",
+        "title": "a stored function_call item with its call's item id, call_id and tool name but other arguments, answered: refused as a contradiction, never sent",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "fc_1",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                },
+                "call_id": "call_1"
+              }
+            ],
+            "output_items": [
+              {
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_1",
+                "name": "probe",
+                "arguments": "{\"q\":\"b\"}",
+                "status": "completed"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_1",
+                "name": "probe",
+                "call_id": "call_1",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "refused": "duplicate_tool_call_id"
+        }
+      },
+      {
+        "id": "core-anthropic-stored-block-other-name-and-arguments",
+        "title": "a stored tool_use block with its call's id but another tool name and other arguments, answered: refused, never sent",
+        "provider": "anthropic",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "toolu_1",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
                 }
-              ]
-            }
-          ]
+              }
+            ],
+            "content_blocks": [
+              {
+                "type": "tool_use",
+                "id": "toolu_1",
+                "name": "lookup",
+                "input": {
+                  "q": "b"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "toolu_1",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "refused": "unreplayable_stored_content"
+        }
+      },
+      {
+        "id": "core-responses-stored-item-other-name-and-arguments",
+        "title": "a stored function_call item with its call's item id and call_id but another tool name and other arguments, answered: refused, never sent",
+        "provider": "openai-responses",
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "fc_1",
+                "name": "probe",
+                "arguments": {
+                  "q": "a"
+                },
+                "call_id": "call_1"
+              }
+            ],
+            "output_items": [
+              {
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_1",
+                "name": "lookup",
+                "arguments": "{\"q\":\"b\"}",
+                "status": "completed"
+              }
+            ]
+          },
+          {
+            "role": "tool_results",
+            "results": [
+              {
+                "id": "fc_1",
+                "name": "probe",
+                "call_id": "call_1",
+                "arguments": {
+                  "q": "a"
+                },
+                "content": "ok a"
+              }
+            ]
+          }
+        ],
+        "expected": {
+          "refused": "unreplayable_stored_content"
         }
       },
       {

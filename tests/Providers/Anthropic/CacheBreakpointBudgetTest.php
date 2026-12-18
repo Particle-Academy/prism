@@ -272,7 +272,7 @@ it('keeps an automatic mark that breaks no rule', function (): void {
 it('neither counts nor strips a cache_control key inside tool-call input', function (): void {
     fakeAnthropicOk();
 
-    $hostileInput = ['cache_control' => ['type' => 'ephemeral'], 'nested' => ['cache_control' => ['type' => 'ephemeral', 'ttl' => '1h']]];
+    $markedInput = ['cache_control' => ['type' => 'ephemeral'], 'nested' => ['cache_control' => ['type' => 'ephemeral', 'ttl' => '1h']]];
 
     Prism::text()
         ->using('anthropic', BUDGET_MODEL)
@@ -280,14 +280,14 @@ it('neither counts nor strips a cache_control key inside tool-call input', funct
             explicit('a'), new AssistantMessage('1'),
             explicit('b'), new AssistantMessage('2'),
             explicit('c'),
-            new AssistantMessage('', [new ToolCall('call_1', 'search', $hostileInput)]),
+            new AssistantMessage('', [new ToolCall('call_1', 'search', $markedInput)]),
             explicit('d'),
         ])
         ->asText();
 
     $body = sentBody();
     expectAcceptableToAnthropic($body);
-    expect(json_encode($body['messages'][5]['content'][0]['input']))->toBe(json_encode($hostileInput));
+    expect(json_encode($body['messages'][5]['content'][0]['input']))->toBe(json_encode($markedInput));
 });
 
 it('merges a derived mark with the caller\'s marks instead of standing aside', function (): void {

@@ -282,8 +282,9 @@ class ToolCallWireIds
 
     /**
      * Which of $toolCalls (not yet in $taken) a stored call block or item
-     * records: the first with its id and the same arguments, never by name or
-     * position alone. Null when none does.
+     * records: the first with its id, its tool name (when the block or item
+     * names one) and the same arguments, never by name or position alone.
+     * Null when none does.
      *
      * Arguments that cannot be read are not arguments. A call holding them is
      * recorded only by the provider's own record of it: a block or item with
@@ -327,6 +328,10 @@ class ToolCallWireIds
                 continue;
             }
             if ($idOf($toolCall) !== $id) {
+                continue;
+            }
+            // Under another tool's name it records a call the turn did not make.
+            if ($name !== null && $name !== $toolCall->name) {
                 continue;
             }
 
