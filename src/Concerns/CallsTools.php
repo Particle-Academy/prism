@@ -912,10 +912,14 @@ trait CallsTools
      * or its requests repeat an approval id. A repeated id cannot say which
      * call a decision belongs to, and one approval id would answer every
      * request that carries it.
+     *
+     * A call is keyed by the id the model gave it: its result id (a
+     * Responses call_id) when it has one, else its id. Two Responses calls
+     * under one call_id repeat an id whatever their item ids are.
      */
     protected static function stepRepeatsCallIds(AssistantMessage $assistantMessage): bool
     {
-        $callIds = array_map(fn (ToolCall $toolCall): string => $toolCall->id, $assistantMessage->toolCalls);
+        $callIds = array_map(fn (ToolCall $toolCall): string => $toolCall->resultId ?? $toolCall->id, $assistantMessage->toolCalls);
         $requestCallIds = array_map(fn (ToolApprovalRequest $request): string => $request->toolCallId, $assistantMessage->toolApprovalRequests);
         $approvalIds = array_map(fn (ToolApprovalRequest $request): string => $request->approvalId, $assistantMessage->toolApprovalRequests);
 
