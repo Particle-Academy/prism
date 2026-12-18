@@ -24,6 +24,7 @@ use Prism\Prism\Contracts\Schema;
 use Prism\Prism\Enums\TelemetryOperation;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Support\CacheHints;
+use Prism\Prism\Support\ReplayableMessages;
 use Prism\Prism\Telemetry\Telemetry;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
 
@@ -62,6 +63,8 @@ class PendingRequest
         try {
             // Every request the call sends reports what it dropped first.
             $response = $request->whileSending(fn (): Response => $this->provider->structured($request));
+            // The caller reads back its own messages, not the copies sent.
+            $response = ReplayableMessages::restoreStructuredOriginals($response);
 
             Telemetry::completed($context, $response, $response->finishReason, $response->usage);
 

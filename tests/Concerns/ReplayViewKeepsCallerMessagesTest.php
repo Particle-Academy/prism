@@ -71,7 +71,10 @@ it('gives back the caller\'s own message objects, not the copies a provider was 
     $sent = (string) Http::recorded()->first()[0]->body();
     expect($sent)->not->toContain('cache_control')->not->toContain('{\"key\":');
 
-    $readBack = [$response->messages->all(), ...$response->steps->map(fn ($step): array => $step->messages)->all()];
+    // A structured response keeps messages on its steps only.
+    $readBack = [...($path === 'text' ? [$response->messages->all()] : []), ...$response->steps->map(fn ($step): array => $step->messages)->all()];
+
+    expect($readBack)->not->toBe([]);
 
     foreach ($readBack as $messages) {
         foreach ($handed as $index => $message) {

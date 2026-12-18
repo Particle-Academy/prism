@@ -29,6 +29,7 @@ use Prism\Prism\Streaming\Adapters\SSEAdapter;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StreamEvent;
 use Prism\Prism\Support\CacheHints;
+use Prism\Prism\Support\ReplayableMessages;
 use Prism\Prism\Telemetry\Telemetry;
 use Prism\Prism\Telemetry\TelemetryContext;
 use Prism\Prism\Tool;
@@ -74,6 +75,8 @@ class PendingRequest
         try {
             // Every request the call sends reports what it dropped first.
             $response = $request->whileSending(fn (): Response => $this->provider->text($request));
+            // The caller reads back its own messages, not the copies sent.
+            $response = ReplayableMessages::restoreTextOriginals($response);
 
             Telemetry::completed($context, $response, $response->finishReason, $response->usage);
 
