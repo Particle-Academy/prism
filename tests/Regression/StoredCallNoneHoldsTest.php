@@ -242,3 +242,22 @@ it('refuses a stored call naming another tool beside its pending call at the end
     // The call's tool runs nothing first: the request is refused before it.
     expect(noneHoldsRun($provider, $path, $messages, $tools, false))->toBe(['unreplayable_stored_content', 0, 0]);
 })->with(['anthropic', 'openai'])->with(['text', 'stream', 'structured'])->with(['no tools' => false, 'the call\'s tool' => true]);
+
+it('refuses a stored call naming another tool beside its gated pending call, whatever the decision', function (string $provider, string $path, string $decision): void {
+    $call = $provider === 'anthropic' ? new ToolCall('toolu_g', 'gate_x', ['token' => 'n1']) : new ToolCall('fc_g', 'gate_x', ['token' => 'n1'], 'call_g');
+    $stored = $provider === 'anthropic'
+        ? ['content_blocks' => [['type' => 'tool_use', 'id' => 'toolu_g', 'name' => 'other', 'input' => ['token' => 'n1']]]]
+        : ['output_items' => [['type' => 'function_call', 'id' => 'fc_g', 'call_id' => 'call_g', 'name' => 'other', 'arguments' => '{"token":"n1"}']]];
+    $messages = [
+        new UserMessage('go'),
+        new AssistantMessage('', [$call], $stored, [new ToolApprovalRequest('apr_1', $call->id, ToolApprovalRequest::ARGUMENTS_AS_SENT)]),
+    ];
+
+    if ($decision !== 'none') {
+        $messages[] = new ToolResultMessage([], [new ToolApprovalResponse('apr_1', $decision === 'approved')]);
+    }
+
+    // A result the run makes up answers nothing the caller's conversation
+    // stored: judged as handed in, before any call is resolved.
+    expect(noneHoldsRun($provider, $path, $messages))->toBe(['unreplayable_stored_content', 0, 0]);
+})->with(['anthropic', 'openai'])->with(['text', 'stream', 'structured'])->with(['no decision' => 'none', 'approved' => 'approved', 'denied' => 'denied']);
