@@ -90,4 +90,23 @@ class ReplayGuards
 
         return $decoded instanceof stdClass ? $decoded : new stdClass;
     }
+
+    /**
+     * An object as the map it writes (a stored input a host decoded as an
+     * object), so it is read as a call reads its arguments; anything else as is.
+     *
+     * @throws PrismStoredContentRefused
+     */
+    public static function asArray(mixed $value): mixed
+    {
+        if (! is_object($value)) {
+            return $value;
+        }
+
+        try {
+            return json_decode(json_encode($value, JSON_THROW_ON_ERROR), true, self::MAX_DEPTH, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            throw new PrismStoredContentRefused;
+        }
+    }
 }

@@ -207,7 +207,7 @@ class MessageMap
         $cacheControl = self::normalizeCacheControl($message);
 
         if (is_array($message->additionalContent['content_blocks'] ?? null)) {
-            return self::mapAssistantContentBlocks($message, $message->additionalContent['content_blocks'], $cacheControl);
+            return self::mapAssistantContentBlocks(self::pairedContentBlocks($message, $message->additionalContent['content_blocks']), $cacheControl);
         }
 
         $content = self::mapAssistantThinking($message);
@@ -359,17 +359,24 @@ class MessageMap
      * Anything else would tell the provider something about the turn's tool
      * calls that is not what they were, and the request is refused.
      *
+     * Checks the blocks as they will be replayed and returns the stored blocks
+     * with each paired call's input in place, for mapAssistantContentBlocks().
+     *
      * @param  array<array-key, mixed>  $contentBlocks
-     * @param  array<string, mixed>|null  $cacheControl
-     * @return array<string, mixed>
+     * @return array<int, array<string, mixed>>
      *
      * @throws PrismStoredContentRefused
      */
-    protected static function mapAssistantContentBlocks(AssistantMessage $message, array $contentBlocks, ?array $cacheControl): array
+    protected static function pairedContentBlocks(AssistantMessage $message, array $contentBlocks): array
     {
-        foreach ($contentBlocks as $block) {
+        foreach ($contentBlocks as $key => $block) {
             if (! is_array($block) || ! is_string($block['type'] ?? null)) {
                 throw new PrismStoredContentRefused;
+            }
+
+            // An input a host decoded as an object is the map it writes.
+            if (is_object($block['input'] ?? null)) {
+                $contentBlocks[$key]['input'] = ReplayGuards::asArray($block['input']);
             }
         }
 
@@ -381,7 +388,9 @@ class MessageMap
             $message->toolCalls,
         );
 
-        foreach ($content as $index => $block) {
+        $inputs = [];
+
+        foreach ($content as $block) {
             $type = $block['type'] ?? null;
 
             // Block types are lower-case words; a type written any other way
@@ -415,9 +424,29 @@ class MessageMap
             }
 
             // What was compared is what is sent: the call's own arguments.
-            $content[$index]['input'] = ReplayGuards::callArguments($unclaimed[$held][0]);
+            // Held as a map, the form replay reads a stored input in.
+            $inputs[$unclaimed[$held][0]->id] = ReplayGuards::asArray(ReplayGuards::callArguments($unclaimed[$held][0]));
             unset($unclaimed[$held]);
         }
+
+        // By id: a block of the same id that replay drops is not sent anyway.
+        foreach ($contentBlocks as $key => $block) {
+            if ($block['type'] === 'tool_use' && isset($inputs[$block['id'] ?? null])) {
+                $contentBlocks[$key]['input'] = $inputs[$block['id']];
+            }
+        }
+
+        return array_values($contentBlocks);
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $contentBlocks
+     * @param  array<string, mixed>|null  $cacheControl
+     * @return array<string, mixed>
+     */
+    protected static function mapAssistantContentBlocks(array $contentBlocks, ?array $cacheControl): array
+    {
+        $content = ContentBlocks::forReplay($contentBlocks);
 
         return [
             'role' => 'assistant',
