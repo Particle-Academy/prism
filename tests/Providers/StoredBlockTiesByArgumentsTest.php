@@ -203,3 +203,49 @@ it('refuses a stored server tool result with no usable tool_use_id in provider t
     expect($sent)->toBeFalse()
         ->and($error?->code())->toBe('invalid_tool_call_id');
 })->with('server results without an id');
+
+dataset('server calls without an id', [
+    'no id' => [[]],
+    'a null id' => [['id' => null]],
+    'an empty id' => [['id' => '']],
+    'an id that is not text' => [['id' => 5]],
+]);
+
+it('refuses a stored server tool call with no usable id', function (string $type, string $where, array $id): void {
+    $call = ['type' => $type, ...$id, 'name' => 'web_search', 'input' => ['query' => 'q']];
+    $stored = $where === 'content blocks'
+        ? ['content_blocks' => [$call, ['type' => 'text', 'text' => 'found']]]
+        : ['provider_tool_calls' => [$call]];
+
+    [$sent, $error] = tieSend('anthropic', [
+        new UserMessage('go'),
+        new AssistantMessage('found', [], $stored),
+        new UserMessage('more'),
+    ]);
+
+    expect($sent)->toBeFalse()
+        ->and($error?->code())->toBe('invalid_tool_call_id');
+})->with(['server_tool_use', 'mcp_tool_use'])->with(['content blocks', 'provider tool calls'])->with('server calls without an id');
+
+/*
+ * A stored entry whose arguments cannot be read, holding no call, stands in
+ * for nothing a result can answer with arguments: a result with arguments
+ * paired with it contradicts it. A result with none claims nothing.
+ */
+it('refuses results with arguments where an unreadable stored entry holding no call shares their id', function (string $provider): void {
+    $stored = $provider === 'anthropic'
+        ? ['content_blocks' => [['type' => 'tool_use', 'id' => 'a', 'name' => 'f', 'input' => '{bad']]]
+        : ['output_items' => [['type' => 'function_call', 'id' => 'fc_a', 'call_id' => 'a', 'name' => 'f', 'arguments' => '{bad']]];
+
+    [$sent, $error] = tieSend($provider, [
+        new UserMessage('go'),
+        new AssistantMessage('', [new ToolCall('a', 'f', ['q' => '1'], $provider === 'openai' ? 'a' : null)], $stored),
+        new ToolResultMessage([
+            new ToolResult('a', 'f', ['q' => '1'], 'one', $provider === 'openai' ? 'a' : null),
+            new ToolResult('a', 'f', ['q' => '1'], 'two', $provider === 'openai' ? 'a' : null),
+        ]),
+    ]);
+
+    expect($sent)->toBeFalse()
+        ->and($error?->code())->toBe('duplicate_tool_call_id');
+})->with(['anthropic', 'openai']);

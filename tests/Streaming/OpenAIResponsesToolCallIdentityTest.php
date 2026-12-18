@@ -140,8 +140,32 @@ it('keeps Responses item identity stable and distinct from the real provider res
         ['index' => 7, 'id' => null, 'call_id' => 'call_oslo', 'city' => 'Oslo']]],
 ]);
 
-it('refuses a Responses function call without a real non-empty provider result key before executing any tool', function (mixed $callId, bool $omit): void {
+// A call_id the provider did not send is given when received, as every
+// provider's call id is: the call runs once and is answered under it.
+it('gives a Responses function call received without a call_id a fresh one, and runs it once', function (mixed $callId, bool $omit): void {
     fakeResponsesIdentity([['index' => 4, 'id' => 'fc_original', 'call_id' => $callId, 'omit_call_id' => $omit, 'city' => 'Paris']]);
+    $invoked = 0;
+    $tool = Tool::as('weather')->for('Owned fixture')->withStringParameter('city', 'City')
+        ->using(function (string $city) use (&$invoked): string {
+            $invoked++;
+
+            return 'ran';
+        });
+    $events = iterator_to_array(Prism::text()->using(Provider::OpenAI, 'fixture-model')->withPrompt('Owned question')
+        ->withTools([$tool])->withMaxSteps(2)->asStream(), false);
+    $call = collect($events)->first(fn (StreamEvent $event): bool => $event instanceof ToolCallEvent)->toolCall;
+    $wire = Http::recorded()[1][0]->data()['input'];
+    $sent = array_values(array_filter($wire, fn (array $item): bool => in_array($item['type'] ?? null, ['function_call', 'function_call_output'], true)));
+
+    expect($invoked)->toBe(1)
+        ->and($call->resultId)->toMatch('/\Aopenai_[0-9A-Z]{26}\z/')
+        ->and(array_column($sent, 'call_id'))->toBe([$call->resultId, $call->resultId]);
+})->with(['null call_id' => [null, false], 'empty call_id' => ['', false], 'absent call_id' => [null, true]]);
+
+// A call_id that is not text is no id the provider could pair by, and not
+// one that is missing either: refused before any tool runs.
+it('refuses a Responses function call whose call_id is not text before executing any tool', function (): void {
+    fakeResponsesIdentity([['index' => 4, 'id' => 'fc_original', 'call_id' => 123, 'omit_call_id' => false, 'city' => 'Paris']]);
     $invoked = 0;
     $tool = Tool::as('weather')->for('Owned fixture')->withStringParameter('city', 'City')
         ->using(function () use (&$invoked): string {
@@ -158,4 +182,4 @@ it('refuses a Responses function call without a real non-empty provider result k
         expect($invoked)->toBe(0);
         Http::assertSentCount(1);
     }
-})->with(['null call_id' => [null, false], 'empty call_id' => ['', false], 'non-string call_id' => [123, false], 'absent call_id' => [null, true]]);
+});
