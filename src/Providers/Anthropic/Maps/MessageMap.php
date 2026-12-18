@@ -368,7 +368,7 @@ class MessageMap
     protected static function mapAssistantContentBlocks(AssistantMessage $message, array $contentBlocks, ?array $cacheControl): array
     {
         foreach ($contentBlocks as $block) {
-            if (! is_array($block)) {
+            if (! is_array($block) || ! is_string($block['type'] ?? null)) {
                 throw new PrismStoredContentRefused;
             }
         }

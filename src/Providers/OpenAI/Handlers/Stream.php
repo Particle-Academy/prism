@@ -468,6 +468,10 @@ class Stream
                     $item['id'] = $providerId;
                 }
                 $item['call_id'] = $call['call_id'];
+                // The kept item replays beside the call, so it carries what the
+                // deltas carried when the finished item leaves that out.
+                $item['name'] ??= $call['name'] ?? null;
+                $item['arguments'] ??= $call['arguments'] ?? null;
             }
         }
         $this->state->addOutputItem(
