@@ -175,16 +175,16 @@ class OutputItems
         // A call_id given when the reply was received is stored with the
         // call; an empty item id is no id, and is not stored.
         foreach ($replayed as $at => $item) {
-            if (! is_array($item) || ($item['type'] ?? null) !== 'function_call') {
+            if (! is_array($item)) {
                 continue;
             }
-
+            if (($item['type'] ?? null) !== 'function_call') {
+                continue;
+            }
             $received = $output[$at] ?? null;
 
-            if (($item['call_id'] ?? null) === null || $item['call_id'] === '') {
-                if (is_array($received) && is_string($received['call_id'] ?? null)) {
-                    $item['call_id'] = $received['call_id'];
-                }
+            if ((($item['call_id'] ?? null) === null || $item['call_id'] === '') && (is_array($received) && is_string($received['call_id'] ?? null))) {
+                $item['call_id'] = $received['call_id'];
             }
 
             if (($item['id'] ?? null) === '') {
@@ -217,10 +217,12 @@ class OutputItems
         }
 
         foreach ($output as $at => $item) {
-            if (! is_array($item) || ($item['type'] ?? null) !== 'function_call') {
+            if (! is_array($item)) {
                 continue;
             }
-
+            if (($item['type'] ?? null) !== 'function_call') {
+                continue;
+            }
             foreach (['call_id', 'id'] as $key) {
                 if (($item[$key] ?? null) === null || $item[$key] === '') {
                     $item[$key] = ToolCallId::resolve(null, 'openai');

@@ -71,6 +71,32 @@ class ReplayGuards
     ];
 
     /**
+     * Unicode White_Space, spelled as codepoints so every port uses the same
+     * set rather than its own trim().
+     */
+    public const WHITE_SPACE = '\x{0009}-\x{000D}\x{0020}\x{0085}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}';
+
+    /**
+     * Unicode Default_Ignorable_Code_Point: characters a renderer shows as
+     * nothing (soft hyphen, combining grapheme joiner, Hangul fillers,
+     * zero-width and bidi format characters, variation selectors, tags).
+     */
+    public const DEFAULT_IGNORABLE = '\x{00AD}\x{034F}\x{061C}\x{115F}\x{1160}\x{17B4}\x{17B5}\x{180B}-\x{180F}\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{206F}\x{3164}\x{FE00}-\x{FE0F}\x{FEFF}\x{FFA0}\x{FFF0}-\x{FFF8}\x{1BCA0}-\x{1BCA3}\x{1D173}-\x{1D17A}\x{E0000}-\x{E0FFF}';
+
+    /**
+     * What an id may not start or end with: White_Space and
+     * Default_Ignorable_Code_Point.
+     */
+    public const ID_EDGE = self::WHITE_SPACE.self::DEFAULT_IGNORABLE;
+
+    /**
+     * What an id may not hold anywhere: C0, DEL and C1 controls; the bidi
+     * controls (U+061C, U+200E, U+200F, U+202A-202E, U+2066-2069), which
+     * reorder what a reader sees; and the line and paragraph separators.
+     */
+    public const ID_ANYWHERE = '\x{0000}-\x{001F}\x{007F}-\x{009F}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{2028}\x{2029}';
+
+    /**
      * @param  array<array-key, mixed>  $systemPrompts
      *
      * @throws PrismException `unknown_message_type`
@@ -102,71 +128,6 @@ class ReplayGuards
         self::refuseInvalidIds($messages);
         self::refuseResultsUnderOtherCallIds($messages);
     }
-
-    /**
-     * A result that names a call of the request under a call_id that call was
-     * never sent with answers nothing that was sent: refused with
-     * `unresolved_tool_result`, on every provider. A result naming no call
-     * of the request is not refused here.
-     *
-     * @param  array<array-key, mixed>  $messages
-     *
-     * @throws PrismException `unresolved_tool_result`
-     */
-    protected static function refuseResultsUnderOtherCallIds(array $messages): void
-    {
-        $callIds = [];
-
-        foreach ($messages as $message) {
-            if ($message instanceof AssistantMessage) {
-                foreach ($message->toolCalls as $call) {
-                    if ($call->id !== '' && $call->resultId !== null && $call->resultId !== '') {
-                        $callIds[$call->id][$call->resultId] = true;
-                    }
-                }
-            }
-        }
-
-        foreach ($messages as $message) {
-            if (! $message instanceof ToolResultMessage) {
-                continue;
-            }
-
-            foreach ($message->toolResults as $result) {
-                $callId = $result->toolCallResultId;
-
-                if ($callId !== null && $callId !== '' && isset($callIds[$result->toolCallId]) && ! isset($callIds[$result->toolCallId][$callId])) {
-                    throw PrismException::unresolvedToolResult();
-                }
-            }
-        }
-    }
-
-    /**
-     * Unicode White_Space, spelled as codepoints so every port uses the same
-     * set rather than its own trim().
-     */
-    public const WHITE_SPACE = '\x{0009}-\x{000D}\x{0020}\x{0085}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}';
-
-    /**
-     * Unicode Default_Ignorable_Code_Point: characters a renderer shows as
-     * nothing (soft hyphen, combining grapheme joiner, Hangul fillers,
-     * zero-width and bidi format characters, variation selectors, tags).
-     */
-    public const DEFAULT_IGNORABLE = '\x{00AD}\x{034F}\x{061C}\x{115F}\x{1160}\x{17B4}\x{17B5}\x{180B}-\x{180F}\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{206F}\x{3164}\x{FE00}-\x{FE0F}\x{FEFF}\x{FFA0}\x{FFF0}-\x{FFF8}\x{1BCA0}-\x{1BCA3}\x{1D173}-\x{1D17A}\x{E0000}-\x{E0FFF}';
-
-    /**
-     * What an id may not start or end with: White_Space and
-     * Default_Ignorable_Code_Point.
-     */
-    public const ID_EDGE = self::WHITE_SPACE.self::DEFAULT_IGNORABLE;
-
-    /**
-     * What an id may not hold anywhere: C0, DEL and C1 controls; the bidi
-     * controls (U+061C, U+200E, U+200F, U+202A-202E, U+2066-2069), which
-     * reorder what a reader sees; and the line and paragraph separators.
-     */
-    public const ID_ANYWHERE = '\x{0000}-\x{001F}\x{007F}-\x{009F}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{2028}\x{2029}';
 
     /**
      * Whether a value is an id that can be sent and paired: a non-empty string
@@ -409,6 +370,45 @@ class ReplayGuards
     public static function step(array $toolCalls): void
     {
         self::refuseInvalidIds([new AssistantMessage('', array_values($toolCalls))]);
+    }
+
+    /**
+     * A result that names a call of the request under a call_id that call was
+     * never sent with answers nothing that was sent: refused with
+     * `unresolved_tool_result`, on every provider. A result naming no call
+     * of the request is not refused here.
+     *
+     * @param  array<array-key, mixed>  $messages
+     *
+     * @throws PrismException `unresolved_tool_result`
+     */
+    protected static function refuseResultsUnderOtherCallIds(array $messages): void
+    {
+        $callIds = [];
+
+        foreach ($messages as $message) {
+            if ($message instanceof AssistantMessage) {
+                foreach ($message->toolCalls as $call) {
+                    if ($call->id !== '' && $call->resultId !== null && $call->resultId !== '') {
+                        $callIds[$call->id][$call->resultId] = true;
+                    }
+                }
+            }
+        }
+
+        foreach ($messages as $message) {
+            if (! $message instanceof ToolResultMessage) {
+                continue;
+            }
+
+            foreach ($message->toolResults as $result) {
+                $callId = $result->toolCallResultId;
+
+                if ($callId !== null && $callId !== '' && isset($callIds[$result->toolCallId]) && ! isset($callIds[$result->toolCallId][$callId])) {
+                    throw PrismException::unresolvedToolResult();
+                }
+            }
+        }
     }
 
     /**

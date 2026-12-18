@@ -297,10 +297,15 @@ class MessageMap
         $shared = [];
 
         foreach ($content as $block) {
-            if (! is_array($block) || ! ToolCallWireIds::isAnthropicCall($block['type'] ?? null) || ! is_string($block['id'] ?? null)) {
+            if (! is_array($block)) {
                 continue;
             }
-
+            if (! ToolCallWireIds::isAnthropicCall($block['type'] ?? null)) {
+                continue;
+            }
+            if (! is_string($block['id'] ?? null)) {
+                continue;
+            }
             if (isset($seen[$block['id']])) {
                 $shared[$block['id']] = true;
             }
@@ -330,8 +335,10 @@ class MessageMap
             $id = $toolResult->toolCallId;
             $k = $answered[$id] ?? 0;
             $answered[$id] = $k + 1;
-
-            if (! isset($shared[$id]) || $toolResult->toolName === '') {
+            if (! isset($shared[$id])) {
+                continue;
+            }
+            if ($toolResult->toolName === '') {
                 continue;
             }
 
@@ -1001,7 +1008,10 @@ class MessageMap
         $callIds = array_map(fn (ToolCall $toolCall): string => $toolCall->id, $owner->toolCalls);
 
         foreach ($raw as $from => $block) {
-            if (($block['type'] ?? null) !== 'tool_use' || isset($holding[$from])) {
+            if (($block['type'] ?? null) !== 'tool_use') {
+                continue;
+            }
+            if (isset($holding[$from])) {
                 continue;
             }
             if (! array_key_exists('input', $block) && in_array($block['id'] ?? null, $callIds, true)) {

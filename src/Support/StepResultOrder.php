@@ -130,7 +130,7 @@ class StepResultOrder
             }
 
             $stepCalls = array_values($step['calls']);
-            $ofResult = $idOfResult === null ? null : fn (ToolResult $toolResult): string => $idOfResult($toolResult, $stepCalls);
+            $ofResult = $idOfResult instanceof Closure ? fn (ToolResult $toolResult): string => $idOfResult($toolResult, $stepCalls) : null;
             $ordered = array_values(self::inCallOrder($step['calls'], $recorded, $idOfCall, $ofResult));
             $answered = [];
             $offset = 0;

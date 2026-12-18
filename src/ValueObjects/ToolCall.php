@@ -249,7 +249,11 @@ class ToolCall implements Arrayable
      */
     public function hadMalformedArguments(): bool
     {
-        return $this->hasMalformedArguments() || self::$setAside?->offsetExists($this) === true;
+        if ($this->hasMalformedArguments()) {
+            return true;
+        }
+
+        return self::$setAside?->offsetExists($this) === true;
     }
 
     /**
