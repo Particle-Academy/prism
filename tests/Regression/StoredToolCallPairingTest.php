@@ -600,3 +600,32 @@ it('refuses as a PrismException subclass carrying the code, leaving PrismExcepti
         ->and($e?->getCode())->toBe(0)
         ->and(method_exists(PrismException::class, 'code'))->toBeFalse();
 });
+
+it('sends a restored Anthropic tool_use whose input was decoded as an object', function (): void {
+    $sent = storedPairingTransport();
+
+    [$e] = storedPairingSend('anthropic', [
+        new UserMessage('Pay.'),
+        new AssistantMessage('', [new ToolCall('toolu_1', 'pay', ['amount' => 1, 'to' => ['name' => 'a']])], ['content_blocks' => [
+            ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'pay', 'input' => json_decode('{"amount":1,"to":{"name":"a"}}')],
+        ]]),
+        new ToolResultMessage([new ToolResult('toolu_1', 'pay', ['amount' => 1, 'to' => ['name' => 'a']], 'paid')]),
+        new UserMessage('Thanks.'),
+    ]);
+
+    expect(storedPairingCode($e))->not->toBe('unreplayable_stored_content');
+    expect($sent)->toHaveCount(1);
+    expect(json_encode($sent[0]['messages'][1]['content'][0]['input']))->toBe('{"amount":1,"to":{"name":"a"}}');
+});
+
+it('refuses a restored Anthropic tool_use whose object input holds other arguments, sending nothing', function (): void {
+    $sent = storedPairingTransport();
+
+    [$e] = storedPairingSend('anthropic', storedPairingAnthropicHistory([
+        ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'lookup', 'input' => json_decode('{"q":"b"}')],
+    ]));
+
+    expect($sent)->toHaveCount(0);
+    expect(storedPairingCode($e))->toBe('unreplayable_stored_content');
+});
+
