@@ -89,8 +89,12 @@ function storedPairingHistory(Randomizer $random, string $provider): array
 
         for ($i = 0, $k = $random->getInt(1, 3); $i < $k; $i++) {
             $name = storedPairingPick($random, STORED_PAIRING_NAMES);
-            $arguments = ['n' => $random->getInt(0, 9), 'm' => $random->getInt(0, 9)];
-            $json = (string) json_encode($arguments);
+            // Numbers as a model may write them: whole, whole as a float, an
+            // exponent, a negative zero, a fraction. The call holds them as
+            // its text decodes (Responses) or as a decoded map (Anthropic).
+            $number = storedPairingPick($random, ['7', '7.0', '0.0', '-0.0', '1e2', '2.5E1', '0.25', '-3']);
+            $json = '{"n":'.$number.',"m":'.$random->getInt(0, 9).'}';
+            $arguments = json_decode($json, true);
             // The same arguments written another way: keys reordered, and for
             // Responses text also other spacing or a key written twice.
             $variant = $random->getInt(0, 3);
@@ -107,7 +111,7 @@ function storedPairingHistory(Randomizer $random, string $provider): array
                 $toolCalls[] = new ToolCall($id, $name, $json, $callId);
                 $text = match ($variant) {
                     0 => (string) json_encode(array_reverse($arguments, true)),
-                    1 => "{ \"n\" : {$arguments['n']} , \"m\" : {$arguments['m']} }",
+                    1 => "{ \"n\" : {$number} , \"m\" : {$arguments['m']} }",
                     2 => '{"n":'.(100 + $random->getInt(0, 9)).','.substr($json, 1),
                     default => $json,
                 };
@@ -202,6 +206,48 @@ function storedPairingHistory(Randomizer $random, string $provider): array
 }
 
 /**
+ * Whether a call on the wire is one of the real calls. Responses sends the
+ * call's arguments text, so it must be that text exactly. Anthropic sends an
+ * input object, so it must hold the call's keys in the call's order, each with
+ * the call's value (a number equal as a number: 7.0 may go out as 7).
+ *
+ * @param  array{0: mixed, 1: mixed, 2: mixed}  $call
+ * @param  array<int, array{0: string, 1: string, 2: string}>  $realCalls
+ */
+function storedPairingIsRealCall(string $provider, array $call, array $realCalls): bool
+{
+    foreach ($realCalls as [$id, $name, $json]) {
+        if ($call[0] !== $id || $call[1] !== $name) {
+            continue;
+        }
+
+        if ($provider === 'openai') {
+            return $call[2] === $json;
+        }
+
+        $real = json_decode($json, true);
+
+        if (! is_array($call[2]) || array_keys($call[2]) !== array_keys($real)) {
+            return false;
+        }
+
+        foreach ($real as $key => $value) {
+            $wire = $call[2][$key];
+
+            if (is_int($value) || is_float($value)
+                ? ! (is_int($wire) || is_float($wire)) || (float) $wire !== (float) $value
+                : $wire !== $value) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    return false;
+}
+
+/**
  * The client tool calls on one request body, as [id, name, arguments as
  * written on the wire] (Responses: call_id, and the arguments text as sent).
  *
@@ -216,7 +262,7 @@ function storedPairingWireCalls(string $provider, array $body): array
         foreach ($body['messages'] ?? [] as $message) {
             foreach (is_array($message['content'] ?? null) ? $message['content'] : [] as $block) {
                 if (($block['type'] ?? null) === 'tool_use') {
-                    $calls[] = [$block['id'] ?? null, $block['name'] ?? null, json_encode($block['input'] ?? null)];
+                    $calls[] = [$block['id'] ?? null, $block['name'] ?? null, $block['input'] ?? null];
                 }
             }
         }
@@ -278,7 +324,7 @@ it('sends no request for stored content that is not what the turn\'s calls were,
             $wire = storedPairingWireCalls($provider, $body);
 
             foreach ($wire as $call) {
-                expect(in_array($call, $history['calls'], true))->toBeTrue("{$label}: a call on the wire that no real call made");
+                expect(storedPairingIsRealCall($provider, $call, $history['calls']))->toBeTrue("{$label}: a call on the wire that no real call made: ".json_encode($call));
             }
 
             expect(count(array_unique(array_map(serialize(...), $wire))))->toBe(count($wire), "{$label}: one call sent twice");

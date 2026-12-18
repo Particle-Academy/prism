@@ -511,4 +511,44 @@ describe('what a paired stored call carries on the wire', function (): void {
         expect($sent)->toHaveCount(0);
         expect(storedPairingCode($e))->toBe('unreplayable_stored_content');
     });
+
+    it('refuses an Anthropic stored block that is not an object, sending nothing', function (mixed $block): void {
+        $sent = storedPairingTransport();
+
+        [$e] = storedPairingSend('anthropic', storedPairingAnthropicHistory([
+            ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'lookup', 'input' => ['q' => 'a']],
+            $block,
+        ]));
+
+        expect($sent)->toHaveCount(0);
+        expect(storedPairingCode($e))->toBe('unreplayable_stored_content');
+    })->with(['a string' => 'tool_use', 'a number' => 7, 'null' => null]);
+
+    it('sends a restored turn whose call holds its arguments as a map, however a number was written', function (string $provider, string $text): void {
+        $sent = storedPairingTransport();
+        $arguments = json_decode($text, true);
+
+        $messages = $provider === 'anthropic'
+            ? [
+                new UserMessage('Pay.'),
+                new AssistantMessage('', [new ToolCall('toolu_1', 'pay', $arguments)], ['content_blocks' => [
+                    ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'pay', 'input' => json_decode($text, true)],
+                ]]),
+                new ToolResultMessage([new ToolResult('toolu_1', 'pay', $arguments, 'paid')]),
+                new UserMessage('Thanks.'),
+            ]
+            : [
+                new UserMessage('Pay.'),
+                new AssistantMessage('', [new ToolCall('fc_1', 'pay', $arguments, 'call_1')], ['output_items' => [
+                    ['type' => 'function_call', 'id' => 'fc_1', 'call_id' => 'call_1', 'name' => 'pay', 'arguments' => $text],
+                ]]),
+                new ToolResultMessage([new ToolResult('fc_1', 'pay', $arguments, 'paid', 'call_1')]),
+                new UserMessage('Thanks.'),
+            ];
+
+        [$e] = storedPairingSend($provider, $messages);
+
+        expect(storedPairingCode($e))->not->toBe('unreplayable_stored_content');
+        expect($sent)->toHaveCount(1);
+    })->with(['anthropic', 'openai'])->with(['{"amount":10.0}', '{"amount":1e2}', '{"amount":-0.0}', '{"amount":0.1}', '{"amount":[1.0,{"x":2.50}]}']);
 });
