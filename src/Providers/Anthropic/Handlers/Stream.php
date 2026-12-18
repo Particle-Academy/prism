@@ -349,9 +349,10 @@ class Stream
         // Stored as the event sent it, empty objects kept, to be replayed.
         $replayed = $this->replayedFromEvent('content_block');
 
-        // A tool_use block received without an id is given one now, stored
-        // with it and run, answered and replayed under it.
-        if (($contentBlock['type'] ?? null) === 'tool_use' && ($contentBlock['id'] ?? '') === '') {
+        // A tool_use block received without an id, or with one that is not
+        // text, is given one now, stored with it and run, answered and
+        // replayed under it.
+        if (($contentBlock['type'] ?? null) === 'tool_use' && ToolCallId::received($contentBlock['id'] ?? null) === null) {
             $contentBlock['id'] = ToolCallId::resolve(null, 'anthropic', null, '/\A[a-zA-Z0-9_-]+\z/D');
 
             if (is_array($replayed)) {

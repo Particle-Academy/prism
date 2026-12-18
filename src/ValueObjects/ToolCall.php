@@ -51,6 +51,10 @@ class ToolCall implements Arrayable
     public readonly string|array $arguments;
 
     /**
+     * Ids are strings; a host file without strict_types may coerce an int
+     * before construction. A provider id received as anything other than
+     * non-empty text is replaced with a fresh one when it is received.
+     *
      * @param  mixed  $arguments  A JSON string or a map. A provider can send
      *                            anything else, which is kept in a form that
      *                            is refused rather than read as no arguments.

@@ -14,6 +14,9 @@ use Prism\Prism\Support\ToolOutputMarks;
 readonly class ToolResult implements Arrayable
 {
     /**
+     * Ids are strings; a host file without strict_types may coerce an int
+     * before construction.
+     *
      * @param  array<string, mixed>  $args
      * @param  array<string, mixed>  $result
      * @param  array<int, Artifact>  $artifacts

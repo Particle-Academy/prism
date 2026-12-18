@@ -11,7 +11,7 @@ use WeakMap;
 /**
  * Ids given to tool calls a reply carried without one, as it is received.
  *
- * A call whose id is absent or "" gets a fresh id for its provider
+ * A call whose id is absent, "" or not a string gets a fresh id for its provider
  * (ToolCallId::resolve()), never one derived from the call. The id is minted
  * once per reply and call: every read of the same reply gives the same id, so
  * the call, its result and what is stored for replay all name it alike.
@@ -56,7 +56,7 @@ class ReceivedToolCallIds
             if ($type !== null && ($call['type'] ?? null) !== $type) {
                 continue;
             }
-            if (($call[$key] ?? null) !== null && $call[$key] !== '') {
+            if (ToolCallId::received($call[$key] ?? null) !== null) {
                 continue;
             }
 
