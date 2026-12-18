@@ -358,18 +358,34 @@ class ReplayGuards
     }
 
     /**
-     * A step's tool calls, checked before any of them runs: the next request
-     * would refuse a step with an id that cannot be sent, so none of its tools
-     * may run first and leave a result nothing can send. Calls that share an
-     * id are sent under ids of their own, and are not refused.
+     * A step's tool calls as one model response gave them, checked before any
+     * of them runs: the next request would refuse a step with an id that
+     * cannot be sent, so none of its tools may run first and leave a result
+     * nothing can send. Two calls of one response under one id cannot say
+     * which result answers which, so the step is refused, whatever their
+     * names. A call is keyed by the id the model gave it: its call_id when it
+     * has one, else its id. Renaming a repeated id applies only to replaying
+     * stored history.
      *
      * @param  array<array-key, ToolCall>  $toolCalls
      *
-     * @throws PrismException `invalid_tool_call_id`
+     * @throws PrismException `invalid_tool_call_id`, `duplicate_tool_call_id`
      */
     public static function step(array $toolCalls): void
     {
         self::refuseInvalidIds([new AssistantMessage('', array_values($toolCalls))]);
+
+        $seen = [];
+
+        foreach ($toolCalls as $call) {
+            $id = $call->resultId !== null && $call->resultId !== '' ? $call->resultId : $call->id;
+
+            if (isset($seen[$id])) {
+                throw PrismException::duplicateToolCallId();
+            }
+
+            $seen[$id] = true;
+        }
     }
 
     /**

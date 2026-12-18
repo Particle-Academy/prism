@@ -153,4 +153,39 @@ it('refuses one response whose calls repeat an id before any tool runs and befor
     expect($code)->toBe('duplicate_tool_call_id')
         ->and($ran)->toBe([])
         ->and(Http::recorded())->toHaveCount(1);
-})->with(['text', 'structured', 'stream'])->with(oneResponseRepeatShapes());
+})->with(function (): array {
+    $rows = [];
+
+    foreach (['text', 'structured', 'stream'] as $path) {
+        foreach (oneResponseRepeatShapes() as $label => [$provider, $calls]) {
+            // Structured output over Chat Completions sends no tools, so it
+            // runs no call a response could carry.
+            if ($path === 'structured' && $provider === 'openai-chat') {
+                continue;
+            }
+
+            $rows["{$path}, {$label}"] = [$path, $provider, $calls];
+        }
+    }
+
+    return $rows;
+});
+
+it('sends no tools on structured output over Chat Completions, so no reply there runs a call', function (): void {
+    config()->set('prism.providers.openai.api_format', 'chat_completions');
+    Http::fake(['*' => Http::response(json_encode(['id' => 'c1', 'object' => 'chat.completion', 'created' => 1, 'model' => 'm',
+        'usage' => ['prompt_tokens' => 1, 'completion_tokens' => 1, 'total_tokens' => 2],
+        'choices' => [['index' => 0, 'finish_reason' => 'stop', 'message' => ['role' => 'assistant', 'content' => '{"answer":"x"}']]]]))]);
+    $ran = [];
+
+    Prism::structured()->using('openai', 'm')->withTools(oneResponseRepeatTools($ran))->withMaxSteps(3)
+        ->withSchema(new ObjectSchema('answer', 'The answer', [new StringSchema('answer', 'The answer')], ['answer']))
+        ->withPrompt('Go')->asStructured();
+
+    $body = json_decode((string) Http::recorded()->first()[0]->body(), true);
+
+    expect(Http::recorded())->toHaveCount(1)
+        ->and($body)->not->toHaveKey('tools')
+        ->and($body)->not->toHaveKey('tool_choice')
+        ->and($body)->not->toHaveKey('parallel_tool_calls');
+});

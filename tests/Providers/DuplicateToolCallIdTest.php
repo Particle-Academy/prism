@@ -700,22 +700,28 @@ function zeroIdReplies(string $label): array
     };
 }
 
-it("sends a reply that repeats one id under ids of its own through core's tool loop, each result with its own call", function (string $label, bool $concurrent): void {
+it("refuses a reply that repeats one id in core's tool loop before any tool runs and before a second request", function (string $label, bool $concurrent): void {
     configureDuplicateIdProvider($label);
     [$first, $second] = zeroIdReplies($label);
     Http::fake(['*' => Http::sequence()->push($first)->push($second)]);
-    $tool = Tool::as('probe')->for('Probe')->withStringParameter('q', 'Q')->using(fn (string $q): string => "ok {$q}");
+    $ran = [];
+    $tool = Tool::as('probe')->for('Probe')->withStringParameter('q', 'Q')->using(function (string $q) use (&$ran): string {
+        $ran[] = $q;
 
-    $response = Prism::text()->using($label, 'm')->withTools([$concurrent ? $tool->concurrent() : $tool])
-        ->withMaxSteps(3)->withPrompt('go')->asText();
+        return "ok {$q}";
+    });
+    $code = null;
 
-    expect($response->text)->toBe('done')
-        ->and(Http::recorded())->toHaveCount(2);
-    $body = dupSentBody(1);
+    try {
+        Prism::text()->using($label, 'm')->withTools([$concurrent ? $tool->concurrent() : $tool])
+            ->withMaxSteps(3)->withPrompt('go')->asText();
+    } catch (PrismException $e) {
+        $code = $e->code();
+    }
 
-    expect(array_column(wireCalls($body), 0))->toBe(['0', reusedWireId($label, '0', 1), reusedWireId($label, '0', 2)])
-        ->and(array_column(wireCalls($body), 1))->toBe(['a', 'b', 'c']);
-    expectPairedOnTheWire($body);
+    expect($code)->toBe('duplicate_tool_call_id')
+        ->and($ran)->toBe([])
+        ->and(Http::recorded())->toHaveCount(1);
 })->with(['anthropic', 'openai', 'xai', 'mistral', 'groq'])->with(['sequential' => false, 'concurrent' => true]);
 
 it('sends the recorded xAI thread, "0" in every step, with distinct ids paired to their own calls', function (): void {

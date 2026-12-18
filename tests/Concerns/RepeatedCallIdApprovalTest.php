@@ -335,32 +335,53 @@ it('still decides each call by its own approval when the ids are distinct', func
     expect($ran)->toBe($expected);
 })->with('repeatedIdApproval mixed decisions');
 
-it('runs no gated call of an OpenAI Responses step whose two calls share one id and call_id', function (array $decisions): void {
-    Http::fakeSequence()->push(repeatedIdApprovalResponsesTwoCalls('call_same', 'call_same'))->whenEmpty(Http::response(repeatedIdApprovalResponsesText('Done.')));
-    $ran = [];
+/**
+ * A stored Responses step of two gated calls, each with its approval
+ * request, then the decisions; resumed, and what was sent read back.
+ *
+ * @param  array{0: string, 1: string}  $itemIds
+ * @param  list<bool>  $decisions
+ * @param  list<string>  $ran
+ * @return array{0: ?string, 1: list<array<string, mixed>>}
+ */
+function repeatedIdApprovalStoredResponsesStep(array $itemIds, string $callId, array $decisions, array &$ran): array
+{
+    Http::fakeSequence()->whenEmpty(Http::response(repeatedIdApprovalResponsesText('Done.')));
+    $calls = [
+        new ToolCall($itemIds[0], 'weather', ['city' => 'Paris'], $callId),
+        new ToolCall($itemIds[1], 'weather', ['city' => 'Rome'], $callId),
+    ];
+    $requests = [
+        new ToolApprovalRequest('apr_paris', $itemIds[0], ToolApprovalRequest::ARGUMENTS_AS_SENT),
+        new ToolApprovalRequest('apr_rome', $itemIds[1], ToolApprovalRequest::ARGUMENTS_AS_SENT),
+    ];
     $code = null;
 
     try {
-        $response = Prism::text()->using('openai', 'test-model')->withTools([repeatedIdApprovalTool($ran)])->withMaxSteps(3)
-            ->withPrompt('Weather in Paris and Rome')->asText();
-
-        $step = $response->steps->last();
-
         Prism::text()->using('openai', 'test-model')->withTools([repeatedIdApprovalTool($ran)])->withMaxSteps(3)
-            ->withMessages([...$response->messages, repeatedIdApprovalDecisions($step->toolApprovalRequests, $decisions)])
-            ->asText();
+            ->withMessages([
+                new UserMessage('Weather in Paris and Rome'),
+                new AssistantMessage('', $calls, [], $requests),
+                repeatedIdApprovalDecisions($requests, $decisions),
+            ])->asText();
     } catch (PrismException $e) {
         $code = $e->code();
     }
 
+    $sent = Http::recorded()->isEmpty() ? [] : json_decode((string) Http::recorded()->last()[0]->body(), true)['input'];
+
+    return [$code, array_values(array_filter($sent, fn (array $item): bool => ($item['type'] ?? null) === 'function_call_output'))];
+}
+
+it('runs no gated call of a stored OpenAI Responses step whose two calls share one id and call_id', function (array $decisions): void {
+    $ran = [];
+    [$code, $outputs] = repeatedIdApprovalStoredResponsesStep(['call_same', 'call_same'], 'call_same', $decisions, $ran);
+
     // Both approval requests name one call id, so neither decides a call:
     // both are denied, and the step goes back with each id sent once.
-    $sent = json_decode((string) Http::recorded()->last()[0]->body(), true)['input'];
-    $outputs = array_values(array_filter($sent, fn (array $item): bool => ($item['type'] ?? null) === 'function_call_output'));
-
     expect($ran)->toBe([])
         ->and($code)->toBeNull()
-        ->and(Http::recorded())->toHaveCount(2)
+        ->and(Http::recorded())->toHaveCount(1)
         ->and(array_column($outputs, 'output'))->toBe([G392_REASON, G392_REASON])
         ->and(array_unique(array_column($outputs, 'call_id')))->toHaveCount(2);
 })->with('repeatedIdApproval mixed decisions');
@@ -370,36 +391,40 @@ it('runs no gated call of an OpenAI Responses step whose two calls share one id 
  * that is the call_id, not the item id. Two calls under one call_id with
  * distinct item ids repeat an id as much as two calls with one item id.
  */
-it('runs no gated call of an OpenAI Responses step whose two calls share one call_id under distinct item ids', function (array $decisions): void {
-    $twoCalls = repeatedIdApprovalResponsesTwoCalls('fc_first', 'fc_second');
-    $twoCalls['output'][0]['call_id'] = 'call_same';
-    $twoCalls['output'][1]['call_id'] = 'call_same';
-    Http::fakeSequence()->push($twoCalls)->whenEmpty(Http::response(repeatedIdApprovalResponsesText('Done.')));
+it('runs no gated call of a stored OpenAI Responses step whose two calls share one call_id under distinct item ids', function (array $decisions): void {
     $ran = [];
+    [$code, $outputs] = repeatedIdApprovalStoredResponsesStep(['fc_first', 'fc_second'], 'call_same', $decisions, $ran);
+
+    expect($ran)->toBe([])
+        ->and($code)->toBeNull()
+        ->and(Http::recorded())->toHaveCount(1)
+        ->and(array_column($outputs, 'output'))->toBe([G392_REASON, G392_REASON])
+        ->and(array_unique(array_column($outputs, 'call_id')))->toHaveCount(2);
+})->with('repeatedIdApproval mixed decisions');
+
+/*
+ * One model response whose calls share an id is refused when it is received,
+ * before any approval is asked for (RepeatedIdInOneResponseTest has every
+ * provider and path).
+ */
+it('refuses an OpenAI Responses reply whose two calls share one call_id before asking for any approval', function (): void {
+    Http::fakeSequence()->push(repeatedIdApprovalResponsesTwoCalls('call_same', 'call_same'))->whenEmpty(Http::response(repeatedIdApprovalResponsesText('Done.')));
+    $ran = [];
+
     $code = null;
 
     try {
-        $response = Prism::text()->using('openai', 'test-model')->withTools([repeatedIdApprovalTool($ran)])->withMaxSteps(3)
-            ->withPrompt('Weather in Paris and Rome')->asText();
-
-        $step = $response->steps->last();
-
         Prism::text()->using('openai', 'test-model')->withTools([repeatedIdApprovalTool($ran)])->withMaxSteps(3)
-            ->withMessages([...$response->messages, repeatedIdApprovalDecisions($step->toolApprovalRequests, $decisions)])
-            ->asText();
+            ->withPrompt('Weather in Paris and Rome')->asText();
     } catch (PrismException $e) {
         $code = $e->code();
     }
 
-    $sent = json_decode((string) Http::recorded()->last()[0]->body(), true)['input'];
-    $outputs = array_values(array_filter($sent, fn (array $item): bool => ($item['type'] ?? null) === 'function_call_output'));
+    expect($code)->toBe('duplicate_tool_call_id');
 
     expect($ran)->toBe([])
-        ->and($code)->toBeNull()
-        ->and(Http::recorded())->toHaveCount(2)
-        ->and(array_column($outputs, 'output'))->toBe([G392_REASON, G392_REASON])
-        ->and(array_unique(array_column($outputs, 'call_id')))->toHaveCount(2);
-})->with('repeatedIdApproval mixed decisions');
+        ->and(Http::recorded())->toHaveCount(1);
+});
 
 /*
  * A result belongs to one call. A gated call that shares its id with an
@@ -1042,11 +1067,10 @@ it('runs no call of a copy recorded before the decision that reuses its approval
 })->with(['text', 'structured', 'stream'])->with('repeatedIdApproval copy recorded before the decision');
 
 /*
- * A provider step whose calls share an id is sent back with the repeated id
- * renamed, each result with its own call (the shared wire-id rule). An
- * ungated tool runs once per call; a gated one waits for its approval.
+ * A provider step whose calls share an id is refused when it is received:
+ * no tool runs, gated or not, and no second request is sent.
  */
-it('runs each ungated call of a provider step whose calls share an id once, and no gated one', function (bool $gated): void {
+it('runs no call of a provider step whose calls share an id, gated or not, and sends nothing more', function (bool $gated): void {
     Http::fakeSequence()->push(repeatedIdApprovalResponsesTwoCalls('call_same', 'call_same'))->whenEmpty(Http::response(repeatedIdApprovalResponsesText('Done.')));
     $ran = [];
     $tool = Tool::as('weather')->for('Weather for a city')->withStringParameter('city', 'City')
@@ -1063,24 +1087,16 @@ it('runs each ungated call of a provider step whose calls share an id once, and 
     $code = null;
 
     try {
-        Prism::text()->using('openai', 'test-model')->withTools([$tool])->withMaxSteps(3)->withPrompt('Weather in Paris and Rome')->asText();
+        Prism::text()->using('openai', 'test-model')->withTools([$tool])->withMaxSteps(3)
+            ->withPrompt('Weather in Paris and Rome')->asText();
     } catch (PrismException $e) {
         $code = $e->code();
     }
 
-    expect($code)->toBeNull()
-        ->and($ran)->toBe($gated ? [] : ['Paris', 'Rome'])
-        ->and(Http::recorded())->toHaveCount($gated ? 1 : 2);
+    expect($code)->toBe('duplicate_tool_call_id');
 
-    if (! $gated) {
-        $sent = json_decode((string) Http::recorded()->last()[0]->body(), true)['input'];
-        $outputs = array_values(array_filter($sent, fn (array $item): bool => ($item['type'] ?? null) === 'function_call_output'));
-        $calls = array_values(array_filter($sent, fn (array $item): bool => ($item['type'] ?? null) === 'function_call'));
-
-        expect(array_column($calls, 'call_id'))->toBe(array_column($outputs, 'call_id'))
-            ->and(array_unique(array_column($calls, 'call_id')))->toHaveCount(2)
-            ->and(array_column($outputs, 'output'))->toBe(['Sunny in Paris', 'Sunny in Rome']);
-    }
+    expect($ran)->toBe([])
+        ->and(Http::recorded())->toHaveCount(1);
 })->with(['ungated' => false, 'gated' => true]);
 
 /*
