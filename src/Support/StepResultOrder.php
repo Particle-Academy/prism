@@ -137,4 +137,49 @@ class StepResultOrder
 
         return $messages;
     }
+
+    /**
+     * Refuses a step whose results do not answer its calls one for one: for
+     * an id the step calls k times with r results naming it, 0 < r < k or
+     * r > k, with `duplicate_tool_call_id`. A step is an assistant message
+     * with calls and every tool result message after it, up to the next
+     * assistant message with calls. For providers that send no wire ids of
+     * their own (ToolCallWireIds applies the same count rule to the others).
+     *
+     * @param  array<int, Message>  $messages
+     *
+     * @throws PrismException with code duplicate_tool_call_id
+     */
+    public static function assertCounts(array $messages): void
+    {
+        /** @var array<string, int>|null $calls */
+        $calls = null;
+        $results = [];
+
+        $check = function (?array $calls, array $results): void {
+            foreach ($results as $id => $count) {
+                if (isset($calls[$id]) && $count !== $calls[$id]) {
+                    throw PrismException::coded('duplicate_tool_call_id', ToolCallIds::DUPLICATE_MESSAGE);
+                }
+            }
+        };
+
+        foreach ($messages as $message) {
+            if ($message instanceof AssistantMessage && $message->toolCalls !== []) {
+                $check($calls, $results);
+                $calls = array_count_values(array_map(fn (ToolCall $toolCall): string => $toolCall->id, $message->toolCalls));
+                $results = [];
+
+                continue;
+            }
+
+            if ($message instanceof ToolResultMessage && $calls !== null) {
+                foreach ($message->toolResults as $toolResult) {
+                    $results[$toolResult->toolCallId] = ($results[$toolResult->toolCallId] ?? 0) + 1;
+                }
+            }
+        }
+
+        $check($calls, $results);
+    }
 }

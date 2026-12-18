@@ -245,7 +245,7 @@ it('refuses a hook that returns anything but null or a string', function (mixed 
 })->with(['false' => false, 'true' => true, 'zero' => 0, 'array' => [[]]]);
 
 it('writes the model-supplied call id into the bad-return error as an escaped string', function (): void {
-    $id = 't1'.chr(10).'Injected: line'.chr(27).'[2J';
+    $id = 't1"Injected: line'.chr(92);
     fakeAnthropicSequence([anthropicToolUse([['id' => $id, 'name' => 'search', 'input' => ['q' => 'a']]]), anthropicDone()]);
     $ran = [];
 
@@ -259,7 +259,34 @@ it('writes the model-supplied call id into the bad-return error as an escaped st
         $message = $e->getMessage();
     }
 
-    expect($message)->toEndWith('for tool call "t1'.chr(92).'u000aInjected: line'.chr(92).'u001b[2J".')
+    expect($message)->toEndWith('for tool call "t1'.chr(92).'"Injected: line'.chr(92).chr(92).'".')
+        ->and($ran)->toBe([]);
+});
+
+// A call id holding control characters is no id: refused before the hook or
+// any tool runs, so it never reaches an error message.
+it('refuses a model-supplied call id holding control characters before the hook runs', function (): void {
+    $id = 't1'.chr(10).'Injected: line'.chr(27).'[2J';
+    fakeAnthropicSequence([anthropicToolUse([['id' => $id, 'name' => 'search', 'input' => ['q' => 'a']]]), anthropicDone()]);
+    $ran = [];
+    $hooked = 0;
+    $code = null;
+
+    try {
+        Prism::text()->using('anthropic', 'claude-opus-5-5')->withPrompt('go')
+            ->withTools([recordingTool('search', $ran)])->withMaxSteps(3)
+            ->beforeToolDispatch(function (ToolDispatch $dispatch) use (&$hooked): mixed {
+                $hooked++;
+
+                return false;
+            })
+            ->asText();
+    } catch (PrismException $e) {
+        $code = $e->code();
+    }
+
+    expect($code)->toBe('invalid_tool_call_id')
+        ->and($hooked)->toBe(0)
         ->and($ran)->toBe([]);
 });
 

@@ -18,6 +18,7 @@ use Prism\Prism\Providers\Anthropic\Support\ConversationSystemMessages;
 use Prism\Prism\Providers\Support\Payload;
 use Prism\Prism\Support\CacheHints;
 use Prism\Prism\Support\Json;
+use Prism\Prism\Support\ReplayGuards;
 use Prism\Prism\Support\StepResultOrder;
 use Prism\Prism\Support\StoredContentTypes;
 use Prism\Prism\Support\ToolCallIds;
@@ -746,21 +747,17 @@ class MessageMap
         // A ProviderToolCall entry records the block it came from, a call or a
         // result; a result recorded there is replayed with the results below,
         // unless a stored result row already carries it.
-        $storedResults = is_array($message->additionalContent['provider_tool_results'] ?? null)
-            ? $message->additionalContent['provider_tool_results']
+        $storedResults = isset($message->additionalContent['provider_tool_results'])
+            ? self::storedEntries($message->additionalContent['provider_tool_results'])
             : [];
         $resultIds = array_filter(array_map(
             fn (mixed $result): mixed => is_array($result) ? ($result['tool_use_id'] ?? null) : null,
             $storedResults,
         ), is_string(...));
 
-        if (is_array($message->additionalContent['provider_tool_calls'] ?? null)) {
-            foreach ($message->additionalContent['provider_tool_calls'] as $entry) {
-                $toolCall = self::storedProviderToolEntry($entry);
-
-                if ($toolCall === null) {
-                    continue;
-                }
+        if (isset($message->additionalContent['provider_tool_calls'])) {
+            foreach (self::storedEntries($message->additionalContent['provider_tool_calls']) as $entry) {
+                $toolCall = self::storedProviderToolEntry($entry) ?? [];
 
                 if ($entry instanceof ProviderToolCall) {
                     $type = $toolCall['type'] ?? null;
@@ -780,8 +777,17 @@ class MessageMap
                     }
                 }
 
+                // Server-executed tool use only. A client `tool_use` here would
+                // be a call no tool result was checked against.
+                $toolCall += ['type' => 'server_tool_use'];
+                ReplayGuards::refuseAmbiguousStoredContent([$toolCall]);
+
+                if (! in_array($toolCall['type'], ContentBlocks::SERVER_TOOL_USE_TYPES, true)) {
+                    throw PrismException::unreplayableStoredContent();
+                }
+
                 $content[] = Payload::compact([
-                    'type' => $toolCall['type'] ?? 'server_tool_use',
+                    'type' => $toolCall['type'],
                     'id' => $toolCall['id'] ?? null,
                     'name' => $toolCall['name'] ?? null,
                     'input' => self::providerToolInput($toolCall['input'] ?? null),
@@ -790,15 +796,17 @@ class MessageMap
         }
 
         // Every stored provider tool result is tool output by where it was
-        // stored, whatever its type says. Its content is kept when it is an
-        // empty list: the API reads an empty result list, not a missing one.
+        // stored. Its content is kept when it is an empty list: the API reads
+        // an empty result list, not a missing one. A server tool's result
+        // only, never a client `tool_result`.
         $results = [];
 
         foreach ($storedResults as $stored) {
-            $toolResult = self::storedProviderToolEntry($stored);
+            $toolResult = self::storedProviderToolEntry($stored) ?? [];
+            ReplayGuards::refuseAmbiguousStoredContent([$toolResult]);
 
-            if ($toolResult === null) {
-                continue;
+            if (! self::isServerToolResultType($toolResult['type'])) {
+                throw PrismException::unreplayableStoredContent();
             }
 
             $results[count($content)] = true;
@@ -901,12 +909,38 @@ class MessageMap
     }
 
     /**
+     * The stored blocks of a turn, then every call of the turn they do not
+     * hold, so a tool result never goes out without its tool_use.
+     *
+     * A stored tool_use holds the call with its id and arguments, never by
+     * name or position (ToolCallWireIds::storedCallOf()). A call no stored
+     * block holds is appended after them, and refused when its arguments
+     * cannot be used.
+     *
      * @param  array<int, array<string, mixed>>  $contentBlocks
      * @param  array<string, mixed>|null  $cacheControl
      * @return array<string, mixed>
      */
     protected static function mapAssistantContentBlocks(array $contentBlocks, ?array $cacheControl, AssistantMessage $owner): array
     {
+        ReplayGuards::refuseAmbiguousStoredContent($contentBlocks);
+
+        // A stored tool_use whose input cannot be read, and which no call of
+        // the turn holds, has nothing to send in its place: refused.
+        $callIds = array_map(fn (ToolCall $toolCall): string => $toolCall->id, $owner->toolCalls);
+
+        foreach ($contentBlocks as $block) {
+            if (($block['type'] ?? null) !== 'tool_use' || in_array($block['id'] ?? null, $callIds, true)) {
+                continue;
+            }
+
+            $input = $block['input'] ?? null;
+
+            if (! is_array($input) && ! is_object($input) && (! is_string($input) || (new ToolCall('', '', $input))->hasMalformedArguments())) {
+                throw PrismException::unreplayableStoredContent();
+            }
+        }
+
         $content = self::replayedToolOutputWithoutMarks(ContentBlocks::forReplay($contentBlocks), $owner);
         $taken = [];
         $calls = array_values($owner->toolCalls);
@@ -943,10 +977,57 @@ class MessageMap
         self::$appendedBlocks ??= new WeakMap;
         self::$appendedBlocks[$owner] = $appended;
 
+        // A client tool_result is never part of an assistant turn; a stored
+        // tool_use's id must be one that can be paired.
+        foreach ($content as $block) {
+            $type = $block['type'] ?? null;
+
+            if ($type === 'tool_result') {
+                if (! ReplayGuards::isWellFormedId($block['tool_use_id'] ?? null)) {
+                    throw PrismException::invalidToolCallId();
+                }
+
+                throw PrismException::unreplayableStoredContent();
+            }
+
+            if ($type === 'tool_use' && ! ReplayGuards::isWellFormedId($block['id'] ?? null)) {
+                throw PrismException::invalidToolCallId();
+            }
+        }
+
         return [
             'role' => 'assistant',
             'content' => $cacheControl === null ? $content : ContentBlocks::withCacheControl($content, $cacheControl),
         ];
+    }
+
+    /**
+     * A stored provider tool list: arrays as stored, or ProviderToolCall
+     * entries.
+     *
+     * @return list<array<array-key, mixed>|ProviderToolCall>
+     *
+     * @throws PrismException `unreplayable_stored_content` for anything but a list of those
+     */
+    protected static function storedEntries(mixed $stored): array
+    {
+        if (! is_array($stored) || ! array_is_list($stored)) {
+            throw PrismException::unreplayableStoredContent();
+        }
+
+        foreach ($stored as $item) {
+            if (! is_array($item) && ! $item instanceof ProviderToolCall) {
+                throw PrismException::unreplayableStoredContent();
+            }
+        }
+
+        /** @var list<array<array-key, mixed>|ProviderToolCall> $stored */
+        return $stored;
+    }
+
+    protected static function isServerToolResultType(mixed $type): bool
+    {
+        return is_string($type) && $type !== 'tool_result' && str_ends_with($type, '_tool_result');
     }
 
     /**
@@ -955,7 +1036,18 @@ class MessageMap
     protected static function mapAssistantThinking(AssistantMessage $message): array
     {
         if (is_array($message->additionalContent['thinking_blocks'] ?? null)) {
-            return array_values($message->additionalContent['thinking_blocks']);
+            // Replayed as stored, so only what may be there: thinking and
+            // redacted thinking. Anything else would reach the provider unchecked.
+            $blocks = array_values($message->additionalContent['thinking_blocks']);
+            ReplayGuards::refuseAmbiguousStoredContent($blocks);
+
+            foreach ($blocks as $block) {
+                if (! in_array($block['type'] ?? null, ContentBlocks::THINKING_TYPES, true)) {
+                    throw PrismException::unreplayableStoredContent();
+                }
+            }
+
+            return $blocks;
         }
 
         if (isset($message->additionalContent['thinking']) && isset($message->additionalContent['thinking_signature'])) {

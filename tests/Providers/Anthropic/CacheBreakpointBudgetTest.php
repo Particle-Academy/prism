@@ -955,10 +955,10 @@ it('strips every kind of server and MCP tool result', function (string $type, st
     ['text_editor_code_execution_tool_result', 'server_tool_use'],
 ]);
 
-it('writes no line break from a tool call id into the log', function (): void {
+it('writes a tool call id into the log escaped', function (): void {
     fakeAnthropicOk();
     Log::spy();
-    $id = "call_1\nFAKE LOG LINE";
+    $id = 'call_1"FAKE LOG LINE';
 
     Prism::text()->using('anthropic', BUDGET_MODEL)->withMessages([
         new UserMessage('q'),
@@ -966,8 +966,23 @@ it('writes no line break from a tool call id into the log', function (): void {
         new ToolResultMessage([new ToolResult($id, 'search', ['q' => 'x'], [['type' => 'text', 'text' => 'r', 'cache_control' => ['type' => 'ephemeral']]])]),
     ])->asText();
 
-    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message): bool => ! str_contains($message, "\n")
-        && str_contains($message, '"call_1\u000aFAKE LOG LINE"'));
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message): bool => str_contains($message, '"call_1\\"FAKE LOG LINE"'));
+});
+
+// An id holding a line break is no id: refused before anything is logged or sent.
+it('writes no line break from a tool call id into the log', function (): void {
+    fakeAnthropicOk();
+    Log::spy();
+    $id = "call_1\nFAKE LOG LINE";
+
+    expect(fn () => Prism::text()->using('anthropic', BUDGET_MODEL)->withMessages([
+        new UserMessage('q'),
+        new AssistantMessage('', [new ToolCall($id, 'search', ['q' => 'x'])]),
+        new ToolResultMessage([new ToolResult($id, 'search', ['q' => 'x'], [['type' => 'text', 'text' => 'r', 'cache_control' => ['type' => 'ephemeral']]])]),
+    ])->asText())->toThrow(PrismException::class);
+
+    Log::shouldNotHaveReceived('warning');
+    Http::assertNothingSent();
 });
 
 enum ToolOutputBackedProbe: string

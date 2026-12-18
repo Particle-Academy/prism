@@ -41,6 +41,15 @@ use Prism\Prism\ValueObjects\ToolResult;
  * - every gated call of an earlier step left unanswered is denied as replaced;
  * - an ungated call runs in the provider step, never on resume.
  *
+ * A history g392pReplayRefuses() flags (an empty call id, two calls of one
+ * step sharing an id, a result that does not answer exactly one call of the
+ * step it directly follows) is either refused with a replay code before
+ * anything runs or is sent, or, where the shared wire-id rule makes it
+ * sendable (repeated ids renamed, a result naming no call sent under its own
+ * id), sent with every invariant below holding. A history it does not flag is
+ * never refused. Such histories are still generated, so both outcomes are
+ * checked as often as the pairing is.
+ *
  * Every argument set is `{token}`, so the stored-arguments refusal (one string
  * under `raw` or `input`) never applies, and every request is marked as sent.
  *
@@ -115,6 +124,116 @@ const G392P_UNGATED = ['free_x'];
 const G392P_REPEATED = 'Tool call was not run because another call in this step has the same id';
 const G392P_NO_DECISION = 'No approval response provided';
 const G392P_DENIED = 'User denied tool execution';
+const G392P_REPLAY_CODES = ['invalid_tool_call_id', 'duplicate_tool_call_id', 'unresolved_tool_result'];
+
+/**
+ * Whether the replay checks refuse this history before anything runs: a call
+ * or result id that is empty, two calls of one step sharing an id or a result
+ * id, or a tool result that does not answer exactly one call of the step it
+ * directly follows (only tool result messages between), or names a result id
+ * that call does not carry. Results opening the history, before any step,
+ * answer calls a server holds, and must name none of the history's calls.
+ *
+ * OpenAI Responses pairs on call_id across the whole request, so there no two
+ * calls of the history may go out under one call_id (a call's result id, or
+ * its id when it has none), whichever steps they are in.
+ *
+ * @param  list<mixed>  $history
+ */
+function g392pReplayRefuses(array $history, string $provider): bool
+{
+    if ($provider === 'openai') {
+        $callIds = [];
+
+        foreach ($history as $message) {
+            foreach ($message instanceof AssistantMessage ? $message->toolCalls : [] as $call) {
+                $callId = $call->resultId ?? $call->id;
+
+                if (isset($callIds[$callId])) {
+                    return true;
+                }
+
+                $callIds[$callId] = true;
+            }
+        }
+    }
+
+    $step = null;
+    $answered = [];
+    $sawStep = false;
+    $opening = [];
+    $everyId = [];
+
+    foreach ($history as $message) {
+        if ($message instanceof AssistantMessage) {
+            $step = [];
+            $answered = [];
+            $resultIds = [];
+            $sawStep = true;
+
+            foreach ($message->toolCalls as $call) {
+                if ($call->id === '' || $call->resultId === '' || isset($step[$call->id])) {
+                    return true;
+                }
+
+                if ($call->resultId !== null) {
+                    if (isset($resultIds[$call->resultId])) {
+                        return true;
+                    }
+
+                    $resultIds[$call->resultId] = true;
+                }
+
+                $step[$call->id] = $call;
+                $everyId[$call->id] = true;
+            }
+
+            continue;
+        }
+
+        if (! $message instanceof ToolResultMessage) {
+            $step = null;
+
+            continue;
+        }
+
+        foreach ($message->toolResults as $result) {
+            if ($result->toolCallId === '' || $result->toolCallResultId === '') {
+                return true;
+            }
+
+            if ($step === null) {
+                if ($sawStep) {
+                    return true;
+                }
+
+                $opening[] = $result->toolCallId;
+
+                continue;
+            }
+
+            $call = $step[$result->toolCallId] ?? null;
+
+            if (! $call instanceof ToolCall || isset($answered[$result->toolCallId])) {
+                return true;
+            }
+
+            if ($result->toolCallResultId !== null && $result->toolCallResultId !== ($call->resultId ?? $call->id)) {
+                return true;
+            }
+
+            $answered[$result->toolCallId] = true;
+        }
+    }
+
+    foreach ($opening as $id) {
+        if (isset($everyId[$id])) {
+            return true;
+        }
+    }
+
+    return false;
+}
 const G392P_LATER_STEP = 'Tool call was not run because a later step replaced it';
 
 /**
@@ -708,6 +827,9 @@ final class G392PropertyFake
     /** @var list<array<string, mixed>> */
     public static array $queue = [];
 
+    /** Requests that reached the fake, so a refusal can be checked to send nothing. */
+    public static int $requests = 0;
+
     /**
      * Which kinds of case the generator reached, so a generator that drifted
      * into only trivial cases fails instead of passing vacuously.
@@ -752,6 +874,8 @@ final class G392PropertyFake
         self::$queue = [];
 
         Http::fake(function (HttpRequest $request) {
+            self::$requests++;
+
             if (str_contains($request->url(), 'streamGenerateContent')) {
                 return Http::response('data: '.json_encode(self::text('{"answer":"done"}'))."\n\n", 200, ['Content-Type' => 'text/event-stream']);
             }
@@ -1146,14 +1270,43 @@ function g392pAdded(array $before, array $after): array
  *
  * @param  list<mixed>  $history
  * @param  list<string>  $ran
- * @return array{violation: ?string, history: list<mixed>, predicted: array{runs: list<string>, added: array<int, list<string>>, repeated: bool, answeredBefore: bool}}
+ * @return array{violation: ?string, history: list<mixed>, predicted: array{runs: list<string>, added: array<int, list<string>>, repeated: bool, answeredBefore: bool}, refused: bool}
  */
 function g392pModelResume(string $path, array $history, array &$ran, string $provider, string $label): array
 {
     $predicted = g392pPredict($history);
     $before = count($ran);
-    $resumed = g392pResume($path, $history, $ran, $provider);
-    $done = fn (?string $violation, array $kept): array => ['violation' => $violation === null ? null : "{$label}: {$violation}", 'history' => $kept, 'predicted' => $predicted];
+    $refuses = g392pReplayRefuses($history, $provider);
+    $requestsBefore = G392PropertyFake::$requests;
+    $done = fn (?string $violation, array $kept, bool $refused = false): array => ['violation' => $violation === null ? null : "{$label}: {$violation}", 'history' => $kept, 'predicted' => $predicted, 'refused' => $refused];
+
+    try {
+        $resumed = g392pResume($path, $history, $ran, $provider);
+    } catch (PrismException $e) {
+        if (! in_array($e->code(), G392P_REPLAY_CODES, true)) {
+            throw $e;
+        }
+
+        if (! $refuses) {
+            return $done("a history the replay checks accept was refused with {$e->code()}", $history);
+        }
+
+        // The conversation checks run before anything does. The Responses
+        // call_id check runs as the request is mapped, so an approved call of
+        // the resumed step may already have run; nothing is ever sent.
+        $beforeAnything = g392pReplayRefuses($history, 'gemini');
+
+        if (($beforeAnything && count($ran) !== $before) || G392PropertyFake::$requests !== $requestsBefore) {
+            return $done('refused, but ran '.json_encode(array_slice($ran, $before)).' and sent '.(G392PropertyFake::$requests - $requestsBefore).' request(s)', $history);
+        }
+
+        return $done(null, $history, refused: true);
+    }
+
+    // A history the earlier, stricter checks refused (g392pReplayRefuses())
+    // may now be sent: repeated ids go out renamed and a result naming no
+    // call of its step goes out under its own id (the shared wire-id rule).
+    // Sent, it is held to every invariant below, like any other.
 
     $gotRuns = array_slice($ran, $before);
     $wantRuns = $predicted['runs'];
@@ -1767,7 +1920,7 @@ function g392pCheckDirect(array $case, string $path): ?string
 
     g392pRecordShapes($case, $first['predicted']);
 
-    if ($first['violation'] !== null) {
+    if ($first['violation'] !== null || $first['refused']) {
         return $first['violation'];
     }
 
@@ -1874,6 +2027,10 @@ function g392pCheckRepeat(array $case, array $history, array &$ran, string $prov
 
         if ($ran !== $before) {
             return "invariant 3 (repeat resume on {$path}, {$case['repeat']}): ran again ".json_encode(array_slice($ran, count($before)));
+        }
+
+        if ($again['refused']) {
+            continue;
         }
 
         if ($again['predicted']['added'] !== array_fill(0, count($again['predicted']['added']), [])) {
@@ -2126,7 +2283,7 @@ it('refuses a fixed may thread with its exact code before anything is sent', fun
     'a tool call recorded after the step' => [81, 'may-late', 'duplicate_tool_call_id'],
 ])->with(['text', 'structured', 'stream']);
 
-it('pairs approvals for a Gemini step (ids are function names) from the provider step to a repeat resume', function (): void {
+it('pairs approvals for a Gemini step (ids derived from function names) from the provider step to a repeat resume', function (): void {
     $generate = function (G392PropertyRng $rng): array {
         $parts = [];
 
@@ -2148,7 +2305,14 @@ it('pairs approvals for a Gemini step (ids are function names) from the provider
         $step = Prism::text()->using('gemini', 'test-model')->withTools(g392pTools($ran))->withMaxSteps(3)
             ->withPrompt('Do the things')->asText();
 
-        $calls = array_map(fn (array $p): array => ['id' => $p['tool'], 'tool' => $p['tool'], 'token' => $p['token']], $case['parts']);
+        // Gemini sends no ids here: the name stands in, and the second and
+        // later calls of a name in the step carry their occurrence.
+        $occurrences = [];
+        $calls = array_map(function (array $p) use (&$occurrences): array {
+            $n = $occurrences[$p['tool']] = ($occurrences[$p['tool']] ?? 0) + 1;
+
+            return ['id' => $n === 1 ? $p['tool'] : $p['tool'].'#'.$n, 'tool' => $p['tool'], 'token' => $p['token']];
+        }, $case['parts']);
         $gatedCalls = array_values(array_filter($calls, fn (array $c): bool => g392pIsGated($c['tool'])));
         $ungated = array_values(array_column(array_filter($calls, fn (array $c): bool => ! g392pIsGated($c['tool'])), 'token'));
 
@@ -2188,7 +2352,7 @@ it('pairs approvals for a Gemini step (ids are function names) from the provider
         return g392pCheckRepeat($model, $resumed['history'], $ran);
     };
 
-    g392pForAll('gemini provider step', 4, $generate, $check, shrinkable: false, mustSee: ['denied', 'ran', 'repeated', 'undecided']);
+    g392pForAll('gemini provider step', 4, $generate, $check, shrinkable: false, mustSee: ['denied', 'ran', 'undecided']);
 });
 
 it('runs an approved call once when a resume is retried after a failed send', function (): void {

@@ -497,8 +497,10 @@ class Stream
      */
     protected function mapToolCalls(array $toolCalls): array
     {
+        // A call received without an id (Ollama sends none on most versions)
+        // is given a fresh one here, once: the step's calls are mapped once.
         return array_map(fn (array $toolCall): ToolCall => new ToolCall(
-            id: ToolCallId::resolve(data_get($toolCall, 'id'), 'ollama'),
+            id: ToolCallId::resolve(is_string($id = data_get($toolCall, 'id')) ? $id : null, 'ollama'),
             name: data_get($toolCall, 'name') ?? '',
             arguments: data_get($toolCall, 'arguments'),
         ), $toolCalls);

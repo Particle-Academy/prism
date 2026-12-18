@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\Gemini\Maps;
 use Exception;
 use Illuminate\Support\Arr;
 use Prism\Prism\Contracts\Message;
+use Prism\Prism\Support\StepResultOrder;
 use Prism\Prism\Support\ToolOutputMarks;
 use Prism\Prism\ValueObjects\Media\Audio;
 use Prism\Prism\ValueObjects\Media\Document;
@@ -37,6 +38,7 @@ class MessageMap
      */
     public function __invoke(): array
     {
+        StepResultOrder::assertCounts($this->messages);
         $this->contents['contents'] = [];
 
         foreach ($this->messages as $message) {

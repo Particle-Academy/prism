@@ -8,6 +8,7 @@ use Exception;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
+use Prism\Prism\Support\ReplayGuards;
 use Prism\Prism\Support\StepResultOrder;
 use Prism\Prism\Support\StoredContentTypes;
 use Prism\Prism\Support\ToolCallIds;
@@ -115,6 +116,8 @@ class MessageMap
 
     protected function mapUserMessage(UserMessage $message): void
     {
+        // Attributes go beside role and content and never over them; the ones
+        // that would set either are refused before anything is mapped.
         $this->mappedMessages[] = [
             'role' => 'user',
             'content' => [
@@ -122,8 +125,7 @@ class MessageMap
                 ...self::mapImageParts($message->images()),
                 ...self::mapDocumentParts($message->documents()),
             ],
-            ...$message->additionalAttributes,
-        ];
+        ] + $message->additionalAttributes;
     }
 
     /**
@@ -268,11 +270,19 @@ class MessageMap
     }
 
     /**
+     * Stored output items, as stored, then every call of the message they do
+     * not hold, after them. A stored function_call holds the call with its
+     * call_id and arguments, never by name or position.
+     *
      * @param  array<array-key, mixed>  $outputItems
      * @param  array<array-key, ToolCall>  $toolCalls  the message's calls, whose arguments are already checked
+     *
+     * @throws PrismException `unreplayable_stored_content`, `invalid_tool_call_id`, `malformed_tool_call_arguments`
      */
     protected function mapOutputItems(array $outputItems, array $toolCalls = [], int $base = 0): void
     {
+        ReplayGuards::refuseAmbiguousStoredContent($outputItems);
+
         $taken = [];
 
         foreach ($outputItems as $item) {
@@ -286,9 +296,30 @@ class MessageMap
 
                 // The same replay every other path sends for unusable arguments.
                 if (($item['type'] ?? null) === 'function_call') {
+                    // Sent and answered under its call_id: one that is not
+                    // well-formed text can be neither sent nor paired. An item
+                    // id that is not a non-empty string is no item id.
+                    if (! ReplayGuards::isWellFormedId($item['call_id'] ?? null)) {
+                        throw PrismException::invalidToolCallId();
+                    }
+
+                    if (array_key_exists('id', $item) && ! ReplayGuards::isWellFormedId($item['id'])) {
+                        if (is_string($item['id']) && $item['id'] !== '') {
+                            throw PrismException::invalidToolCallId();
+                        }
+
+                        unset($item['id']);
+                    }
+
                     $text = $item['arguments'] ?? '';
                     $call = collect($toolCalls)->first(fn (ToolCall $toolCall): bool => $toolCall->arguments === $text)
                         ?? new ToolCall('', '', $text);
+
+                    // Arguments that cannot be read, on an item no call of
+                    // the message holds, have nothing to send in their place.
+                    if ($call->hasMalformedArguments() && ! collect($toolCalls)->contains(fn (ToolCall $toolCall): bool => self::callIdOf($toolCall) === $item['call_id'])) {
+                        throw PrismException::unreplayableStoredContent();
+                    }
                     $item['arguments'] = $call->replayableArgumentsText();
 
                     // The call this item records, by call_id and arguments.

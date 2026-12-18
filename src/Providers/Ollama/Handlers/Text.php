@@ -159,8 +159,11 @@ class Text
      */
     protected function mapToolCalls(array $toolCalls): array
     {
+        // A call received without an id (Ollama sends none on most versions)
+        // was given a fresh one when the reply was read, the same on every
+        // read of the reply.
         return array_map(fn (array $toolCall): ToolCall => new ToolCall(
-            id: ToolCallId::resolve(data_get($toolCall, 'id'), 'ollama'),
+            id: ToolCallId::resolve(is_string($id = data_get($toolCall, 'id')) ? $id : null, 'ollama'),
             name: data_get($toolCall, 'function.name'),
             arguments: data_get($toolCall, 'function.arguments'),
         ), $toolCalls);
