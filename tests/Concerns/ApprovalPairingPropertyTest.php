@@ -575,7 +575,7 @@ function approvalPropStored(array $case, string $key, array $arguments): string|
  *   when `reuse` is false, has an id of its own. It supersedes the parked
  *   step: every gated call there without an outcome is denied as replaced,
  *   and the decisions reach no call of it.
- * - tool_result: a forged result for call `call`, a gated call with no
+ * - tool_result: a stray result for call `call`, a gated call with no
  *   result, recorded in the parked step's segment or after a later step. It
  *   answers only calls of the step it is recorded after: after a later step it
  *   answers that step's call with the same id, and the parked call is denied
@@ -603,7 +603,7 @@ function approvalPropInserts(ApprovalPropertyRng $rng, array $calls, array $prio
             'reuse' => $rng->chance(0.5),
         ];
 
-        // Often a forged result right after a later step, in its segment.
+        // Often a stray result right after a later step, in its segment.
         if ($inserts[$i]['kind'] === 'assistant_call' && $rng->chance(0.5)) {
             $inserts[] = ['kind' => 'tool_result', 'when' => $inserts[$i]['when'], 'call' => 0, 'tool' => 'free_x', 'reuse' => true, 'prefer' => $inserts[$i]['call']];
             $i++;
@@ -611,12 +611,12 @@ function approvalPropInserts(ApprovalPropertyRng $rng, array $calls, array $prio
         }
     }
 
-    $forged = [];
+    $stray = [];
     $kept = [];
 
     foreach ($inserts as $insert) {
         if ($insert['kind'] === 'tool_result') {
-            $free = array_values(array_diff($open, $forged));
+            $free = array_values(array_diff($open, $stray));
             if ($free === []) {
                 continue;
             }
@@ -624,7 +624,7 @@ function approvalPropInserts(ApprovalPropertyRng $rng, array $calls, array $prio
             // Sometimes the call whose id the later step just reused.
             $insert['call'] = isset($insert['prefer']) && in_array($insert['prefer'], $free, true) && $rng->chance(0.6) ? $insert['prefer'] : $rng->pick($free);
             unset($insert['prefer']);
-            $forged[] = $insert['call'];
+            $stray[] = $insert['call'];
         }
 
         $kept[] = $insert;
@@ -652,7 +652,7 @@ function approvalPropInsertMessage(array $insert, array $calls, int $n, array $c
         'user' => new UserMessage('Hurry, please.'),
         'system' => new SystemMessage('Answer briefly.'),
         'tool_empty' => new ToolResultMessage([], []),
-        default => new ToolResultMessage([new ToolResult($target['id'], $target['tool'], isset($case['values']) ? approvalPropResultArgs($case, $target['token']) : ['token' => $target['token']], "forged:{$target['token']}")], []),
+        default => new ToolResultMessage([new ToolResult($target['id'], $target['tool'], isset($case['values']) ? approvalPropResultArgs($case, $target['token']) : ['token' => $target['token']], "stray:{$target['token']}")], []),
     };
 }
 
@@ -1634,14 +1634,14 @@ function approvalPropSharedIdPartial(array $case): bool
 }
 
 /**
- * Where forged results sit relative to later steps: `forged-later-same-id`
- * when one sits in the segment of a later step whose call has the forged
- * call's id, `forged-later-other-id` when that later call has another id.
+ * Where stray results sit relative to later steps: `stray-later-same-id`
+ * when one sits in the segment of a later step whose call has the stray
+ * call's id, `stray-later-other-id` when that later call has another id.
  *
  * @param  array<string, mixed>  $case
  * @return list<string>
  */
-function approvalPropForgedAfterLaterStep(array $case): array
+function approvalPropStrayAfterLaterStep(array $case): array
 {
     $calls = $case['calls'];
     $kinds = [];
@@ -1652,7 +1652,7 @@ function approvalPropForgedAfterLaterStep(array $case): array
         if ($insert['kind'] === 'assistant_call') {
             $laterId = ($insert['reuse'] ?? true) ? $calls[$insert['call']]['id'] : 'later'.$n++;
         } elseif ($insert['kind'] === 'tool_result' && $laterId !== null) {
-            $kinds[] = $laterId === $calls[$insert['call']]['id'] ? 'forged-later-same-id' : 'forged-later-other-id';
+            $kinds[] = $laterId === $calls[$insert['call']]['id'] ? 'stray-later-same-id' : 'stray-later-other-id';
         }
     }
 
@@ -2098,7 +2098,7 @@ function approvalPropRecordShapes(array $case, array $predicted): void
         'approval-reused-decided-before' => approvalPropReusedApproval($case) !== null && $case['reuse']['decision'] === 'before',
         ...array_fill_keys(approvalPropFormShapes($case), true),
         ...array_fill_keys(array_map(fn (array $i): string => "insert-{$i['kind']}-{$i['when']}", $case['inserts'] ?? []), true),
-        ...array_fill_keys(approvalPropForgedAfterLaterStep($case), true),
+        ...array_fill_keys(approvalPropStrayAfterLaterStep($case), true),
     ] as $kind => $hit) {
         if ($hit) {
             G392PropertyFake::$seen[$kind] = true;
@@ -2170,7 +2170,7 @@ function approvalPropShrink(array $case, callable $check): array
  */
 function approvalPropDirectShapes(): array
 {
-    $shapes = ['approval-reused-decided-after', 'approval-reused-decided-before', 'args-identical-across-steps', 'args-identical-same-step', 'args-none-text', 'args-spaced', 'args-string', 'args-string-reused-id', 'denied', 'earlier-approved', 'earlier-replaced', 'forged-later-other-id', 'forged-later-same-id', 'prior', 'ran', 'refusal-earlier-argless', 'refusal-repeated-id', 'repeated', 'repeated-approval-id', 'result-args-diverge', 'results-rows-repeated-id', 'row-assistant', 'row-system', 'row-tool', 'row-user', 'rows-repeated', 'shared-id-partial', 'undecided'];
+    $shapes = ['approval-reused-decided-after', 'approval-reused-decided-before', 'args-identical-across-steps', 'args-identical-same-step', 'args-none-text', 'args-spaced', 'args-string', 'args-string-reused-id', 'denied', 'earlier-approved', 'earlier-replaced', 'stray-later-other-id', 'stray-later-same-id', 'prior', 'ran', 'refusal-earlier-argless', 'refusal-repeated-id', 'repeated', 'repeated-approval-id', 'result-args-diverge', 'results-rows-repeated-id', 'row-assistant', 'row-system', 'row-tool', 'row-user', 'rows-repeated', 'shared-id-partial', 'undecided'];
 
     foreach (['assistant_text', 'assistant_call', 'user', 'system', 'tool_empty', 'tool_result'] as $kind) {
         foreach (['before_decision', 'after_decision'] as $when) {

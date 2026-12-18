@@ -35,7 +35,7 @@ use TypeError;
 
 /*
 |--------------------------------------------------------------------------
-| No in-place bypass: mutating held objects after the request is built
+| Mutating held objects after the request is built changes nothing sent
 |--------------------------------------------------------------------------
 |
 | Message and ToolResult objects are shared by handle, and tool output can

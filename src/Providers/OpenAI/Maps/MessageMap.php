@@ -214,10 +214,12 @@ class MessageMap
 
         foreach ($stored as $items) {
             foreach ($items as $item) {
-                if (! is_array($item) || ! OutputItems::isReplayable($item)) {
+                if (! is_array($item)) {
                     continue;
                 }
-
+                if (! OutputItems::isReplayable($item)) {
+                    continue;
+                }
                 $item = OutputItems::normalize($item);
 
                 if (($item['type'] ?? null) === 'function_call' && is_string($item['call_id'] ?? null)) {
@@ -236,10 +238,12 @@ class MessageMap
             $held = self::storedHolding($items, $owners[$at]);
 
             foreach (array_values($owners[$at]->toolCalls) as $index => $toolCall) {
-                if (isset($held[$index]) || ! $toolCall->hadMalformedArguments()) {
+                if (isset($held[$index])) {
                     continue;
                 }
-
+                if (! $toolCall->hadMalformedArguments()) {
+                    continue;
+                }
                 $unusableIds[self::callIdOf($toolCall)] = true;
 
                 if (isset($claimed[self::callIdOf($toolCall)])) {
@@ -312,13 +316,17 @@ class MessageMap
         $taken = [];
 
         foreach ($items as $item) {
-            if (! is_array($item) || ! OutputItems::isReplayable($item)) {
+            if (! is_array($item)) {
                 continue;
             }
-
+            if (! OutputItems::isReplayable($item)) {
+                continue;
+            }
             $item = OutputItems::normalize($item);
-
-            if (($item['type'] ?? null) !== 'function_call' || ! is_string($item['call_id'] ?? null)) {
+            if (($item['type'] ?? null) !== 'function_call') {
+                continue;
+            }
+            if (! is_string($item['call_id'] ?? null)) {
                 continue;
             }
 
@@ -355,13 +363,20 @@ class MessageMap
         }
 
         foreach ($items as $item) {
-            if (! is_array($item) || ! OutputItems::isReplayable($item)) {
+            if (! is_array($item)) {
                 continue;
             }
-
+            if (! OutputItems::isReplayable($item)) {
+                continue;
+            }
             $item = OutputItems::normalize($item);
-
-            if (($item['type'] ?? null) !== 'function_call' || ! is_string($item['call_id'] ?? null) || ! isset($names[$item['call_id']])) {
+            if (($item['type'] ?? null) !== 'function_call') {
+                continue;
+            }
+            if (! is_string($item['call_id'] ?? null)) {
+                continue;
+            }
+            if (! isset($names[$item['call_id']])) {
                 continue;
             }
 

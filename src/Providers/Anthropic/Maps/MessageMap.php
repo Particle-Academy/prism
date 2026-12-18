@@ -314,10 +314,12 @@ class MessageMap
             $held = self::storedHolding(array_values($blocks), $message)[0];
 
             foreach (array_values($message->toolCalls) as $index => $toolCall) {
-                if (isset($held[$index]) || ! $toolCall->hadMalformedArguments()) {
+                if (isset($held[$index])) {
                     continue;
                 }
-
+                if (! $toolCall->hadMalformedArguments()) {
+                    continue;
+                }
                 $unusableIds[$toolCall->id] = true;
 
                 if (isset($claimed[$toolCall->id])) {
@@ -403,10 +405,18 @@ class MessageMap
         }
 
         foreach ($blocks as $block) {
-            if (! is_array($block) || ($block['type'] ?? null) !== 'tool_use' || ! is_string($block['id'] ?? null) || ! isset($names[$block['id']])) {
+            if (! is_array($block)) {
                 continue;
             }
-
+            if (($block['type'] ?? null) !== 'tool_use') {
+                continue;
+            }
+            if (! is_string($block['id'] ?? null)) {
+                continue;
+            }
+            if (! isset($names[$block['id']])) {
+                continue;
+            }
             if (! is_string($block['name'] ?? null) || ! isset($names[$block['id']][$block['name']])) {
                 throw PrismException::unreplayableStoredContent();
             }

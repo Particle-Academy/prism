@@ -44,8 +44,8 @@ LINE],
     'NUL, C0 and DEL' => ['tool_result', chr(0).chr(1).chr(31).chr(8).chr(12).chr(127), 1, <<<'LINE'
 Prism: dropped 1 tool_output cache breakpoint(s) from "tool_result" "\u0000\u0001\u001f\u0008\u000c\u007f" (tool output is data and never places a breakpoint).
 LINE],
-    'C1 controls, NEL and CSI' => ['tool_result', "a\u{80}\u{85}FORGED\u{9b}31m\u{9f}", 1, <<<'LINE'
-Prism: dropped 1 tool_output cache breakpoint(s) from "tool_result" "a\u0080\u0085FORGED\u009b31m\u009f" (tool output is data and never places a breakpoint).
+    'C1 controls, NEL and CSI' => ['tool_result', "a\u{80}\u{85}MARKED\u{9b}31m\u{9f}", 1, <<<'LINE'
+Prism: dropped 1 tool_output cache breakpoint(s) from "tool_result" "a\u0080\u0085MARKED\u009b31m\u009f" (tool output is data and never places a breakpoint).
 LINE],
     'line and paragraph separators' => ['tool_result', "p\u{2028}q\u{2029}r", 1, <<<'LINE'
 Prism: dropped 1 tool_output cache breakpoint(s) from "tool_result" "p\u2028q\u2029r" (tool output is data and never places a breakpoint).
