@@ -23,8 +23,8 @@ use Prism\Prism\ValueObjects\ToolResult;
  * decide an order. When any result cannot be placed that way (no name where
  * its id repeats, no call of the step with its id, or more results than
  * calls for its id and name), the order given is kept, and a step whose
- * call ids are all distinct is never reordered. A result never moves to
- * another message.
+ * call ids are all distinct is never reordered. Each message keeps its
+ * number of results.
  */
 class StepResultOrder
 {
@@ -74,11 +74,15 @@ class StepResultOrder
     }
 
     /**
-     * Each tool result message, its results in the order of the calls of the
-     * assistant message with calls before it. A message whose order does not
-     * change is returned as it is. Results then answer those calls in order,
-     * and one whose name or arguments differ from its call's, where the call
-     * id repeats, is refused (ToolCallWireIds::assertResultsAnswer()).
+     * Each step's results in the order of its calls. A step is an assistant
+     * message with calls and every tool result message after it, up to the
+     * next assistant message with calls: its results are placed together,
+     * across all of those messages, then given back to the messages in the
+     * places they held, each message keeping its number of results. A
+     * message whose results do not change is returned as it is. Results then
+     * answer those calls in order, and one whose name or arguments differ
+     * from its call's, where the call id repeats, is refused
+     * (ToolCallWireIds::assertResultsAnswer()).
      *
      * @param  array<int, Message>  $messages
      * @return array<int, Message>
@@ -87,26 +91,47 @@ class StepResultOrder
      */
     public static function messages(array $messages): array
     {
-        $calls = [];
-        $answered = [];
+        /** @var list<array{calls: ToolCall[], answers: list<int>}> $steps */
+        $steps = [];
 
         foreach ($messages as $index => $message) {
             if ($message instanceof AssistantMessage && $message->toolCalls !== []) {
-                $calls = $message->toolCalls;
-                $answered = [];
+                $steps[] = ['calls' => $message->toolCalls, 'answers' => []];
 
                 continue;
             }
 
-            if (! $message instanceof ToolResultMessage || $calls === []) {
-                continue;
+            if ($message instanceof ToolResultMessage && $steps !== []) {
+                $steps[array_key_last($steps)]['answers'][] = $index;
+            }
+        }
+
+        foreach ($steps as $step) {
+            /** @var list<ToolResult> $recorded */
+            $recorded = [];
+
+            foreach ($step['answers'] as $index) {
+                /** @var ToolResultMessage $message */
+                $message = $messages[$index];
+                array_push($recorded, ...array_values($message->toolResults));
             }
 
-            $ordered = self::inCallOrder($calls, $message->toolResults);
-            ToolCallWireIds::assertResultsAnswer($calls, $ordered, $answered);
+            $ordered = array_values(self::inCallOrder($step['calls'], $recorded));
+            $answered = [];
+            $offset = 0;
 
-            if (array_values($ordered) !== array_values($message->toolResults)) {
-                $messages[$index] = $message->withToolResults(array_values($ordered));
+            foreach ($step['answers'] as $index) {
+                /** @var ToolResultMessage $message */
+                $message = $messages[$index];
+                $count = count($message->toolResults);
+                $placed = array_slice($ordered, $offset, $count);
+                $offset += $count;
+
+                ToolCallWireIds::assertResultsAnswer($step['calls'], $placed, $answered);
+
+                if ($placed !== array_values($message->toolResults)) {
+                    $messages[$index] = $message->withToolResults($placed);
+                }
             }
         }
 
