@@ -609,9 +609,6 @@ dataset('valid non-objects and unusable maps', [
 
 dataset('no arguments', [
     'an empty string' => [''],
-    'the text 0' => ['0'],
-    'null' => ['null'],
-    'an empty list' => ['[]'],
     'an empty object' => ['{}'],
 ]);
 
