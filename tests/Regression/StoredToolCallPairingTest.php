@@ -674,3 +674,21 @@ describe('stored tool_use ids', function (): void {
         expect($sent)->toHaveCount(1);
     });
 });
+
+it('refuses a Responses turn whose tool calls repeat a call_id, sending nothing', function (string $entry): void {
+    $sent = storedPairingTransport();
+
+    [$e] = storedPairingSend('openai', [
+        new UserMessage('Look it up.'),
+        new AssistantMessage('', [new ToolCall('fc_1', 'lookup', '{"q":"a"}', 'call_1'), new ToolCall('fc_2', 'fetch', '{"q":"b"}', 'call_1')], ['output_items' => [
+            ['type' => 'function_call', 'id' => 'fc_1', 'call_id' => 'call_1', 'name' => 'lookup', 'arguments' => '{"q":"a"}'],
+            ['type' => 'function_call', 'id' => 'fc_2', 'call_id' => 'call_1', 'name' => 'fetch', 'arguments' => '{"q":"b"}'],
+        ]]),
+        new ToolResultMessage([new ToolResult('fc_1', 'lookup', ['q' => 'a'], 'found', 'call_1'), new ToolResult('fc_2', 'fetch', ['q' => 'b'], 'found', 'call_1')]),
+        new UserMessage('Thanks.'),
+    ], $entry);
+
+    expect($sent)->toHaveCount(0);
+    expect(storedPairingCode($e))->toBe('unreplayable_stored_content');
+})->with(['text', 'stream', 'structured']);
+
