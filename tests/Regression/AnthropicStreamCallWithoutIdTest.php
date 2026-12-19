@@ -6,7 +6,9 @@ namespace Tests\Regression;
 
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Streaming\StreamedMessages;
 use Prism\Prism\Tool;
+use Prism\Prism\ValueObjects\Messages\UserMessage;
 
 /*
  * A streamed Anthropic tool_use that arrives without an id is given one id
@@ -93,9 +95,9 @@ it('sends a later turn rebuilt from the stream of a call received without an id'
 
     try {
         iterator_to_array(Prism::text()->using('anthropic', 'claude-opus-5-5')->withTools([$tool])->withMessages([
-            new \Prism\Prism\ValueObjects\Messages\UserMessage('go'),
-            ...\Prism\Prism\Streaming\StreamedMessages::fromEvents($events)->all(),
-            new \Prism\Prism\ValueObjects\Messages\UserMessage('again'),
+            new UserMessage('go'),
+            ...StreamedMessages::fromEvents($events)->all(),
+            new UserMessage('again'),
         ])->asStream(), false);
     } catch (\Throwable $e) {
         $error = $e::class.': '.$e->getMessage();

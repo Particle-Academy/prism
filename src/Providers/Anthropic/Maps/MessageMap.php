@@ -1211,7 +1211,7 @@ class MessageMap
                 $content[] = Payload::compact([
                     'type' => $toolCall['type'],
                     'id' => $toolCall['id'] ?? null,
-                    'name' => $toolCall['name'] ?? null,
+                    'name' => $toolCall['name'],
                     'input' => self::providerToolInput($toolCall['input'] ?? null),
                 ]);
             }

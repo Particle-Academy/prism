@@ -7,6 +7,7 @@ namespace Tests\Regression;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Tool;
+use Prism\Prism\ValueObjects\Messages\UserMessage;
 
 /*
  * A tool call's arguments go back to Anthropic as the model wrote them: an
@@ -124,7 +125,7 @@ it('sends a stored turn\'s nested empty objects and number-keyed objects back to
     $response = Prism::text()->using('anthropic', 'claude-opus-5-5')->withPrompt('go')->withTools([$tool])->withMaxSteps(2)->asText();
 
     Prism::text()->using('anthropic', 'claude-opus-5-5')->withTools([$tool])
-        ->withMessages([...$response->messages, new \Prism\Prism\ValueObjects\Messages\UserMessage('again')])->asText();
+        ->withMessages([...$response->messages, new UserMessage('again')])->asText();
 
     $bodies = Http::recorded()->map(fn (array $pair): string => (string) $pair[0]->body())->values();
 

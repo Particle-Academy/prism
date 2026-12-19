@@ -112,17 +112,6 @@ class ReplayableMessages
             : $response;
     }
 
-    protected static function remember(Message $copy, Message $original): void
-    {
-        if (! self::$originals instanceof WeakMap) {
-            /** @var WeakMap<Message, Message> $originals */
-            $originals = new WeakMap;
-            self::$originals = $originals;
-        }
-
-        self::$originals[$copy] = $original;
-    }
-
     /**
      * @param  Message[]  $messages
      * @return Message[]
@@ -167,5 +156,16 @@ class ReplayableMessages
         }
 
         return $messages;
+    }
+
+    protected static function remember(Message $copy, Message $original): void
+    {
+        if (! self::$originals instanceof WeakMap) {
+            /** @var WeakMap<Message, Message> $originals */
+            $originals = new WeakMap;
+            self::$originals = $originals;
+        }
+
+        self::$originals[$copy] = $original;
     }
 }
