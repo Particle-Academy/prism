@@ -218,6 +218,14 @@ class MessageMap
      */
     protected static function pairFunctionCalls(array $outputItems, array $toolCalls): array
     {
+        // One call_id, one call: a turn whose calls share one cannot say which
+        // of them a stored function_call is.
+        $callIds = array_map(fn (ToolCall $toolCall): string => $toolCall->resultId ?? $toolCall->id, $toolCalls);
+
+        if (count($callIds) !== count(array_unique($callIds))) {
+            throw new PrismStoredContentRefused;
+        }
+
         $unclaimed = array_map(
             fn (ToolCall $toolCall): array => [$toolCall, ReplayGuards::canonical(ReplayGuards::callArguments($toolCall))],
             $toolCalls,
