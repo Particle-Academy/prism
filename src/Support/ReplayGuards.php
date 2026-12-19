@@ -27,7 +27,8 @@ use Prism\Prism\ValueObjects\ToolResult;
  *   sent in the system slot or read for its text.
  * - `reserved_message_attribute`: a user message's additional attributes
  *   setting a field a turn's role, content or tool pairing rests on, matched
- *   after NFKC and lower-casing, as decoders that ignore case read `ROLE`;
+ *   after case and compatibility folding (see fold()), as decoders that ignore
+ *   case read `ROLE`;
  *   or holding a key with a character of ID_ANYWHERE, whatever it names.
  * - `invalid_tool_call_id`: an id that is empty, or is not well-formed UTF-8.
  *   Such an id cannot be sent, or is read as another id once a decoder
@@ -46,11 +47,13 @@ use Prism\Prism\ValueObjects\ToolResult;
 class ReplayGuards
 {
     /**
-     * Attributes a user message may not set. Matched after NFKC and lower-casing.
+     * Deeper than any request a provider accepts; json_encode stops at 512.
      */
-    /** Deeper than any request a provider accepts; json_encode stops at 512. */
     public const MAX_DEPTH = 512;
 
+    /**
+     * Attributes a user message may not set. Matched after fold().
+     */
     public const RESERVED_ATTRIBUTES = [
         'role', 'content', 'type', 'tool_calls', 'tool_call_id', 'tool_use_id',
         'call_id', 'function', 'arguments', 'input', 'output',
@@ -150,10 +153,18 @@ class ReplayGuards
     }
 
     /**
+     * The dotted capital I and the dotless i, which Turkic case rules pair
+     * with `i` and `I`. Read as `i`.
+     */
+    public const TURKIC_I = ["\u{0130}" => 'i', "\u{0131}" => 'i'];
+
+    /**
      * A key as a lenient reader may read it: without the characters it does
      * not show (Default_Ignorable_Code_Point) or the whitespace at its ends,
-     * then NFKC, then lower case. Null when the key is not well-formed text,
-     * which no reading can be trusted for.
+     * then folded. A pure ASCII key is folded by lower case. Any other key is
+     * folded by NFKC, then full case folding with TURKIC_I read as `i` and a
+     * combining dot above after `i` dropped, then NFKC again. Null when the
+     * key is not well-formed text, which no reading can be trusted for.
      */
     public static function fold(int|string $key): ?string
     {
@@ -178,7 +189,15 @@ class ReplayGuards
 
         $normalized = Normalizer::normalize($key, Normalizer::FORM_KC);
 
-        return $normalized === false ? null : mb_strtolower($normalized, 'UTF-8');
+        if ($normalized === false) {
+            return null;
+        }
+
+        $folded = mb_convert_case(strtr($normalized, self::TURKIC_I), MB_CASE_FOLD, 'UTF-8');
+        $folded = (string) preg_replace('/i\x{0307}/u', 'i', $folded);
+        $folded = Normalizer::normalize($folded, Normalizer::FORM_KC);
+
+        return $folded === false ? null : $folded;
     }
 
     /**
