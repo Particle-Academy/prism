@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Contracts\Message;
-use Prism\Prism\Exceptions\PrismStoredContentRefused;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
 use Prism\Prism\Schema\ObjectSchema;
@@ -161,7 +161,7 @@ beforeEach(function (): void {
     Http::preventStrayRequests();
 });
 
-it('runs no gated call of a text step whose two calls share one id, whatever was decided', function (array $decisions): void {
+it('runs only the approved calls of a text step whose two calls of one function get distinct ids, never a denied one', function (array $decisions): void {
     Http::fakeSequence()->push(storedPairingGeminiTwoCalls())->whenEmpty(Http::response(storedPairingGeminiText('Done.')));
     $ran = [];
 
@@ -172,18 +172,17 @@ it('runs no gated call of a text step whose two calls share one id, whatever was
 
     expect($ran)->toBe([])
         ->and($step->toolCalls)->toHaveCount(2)
-        ->and($step->toolCalls[0]->id)->toBe($step->toolCalls[1]->id)
+        ->and($step->toolCalls[0]->id)->not->toBe($step->toolCalls[1]->id)
         ->and($step->toolApprovalRequests)->toHaveCount(2);
 
-    $resumed = Prism::text()->using('gemini', 'test-model')->withTools([storedPairingTool($ran)])->withMaxSteps(3)
+    Prism::text()->using('gemini', 'test-model')->withTools([storedPairingTool($ran)])->withMaxSteps(3)
         ->withMessages([...$response->messages, storedPairingDecisions($step->toolApprovalRequests, $decisions)])
         ->asText();
 
-    expect($ran)->toBe([])
-        ->and(storedPairingResultsByCity($resumed->steps->first()->messages))->toBe(['Paris' => STORED_PAIRING_REASON, 'Rome' => STORED_PAIRING_REASON]);
+    expect($ran)->toBe(array_values(array_filter(['Paris', 'Rome'], fn (string $city, int $i): bool => $decisions[$i], ARRAY_FILTER_USE_BOTH)));
 })->with('storedPairing mixed decisions');
 
-it('runs no gated call of a structured step whose two calls share one id, whatever was decided', function (array $decisions): void {
+it('runs only the approved calls of a structured step whose two calls of one function get distinct ids, never a denied one', function (array $decisions): void {
     Http::fakeSequence()->push(storedPairingGeminiTwoCalls())->whenEmpty(Http::response(storedPairingGeminiText('{"answer":"done"}')));
     $ran = [];
 
@@ -199,7 +198,7 @@ it('runs no gated call of a structured step whose two calls share one id, whatev
         ->withMessages([...$step->messages, storedPairingDecisions($step->toolApprovalRequests, $decisions)])
         ->asStructured();
 
-    expect($ran)->toBe([]);
+    expect($ran)->toBe(array_values(array_filter(['Paris', 'Rome'], fn (string $city, int $i): bool => $decisions[$i], ARRAY_FILTER_USE_BOTH)));
 })->with('storedPairing mixed decisions');
 
 it('runs no gated call of a streamed resume whose two calls share one id, whatever was decided', function (array $decisions): void {
@@ -288,28 +287,21 @@ it('still decides each call by its own approval when the ids are distinct', func
     expect($ran)->toBe($expected);
 })->with('storedPairing mixed decisions');
 
-it('runs no gated call of an OpenAI Responses step whose two calls share one id and call_id', function (array $decisions): void {
+it('runs no gated call of an OpenAI Responses step whose two calls share one id and call_id: the reply is refused when received', function (array $decisions): void {
     Http::fakeSequence()->push(storedPairingResponsesTwoCalls('call_same', 'call_same'))->whenEmpty(Http::response(storedPairingResponsesText('Done.')));
     $ran = [];
+    $code = null;
 
-    $response = Prism::text()->using('openai', 'test-model')->withTools([storedPairingTool($ran)])->withMaxSteps(3)
-        ->withPrompt('Weather in Paris and Rome')->asText();
-
-    $step = $response->steps->last();
-    $refused = null;
-
-    // The stored turn cannot say which of the two calls its items are, so it
-    // is not sent again either.
     try {
         Prism::text()->using('openai', 'test-model')->withTools([storedPairingTool($ran)])->withMaxSteps(3)
-            ->withMessages([...$response->messages, storedPairingDecisions($step->toolApprovalRequests, $decisions)])
-            ->asText();
-    } catch (PrismStoredContentRefused $e) {
-        $refused = $e;
+            ->withPrompt('Weather in Paris and Rome')->asText();
+    } catch (PrismException $e) {
+        $code = $e->code();
     }
 
     expect($ran)->toBe([])
-        ->and($refused?->code())->toBe('unreplayable_stored_content');
+        ->and($code)->toBe('duplicate_tool_call_id')
+        ->and(Http::recorded())->toHaveCount(1);
 })->with('storedPairing mixed decisions');
 
 /*
@@ -423,23 +415,22 @@ it('denies a gated call once when an ungated call with the same id already ran (
         ->and(storedPairingResultsByToken($results))->toBe(['t0' => ['prior:t0'], 't5' => [STORED_PAIRING_REASON]]);
 });
 
-it('denies a gated call once when an ungated call with the same empty id already ran (stream)', function (): void {
+it('runs nothing of a stored step whose calls have empty ids (stream): refused before anything runs', function (): void {
     Http::fake(['*' => Http::response("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Done.\"}],\"role\":\"model\"},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":1,\"candidatesTokenCount\":1,\"totalTokenCount\":2},\"modelVersion\":\"test-model\"}\n\n", 200, ['Content-Type' => 'text/event-stream'])]);
     $ran = [];
+    $code = null;
 
-    $events = iterator_to_array(Prism::text()->using('gemini', 'test-model')->withTools(storedPairingSharedIdTools($ran))->withMaxSteps(3)
-        ->withMessages(storedPairingSharedIdHistory([['', 'free_x', 't1'], ['', 'gate_x', 't3']], ['t1']))
-        ->asStream(), false);
-
-    $results = array_values(array_map(
-        fn (ToolResultEvent $event): ToolResult => $event->toolResult,
-        array_filter($events, fn (StreamEvent $event): bool => $event instanceof ToolResultEvent),
-    ));
+    try {
+        iterator_to_array(Prism::text()->using('gemini', 'test-model')->withTools(storedPairingSharedIdTools($ran))->withMaxSteps(3)
+            ->withMessages(storedPairingSharedIdHistory([['', 'free_x', 't1'], ['', 'gate_x', 't3']], ['t1']))
+            ->asStream(), false);
+    } catch (PrismException $e) {
+        $code = $e->code();
+    }
 
     expect($ran)->toBe([])
-        ->and(storedPairingResultsByToken($results))->toBe(['t3' => [STORED_PAIRING_REASON]])
-        ->and($results[0]->toolCallId)->toBe('')
-        ->and($results[0]->toolName)->toBe('gate_x');
+        ->and($code)->toBe('invalid_tool_call_id')
+        ->and(Http::recorded())->toHaveCount(0);
 });
 
 /*

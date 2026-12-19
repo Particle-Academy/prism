@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Regression;
 
 use Illuminate\Support\Facades\Http;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Streaming\StreamedMessages;
 use Prism\Prism\Tool;
@@ -145,7 +146,7 @@ it('re-sends the messages of a completed response, however the model wrote a num
     Http::assertSentCount(3);
 })->with(['anthropic', 'openai'])->with('numbers as models write them');
 
-it('replays its own streamed Responses turn when the finished call item leaves out what the deltas carried', function (): void {
+it('runs no tool for a streamed Responses call whose finished item leaves out what the deltas carried', function (): void {
     [$first, $second] = storedRoundTripBodies('openai', '{"amount":10.0}', true);
     $bare = '{"id":"fc_1","type":"function_call","status":"completed","call_id":"call_1"}';
     $call = '{"id":"fc_1","type":"function_call","status":"completed","call_id":"call_1","name":"probe","arguments":'.json_encode('{"amount":10.0}').'}';
@@ -159,12 +160,13 @@ it('replays its own streamed Responses turn when the finished call item leaves o
 
     try {
         iterator_to_array(Prism::text()->using('openai', 'gpt-6.1-sol')->withPrompt('Pay.')->withTools([storedRoundTripTool()])->withMaxSteps(3)->asStream(), false);
-    } catch (Throwable $e) {
-        $error = $e::class.': '.$e->getMessage();
+    } catch (PrismException $e) {
+        $error = $e->code();
     }
 
-    expect($error)->toBeNull();
-    Http::assertSentCount(2);
+    // The parts of the call disagree: refused when received, nothing more sent.
+    expect($error)->toBe('malformed_tool_call_arguments');
+    Http::assertSentCount(1);
 });
 
 /**

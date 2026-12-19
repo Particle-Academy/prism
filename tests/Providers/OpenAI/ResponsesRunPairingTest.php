@@ -82,7 +82,7 @@ it('sends the stored record of a call with an empty item id without one', functi
         ->and(runItems($input, 'function_call'))->toBe([['type' => 'function_call', 'call_id' => 'c', 'name' => 'g', 'arguments' => '{}']]);
 });
 
-it('answers a later tool call of the run before an earlier stored item that holds no call', function (): void {
+it('refuses an earlier stored item that holds no call, before answering a later call of the run', function (): void {
     $extra = ['type' => 'function_call', 'id' => 'c', 'call_id' => 'call_a', 'name' => 'f', 'arguments' => '{"d":1}'];
 
     [$input, $error] = runSend([
@@ -93,13 +93,8 @@ it('answers a later tool call of the run before an earlier stored item that hold
         new UserMessage('again'),
     ]);
 
-    expect($error)->toBeNull();
-
-    $byArguments = array_column(runItems($input, 'function_call'), 'call_id', 'arguments');
-    $outputs = array_column(runItems($input, 'function_call_output'), 'call_id', 'output');
-
-    expect($outputs['second'])->toBe($byArguments['{"q":2}'])
-        ->and($outputs['second'])->not->toBe('call_a');
+    expect($input)->toBeNull()
+        ->and($error?->code())->toBe('unreplayable_stored_content');
 });
 
 it('refuses a result found by a shared call id that names another of its calls', function (): void {

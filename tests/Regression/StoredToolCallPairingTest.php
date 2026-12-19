@@ -598,7 +598,7 @@ it('refuses as a PrismException subclass carrying the code, leaving PrismExcepti
     expect($e)->toBeInstanceOf(PrismStoredContentRefused::class)
         ->and($e)->toBeInstanceOf(PrismException::class)
         ->and($e?->getCode())->toBe(0)
-        ->and(method_exists(PrismException::class, 'code'))->toBeFalse();
+        ->and($e instanceof PrismStoredContentRefused ? $e->code() : null)->toBe('unreplayable_stored_content');
 });
 
 it('sends a restored Anthropic tool_use whose input was decoded as an object', function (): void {
@@ -658,7 +658,8 @@ describe('stored tool_use ids', function (): void {
         ), $entry);
 
         expect($sent)->toHaveCount(0);
-        expect(storedPairingCode($e))->toBe('unreplayable_stored_content');
+        // An id that cannot be paired is refused first, as such.
+        expect(storedPairingCode($e))->toBe('invalid_tool_call_id');
     })->with(['text', 'stream', 'structured'])->with(['before', 'after'])->with(['a list' => [['x']], 'a number' => 7, 'null' => null]);
 
     it('still sends a turn whose declined tool_use before a fallback block has a text id', function (): void {

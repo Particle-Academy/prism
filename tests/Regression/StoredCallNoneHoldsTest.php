@@ -120,7 +120,7 @@ it('refuses a stored call no call holds and no result answers', function (string
         ->and($sent)->toBe(0);
 })->with(['anthropic', 'openai']);
 
-it('replays a stored call a result answers, on a turn with no tool calls', function (string $provider): void {
+it('refuses a stored call a result answers, on a turn with no tool calls, sending nothing', function (string $provider): void {
     $stored = $provider === 'anthropic'
         ? ['content_blocks' => [['type' => 'tool_use', 'id' => 'toolu_S', 'name' => 'gate_x', 'input' => ['token' => 's']]]]
         : ['output_items' => [['type' => 'function_call', 'id' => 'fc_S', 'call_id' => 'call_S', 'name' => 'gate_x', 'arguments' => '{"token":"s"}']]];
@@ -135,8 +135,8 @@ it('replays a stored call a result answers, on a turn with no tool calls', funct
         new UserMessage('again'),
     ]);
 
-    expect($code)->toBeNull()
-        ->and($sent)->toBe(1);
+    expect($code)->toBe('unreplayable_stored_content')
+        ->and($sent)->toBe(0);
 })->with(['anthropic', 'openai']);
 
 /** A turn whose call is held by its stored record and answered. */

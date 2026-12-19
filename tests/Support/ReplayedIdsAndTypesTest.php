@@ -226,7 +226,7 @@ function replayedIdsIdPaths(string $id): array
         ]],
         'openai replayed call_id' => ['openai', [
             new UserMessage('q'),
-            new AssistantMessage('', additionalContent: ['output_items' => [
+            new AssistantMessage('', [new ToolCall('fc_1', 'search', '{}', $id)], ['output_items' => [
                 ['type' => 'function_call', 'id' => 'fc_1', 'call_id' => $id, 'name' => 'search', 'arguments' => '{}'],
             ]]),
             new ToolResultMessage([new ToolResult('fc_1', 'search', [], 'ok', $id)]),
@@ -412,7 +412,7 @@ function replayedIdsKeyPositions(array $extra): array
         ]],
         'openai output item' => ['openai', [
             new UserMessage('q'),
-            new AssistantMessage('', additionalContent: ['output_items' => [['type' => 'function_call', 'id' => 'fc_1', 'call_id' => 'call_1', 'name' => 'search', 'arguments' => '{}'] + $extra]]),
+            new AssistantMessage('', [new ToolCall('fc_1', 'search', '{}', 'call_1')], ['output_items' => [['type' => 'function_call', 'id' => 'fc_1', 'call_id' => 'call_1', 'name' => 'search', 'arguments' => '{}'] + $extra]]),
             new ToolResultMessage([new ToolResult('fc_1', 'search', [], 'ok', 'call_1')]),
         ]],
         'openai output item that is not replayed' => ['openai', [

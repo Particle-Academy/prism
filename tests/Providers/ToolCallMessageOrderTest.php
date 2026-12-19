@@ -102,7 +102,7 @@ it('names and answers Responses calls in message order when reasoning groups the
     ]],
 ]);
 
-it('names and answers stored Anthropic blocks by the tool calls they record', function (): void {
+it('refuses a stored turn whose calls share an id, sending nothing', function (): void {
     [$body, $error] = cmoSend('anthropic', [
         new UserMessage('go'),
         new AssistantMessage('', [new ToolCall('toolu_t', 'probe', ['q' => 'p']), new ToolCall('toolu_t', 'probe', ['q' => 'q'])], ['content_blocks' => [
@@ -112,17 +112,8 @@ it('names and answers stored Anthropic blocks by the tool calls they record', fu
         new ToolResultMessage(cmoResults([['toolu_t', 'p', null], ['toolu_t', 'q', null]])),
     ]);
 
-    expect($error)->toBeNull()
-        ->and(json_encode(array_slice($body['messages'], 1)))->toBe(json_encode([
-            ['role' => 'assistant', 'content' => [
-                ['type' => 'tool_use', 'id' => 'toolu_t_1', 'name' => 'probe', 'input' => ['q' => 'q']],
-                ['type' => 'tool_use', 'id' => 'toolu_t', 'name' => 'probe', 'input' => ['q' => 'p']],
-            ]],
-            ['role' => 'user', 'content' => [
-                ['type' => 'tool_result', 'tool_use_id' => 'toolu_t', 'content' => 'ok p'],
-                ['type' => 'tool_result', 'tool_use_id' => 'toolu_t_1', 'content' => 'ok q'],
-            ]],
-        ]));
+    expect($body)->toBeNull()
+        ->and($error?->code())->toBe('unreplayable_stored_content');
 });
 
 it('refuses same-id results whose arguments differ from the calls they answer in order', function (string $provider): void {

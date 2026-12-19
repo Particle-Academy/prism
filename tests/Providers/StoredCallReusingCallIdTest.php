@@ -73,7 +73,7 @@ it('refuses a stored call under a call\'s id by what differs from the call', fun
     expect(reusedIdRun($provider, $name, $arguments, $tail))->toBe([$expected, 0]);
 })->with(['anthropic', 'openai'])->with([
     'another tool\'s name, the call\'s arguments' => ['other_tool', ['q' => 'a'], 'unreplayable_stored_content'],
-    'the call\'s name, other arguments' => ['probe', ['q' => 'z'], 'duplicate_tool_call_id'],
+    'the call\'s name, other arguments' => ['probe', ['q' => 'z'], 'unreplayable_stored_content'],
     'another tool\'s name and other arguments' => ['other_tool', ['q' => 'z'], 'unreplayable_stored_content'],
 ])->with(['ending with its result' => false, 'and a user turn after' => true]);
 

@@ -244,8 +244,10 @@ it('records nothing in the request when its payload is only projected', function
 it('sends a tool call block\'s input as it ran, and treats the rest of a block with a tool_use_id as tool output', function (string $type): void {
     $call = ['type' => $type, 'id' => 'toolu_9', 'tool_use_id' => 'toolu_8', 'name' => 's', 'input' => ['q' => 'a', 'cache_control' => BOUNDARY_MARK], 'cache_control' => BOUNDARY_MARK];
 
-    // A stored client call is sent only where a result answers it.
-    [$mapped, , $dropped] = boundaryMap(['content_blocks' => [$call]], [], $type === 'tool_use' ? [new ToolResult('toolu_9', 's', [], 'ok')] : []);
+    // A stored client call is sent only where its call and a result answer it.
+    [$mapped, , $dropped] = $type === 'tool_use'
+        ? boundaryMap(['content_blocks' => [$call]], [new ToolCall('toolu_9', 's', $call['input'])], [new ToolResult('toolu_9', 's', [], 'ok')])
+        : boundaryMap(['content_blocks' => [$call]]);
     $expected = $call;
     unset($expected['cache_control']);
 
@@ -278,7 +280,7 @@ it('strips and reports marks in every key of a tool call block but its input', f
 it('removes a tool call block\'s own mark without reporting it, when it answers nothing', function (): void {
     $call = ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 's', 'input' => ['cache_control' => BOUNDARY_MARK], 'cache_control' => BOUNDARY_MARK];
 
-    [$mapped, , $dropped] = boundaryMap(['content_blocks' => [$call]], [], [new ToolResult('toolu_1', 's', [], 'ok')]);
+    [$mapped, , $dropped] = boundaryMap(['content_blocks' => [$call]], [new ToolCall('toolu_1', 's', $call['input'])], [new ToolResult('toolu_1', 's', [], 'ok')]);
 
     expect($mapped[1]['content'][0])->toBe(['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 's', 'input' => ['cache_control' => BOUNDARY_MARK]])
         ->and($dropped)->toBe([]);

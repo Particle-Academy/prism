@@ -256,7 +256,7 @@ it('refuses an unreadable stored entry holding no call under a call\'s id before
 
 /*
  * A stored block or item that holds no call, under an id a call of its turn
- * has, answers nothing: a result beyond the calls of that id is one too many.
+ * has, is refused before anything is sent.
  */
 dataset('a stored call beside a call of its id', [
     'anthropic, unreadable call and its record' => ['anthropic', true],
@@ -265,7 +265,7 @@ dataset('a stored call beside a call of its id', [
     'openai, readable call and its record' => ['openai', false],
 ]);
 
-it('gives a stored entry holding no call no result under a call\'s id', function (string $provider, bool $malformed): void {
+it('refuses a stored entry holding no call under a call\'s id, sending nothing', function (string $provider, bool $malformed): void {
     $arguments = $malformed ? '{bad' : '{"q":"1"}';
     $call = new ToolCall($provider === 'openai' ? 'fc_b' : 'b', 'g', $malformed ? '{bad' : ['q' => '1'], $provider === 'openai' ? 'b' : null);
     $stored = $provider === 'anthropic'
@@ -286,7 +286,7 @@ it('gives a stored entry holding no call no result under a call\'s id', function
     ]);
 
     expect($sent)->toBeFalse()
-        ->and($error?->code())->toBe('duplicate_tool_call_id');
+        ->and($error?->code())->toBe('unreplayable_stored_content');
 })->with('a stored call beside a call of its id');
 
 // A lone call's result is not checked against the call's arguments.

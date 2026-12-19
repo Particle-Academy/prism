@@ -156,11 +156,10 @@ it('compares a result with a call of unreadable arguments only where the result 
 ]);
 
 /*
- * A stored block or item that holds no call counts where an id repeats, by
- * its id (on Responses, its call_id), and a result it takes is compared with
- * its stored name and arguments.
+ * A stored block or item that holds no call is refused before anything is
+ * sent, wherever its id (on Responses, its call_id) appears again.
  */
-it('compares results wherever a stored entry holding no call repeats an id', function (string $case): void {
+it('refuses a stored entry holding no call wherever its id repeats, sending nothing', function (string $case): void {
     $stored = ['content_blocks' => [['type' => 'tool_use', 'id' => 'c1', 'name' => 'p', 'input' => ['q' => 'a']]]];
     $item = ['output_items' => [['type' => 'function_call', 'id' => 'fc_s', 'call_id' => 'call_x', 'name' => 'p', 'arguments' => '{"q":"a"}']]];
 
@@ -179,14 +178,14 @@ it('compares results wherever a stored entry holding no call repeats an id', fun
         ]],
     };
 
-    expect(wholeRequestSend(...$messages))->toBe(['duplicate_tool_call_id', 0]);
+    expect(wholeRequestSend(...$messages))->toBe(['unreplayable_stored_content', 0]);
 })->with([
     'S1 later step states the stored arguments',
     'S1c stored entry\'s result states the later call\'s arguments',
     'R10 stored item, later call under its call_id',
 ]);
 
-it('sends results stating their own entry\'s arguments where a stored entry repeats an id', function (): void {
+it('refuses a stored entry holding no call even where each result states its own entry\'s arguments', function (): void {
     expect(wholeRequestSend('anthropic', [
         new UserMessage('go'),
         new AssistantMessage('', [], ['content_blocks' => [['type' => 'tool_use', 'id' => 'c1', 'name' => 'p', 'input' => ['q' => 'a']]]]),
@@ -194,7 +193,7 @@ it('sends results stating their own entry\'s arguments where a stored entry repe
         new AssistantMessage('', [new ToolCall('c1', 'p', ['q' => 'b'])]),
         new ToolResultMessage([new ToolResult('c1', 'p', ['q' => 'b'], 'y')]),
         new UserMessage('z'),
-    ]))->toBe(['uncoded', 1]);
+    ]))->toBe(['unreplayable_stored_content', 0]);
 });
 
 // Only arguments that are a mapping make a claim: a list states nothing to
