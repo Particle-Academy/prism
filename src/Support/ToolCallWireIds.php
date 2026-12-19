@@ -308,6 +308,12 @@ class ToolCallWireIds
             $arguments = json_encode($arguments) ?: '[null]';
         }
 
+        // The text `[]` is how an empty argument set was once stored: as a
+        // record of a call it stands for none, and the call's own are sent.
+        if (is_string($arguments) && trim($arguments, " \t\n\r") === '[]') {
+            $arguments = '{}';
+        }
+
         if ($arguments !== null) {
             // Read as a call's would be: text with none at all is an empty
             // object, and a value is kept as a call made with it keeps it.
