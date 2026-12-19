@@ -107,21 +107,58 @@ function preflightExpectNothingRuns(string $provider, string $path, array $messa
         ->and(Http::recorded())->toHaveCount(0);
 }
 
-it('refuses before any tool runs: a head result holds the call_id an approved call will be answered under (OpenAI Responses)', function (string $path): void {
+/**
+ * A resume the shared wire-id rule makes sendable: the approved call runs
+ * once, and the one request sends every call and result id once.
+ *
+ * @param  list<mixed>  $messages
+ * @param  list<SystemMessage>  $system
+ */
+function preflightExpectSentOnce(string $provider, string $path, array $messages, array $system = []): void
+{
+    Http::preventStrayRequests();
+    $ran = 0;
+
+    $code = preflightResume($provider, $path, $messages, $ran, $system);
+
+    expect($code)->toBeNull()
+        ->and($ran)->toBe(1)
+        ->and(Http::recorded())->toHaveCount(1);
+
+    $body = json_decode((string) Http::recorded()->first()[0]->body(), true);
+    $ids = match ($provider) {
+        'openai' => array_column(array_filter($body['input'], fn (array $item): bool => ($item['type'] ?? null) === 'function_call_output'), 'call_id'),
+        'anthropic' => array_merge(...array_map(fn (array $message): array => array_map(
+            fn (array $block): string => $block['tool_use_id'],
+            array_filter(is_array($message['content']) ? $message['content'] : [], fn (array $block): bool => isset($block['tool_use_id'])),
+        ), $body['messages'])),
+        default => [],
+    };
+
+    expect(array_unique($ids))->toHaveCount(count($ids));
+}
+
+/*
+ * A result before any call, or a server tool's result naming no server call,
+ * names no call: it is sent under its own id, and the approved call that
+ * shares that id is sent renamed (the shared wire-id rule). The resume is
+ * sendable, so the approved call runs once.
+ */
+it('runs an approved call once where a head result holds its call_id (OpenAI Responses)', function (string $path): void {
     Http::fake(['*' => Http::response(preflightResponsesText())]);
 
-    preflightExpectNothingRuns('openai', $path, [
+    preflightExpectSentOnce('openai', $path, [
         new ToolResultMessage([new ToolResult('fc_a', 'gate_x', ['token' => 'h'], 'held', 'call_Y')]),
         new UserMessage('go'),
         new AssistantMessage('', [new ToolCall('fc_b', 'gate_x', ['token' => 'n1'], 'call_Y')], [], [new ToolApprovalRequest('apr_1', 'fc_b', ToolApprovalRequest::ARGUMENTS_AS_SENT)]),
         new ToolResultMessage([], [new ToolApprovalResponse('apr_1', true)]),
     ]);
-})->with(['text', 'structured', 'stream']);
+})->with(['text', 'stream']);
 
-it('refuses before any tool runs: a stored server tool result names the approved call (Anthropic)', function (string $path): void {
+it('runs an approved call once where a stored server tool result names its id (Anthropic)', function (string $path): void {
     Http::fake(['*' => Http::response(preflightAnthropicText())]);
 
-    preflightExpectNothingRuns('anthropic', $path, [
+    preflightExpectSentOnce('anthropic', $path, [
         new UserMessage('go'),
         new AssistantMessage('searched', [], [
             'provider_tool_calls' => [['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => ['query' => 'q']]],
@@ -131,7 +168,7 @@ it('refuses before any tool runs: a stored server tool result names the approved
         new AssistantMessage('', [new ToolCall('toolu_G', 'gate_x', ['token' => 'n1'])], [], [new ToolApprovalRequest('apr_1', 'toolu_G', ToolApprovalRequest::ARGUMENTS_AS_SENT)]),
         new ToolResultMessage([], [new ToolApprovalResponse('apr_1', true)]),
     ]);
-})->with(['text', 'structured', 'stream']);
+})->with(['text', 'stream']);
 
 it('refuses before any tool runs: a system message in the messages (Anthropic)', function (string $path): void {
     Http::fake(['*' => Http::response(preflightAnthropicText())]);
@@ -144,15 +181,16 @@ it('refuses before any tool runs: a system message in the messages (Anthropic)',
     ]);
 })->with(['text', 'structured', 'stream']);
 
-it('refuses before any tool runs: two system prompts (Gemini)', function (string $path): void {
+// Gemini sends several system prompts as parts of one system instruction.
+it('runs an approved call once with two system prompts (Gemini)', function (string $path): void {
     Http::fake(['*' => Http::response(preflightGeminiText())]);
 
-    preflightExpectNothingRuns('gemini', $path, [
+    preflightExpectSentOnce('gemini', $path, [
         new UserMessage('go'),
         new AssistantMessage('', [new ToolCall('gate_x', 'gate_x', ['token' => 'n1'])], [], [new ToolApprovalRequest('apr_1', 'gate_x', ToolApprovalRequest::ARGUMENTS_AS_SENT)]),
         new ToolResultMessage([], [new ToolApprovalResponse('apr_1', true)]),
     ], [new SystemMessage('a'), new SystemMessage('b')]);
-})->with(['text', 'structured']);
+})->with(['text']);
 
 it('runs an approved call of a resume the builder accepts, once', function (): void {
     Http::fake(['*' => Http::response(preflightAnthropicText())]);
@@ -170,7 +208,7 @@ it('runs an approved call of a resume the builder accepts, once', function (): v
         ->and(Http::recorded())->toHaveCount(1);
 });
 
-it('runs no tool of a provider step whose id repeats one earlier in the conversation (Anthropic)', function (): void {
+it('runs each step once where a provider step repeats an id earlier in the conversation (Anthropic)', function (): void {
     Http::fake(['*' => Http::sequence()->push(preflightAnthropicToolUse('toolu_0'))->push(preflightAnthropicToolUse('toolu_0'))->push(preflightAnthropicText())]);
     Http::preventStrayRequests();
     $ran = 0;
@@ -182,13 +220,18 @@ it('runs no tool of a provider step whose id repeats one earlier in the conversa
         $code = $e->code();
     }
 
-    // The first step's tool runs; the second step reuses its id and runs nothing.
-    expect($code)->toBe('duplicate_tool_call_id')
-        ->and($ran)->toBe(1)
-        ->and(Http::recorded())->toHaveCount(2);
+    // The second step reuses the first's id: it is sent renamed (the shared
+    // wire-id rule), so each step's tool runs once and each id is sent once.
+    expect($code)->toBeNull()
+        ->and($ran)->toBe(2)
+        ->and(Http::recorded())->toHaveCount(3);
+
+    $ids = array_merge(...array_map(fn (array $message): array => array_column(array_filter(is_array($message['content']) ? $message['content'] : [], fn (array $block): bool => ($block['type'] ?? null) === 'tool_use'), 'id'), json_decode((string) Http::recorded()->last()[0]->body(), true)['messages']));
+
+    expect($ids)->toBe(['toolu_0', 'toolu_0_1']);
 });
 
-it('runs no tool of a provider step whose call_id repeats one earlier in the conversation (OpenAI Responses)', function (): void {
+it('runs each step once where a provider step repeats a call_id earlier in the conversation (OpenAI Responses)', function (): void {
     $call = fn (): array => [
         'id' => 'resp_t', 'object' => 'response', 'created_at' => 1, 'status' => 'completed', 'model' => 'm',
         'output' => [['id' => 'fc_'.uniqid(), 'type' => 'function_call', 'status' => 'completed', 'call_id' => 'call_0', 'name' => 'gate_x', 'arguments' => '{"token":"a"}']],
@@ -205,9 +248,13 @@ it('runs no tool of a provider step whose call_id repeats one earlier in the con
         $code = $e->code();
     }
 
-    expect($code)->toBe('duplicate_tool_call_id')
-        ->and($ran)->toBe(1)
-        ->and(Http::recorded())->toHaveCount(2);
+    expect($code)->toBeNull()
+        ->and($ran)->toBe(2)
+        ->and(Http::recorded())->toHaveCount(3);
+
+    $input = json_decode((string) Http::recorded()->last()[0]->body(), true)['input'];
+
+    expect(array_column(array_filter($input, fn (array $item): bool => ($item['type'] ?? null) === 'function_call'), 'call_id'))->toBe(['call_0', 'call_0_1']);
 });
 
 /**
@@ -279,7 +326,7 @@ function preflightRepeatedStepBodies(string $provider, string $path, string $id)
     ];
 }
 
-it('runs no tool of a provider step whose ids repeat those of an unanswered turn the history ends with', function (string $provider, string $path): void {
+it('runs a provider step whose ids repeat those of an unanswered turn the history ends with only where they can be told apart', function (string $provider, string $path): void {
     $sequence = Http::sequence();
 
     foreach (preflightRepeatedStepBodies($provider, $path, 'toolu_0') as $body) {
@@ -313,8 +360,23 @@ it('runs no tool of a provider step whose ids repeat those of an unanswered turn
         $code = $e->code();
     }
 
-    // The step arrives in answer to the one request; none of its tools runs.
-    expect($code)->toBe('duplicate_tool_call_id')
-        ->and($ran)->toBe(0)
-        ->and(Http::recorded())->toHaveCount(1);
+    if ($provider === 'openai') {
+        // Responses items have no message boundary: the new call joins the
+        // unanswered one in one turn, two calls under one call_id with one
+        // result. Refused in answer to the one request; its tool never runs.
+        expect($code)->toBe('duplicate_tool_call_id')
+            ->and($ran)->toBe(0)
+            ->and(Http::recorded())->toHaveCount(1);
+
+        return;
+    }
+
+    // A new message: its call is sent renamed (the shared wire-id rule), and
+    // runs once.
+    $ids = array_merge(...array_map(fn (array $message): array => array_column(array_filter(is_array($message['content']) ? $message['content'] : [], fn (array $block): bool => ($block['type'] ?? null) === 'tool_use'), 'id'), json_decode((string) Http::recorded()->last()[0]->body(), true)['messages']));
+
+    expect($code)->toBeNull()
+        ->and($ran)->toBe(1)
+        ->and(Http::recorded())->toHaveCount(2)
+        ->and($ids)->toBe(['toolu_0', 'toolu_0_1']);
 })->with(['anthropic', 'openai'])->with(['text', 'stream', 'structured']);

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Prism\Prism\Concerns\CallsTools;
 use Prism\Prism\Streaming\Events\ArtifactEvent;
 use Prism\Prism\Streaming\Events\ToolResultEvent;
+use Prism\Prism\Text\Request;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\Artifact;
 use Prism\Prism\ValueObjects\ToolCall;
@@ -17,12 +18,12 @@ class CallsToolsTestHandler
 
     public function execute(array $tools, array $toolCalls): array
     {
-        return $this->callTools($tools, $toolCalls);
+        return $this->callTools(new Request(model: 'test', tools: $tools), $toolCalls);
     }
 
     public function stream(array $tools, array $toolCalls, string $messageId, array &$toolResults): Generator
     {
-        return $this->callToolsAndYieldEvents($tools, $toolCalls, $messageId, $toolResults);
+        return $this->callToolsAndYieldEvents(new Request(model: 'test', tools: $tools), $toolCalls, $messageId, $toolResults);
     }
 }
 
@@ -132,8 +133,8 @@ it('yields failed ToolResultEvent when tool is not found', function (): void {
     expect($events)->toHaveCount(1)
         ->and($events[0])->toBeInstanceOf(ToolResultEvent::class)
         ->and($events[0]->success)->toBeFalse()
-        ->and($events[0]->error)->toContain('not found')
-        ->and($events[0]->toolResult->result)->toContain('not found')
+        ->and($events[0]->error)->toContain('is not one of the tools offered')
+        ->and($events[0]->toolResult->result)->toContain('is not one of the tools offered')
         ->and($toolResults)->toHaveCount(1);
 });
 
@@ -174,9 +175,9 @@ it('continues processing other tool calls when one fails', function (): void {
     $results = $handler->execute([$tool], $toolCalls);
 
     expect($results)->toHaveCount(3)
-        ->and($results[0]->result)->toContain('not found')
+        ->and($results[0]->result)->toContain('is not one of the tools offered')
         ->and($results[1]->result)->toBe('success')
-        ->and($results[2]->result)->toContain('not found');
+        ->and($results[2]->result)->toContain('is not one of the tools offered');
 });
 
 it('throws non-PrismException errors', function (): void {

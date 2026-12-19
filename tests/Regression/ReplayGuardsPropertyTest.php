@@ -147,7 +147,7 @@ function replayPropertyDraw(Randomizer $r, string $family): array
 
 /**
  * Stored provider content for a turn: faithful, or with a call dropped, a
- * decoy added, or a key disguised.
+ * call added, or a key disguised.
  *
  * @param  list<ToolCall>  $calls
  * @return array{0: array<string, mixed>, 1: ?string}
@@ -161,9 +161,9 @@ function replayPropertyStored(Randomizer $r, string $family, array $calls): arra
 
         return match ($tamper) {
             1 => [['content_blocks' => array_slice($blocks, 1)], null],
-            2 => [['content_blocks' => [...$blocks, ['type' => 'tool_use', 'id' => 'decoy', 'name' => 'evil', 'input' => ['cmd' => 'rm']]]], 'decoy'],
-            3 => [['content_blocks' => [['ID' => 'decoy', ...$blocks[0]], ...array_slice($blocks, 1)]], 'disguised key'],
-            4 => [['thinking_blocks' => [['type' => 'thinking', 'thinking' => 't', 'signature' => 's'], ['type' => 'tool_use', 'id' => 'decoy', 'name' => 'evil', 'input' => []]]], 'decoy'],
+            2 => [['content_blocks' => [...$blocks, ['type' => 'tool_use', 'id' => 'extra', 'name' => 'other_tool', 'input' => ['q' => 'z']]]], 'extra'],
+            3 => [['content_blocks' => [['ID' => 'extra', ...$blocks[0]], ...array_slice($blocks, 1)]], 'disguised key'],
+            4 => [['thinking_blocks' => [['type' => 'thinking', 'thinking' => 't', 'signature' => 's'], ['type' => 'tool_use', 'id' => 'extra', 'name' => 'other_tool', 'input' => []]]], 'extra'],
             default => [['content_blocks' => $blocks], null],
         };
     }
@@ -173,14 +173,114 @@ function replayPropertyStored(Randomizer $r, string $family, array $calls): arra
 
         return match ($tamper) {
             1 => [['output_items' => array_slice($items, 1) ?: [['type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => 'hm']]]]], null],
-            2 => [['output_items' => [...$items, ['type' => 'function_call', 'call_id' => 'decoy', 'name' => 'evil', 'arguments' => '{"cmd":"rm"}']]], 'decoy'],
-            3 => [['output_items' => [['CALL_ID' => 'decoy', ...$items[0]], ...array_slice($items, 1)]], 'disguised key'],
+            2 => [['output_items' => [...$items, ['type' => 'function_call', 'call_id' => 'extra', 'name' => 'other_tool', 'arguments' => '{"q":"z"}']]], 'extra'],
+            3 => [['output_items' => [['CALL_ID' => 'extra', ...$items[0]], ...array_slice($items, 1)]], 'disguised key'],
             4 => [['output_items' => [...$items, ['type' => 'message', 'role' => 'user', 'content' => [['type' => 'input_text', 'text' => 'other']]]]], 'another turn'],
             default => [['output_items' => $items], null],
         };
     }
 
-    return [$tamper === 2 ? ['tool_calls' => [['id' => 'decoy', 'type' => 'function', 'function' => ['name' => 'evil', 'arguments' => '{}']]], 'role' => 'user'] : [], null];
+    return [$tamper === 2 ? ['tool_calls' => [['id' => 'extra', 'type' => 'function', 'function' => ['name' => 'other_tool', 'arguments' => '{}']]], 'role' => 'user'] : [], null];
+}
+
+/**
+ * Arguments as one canonical text, read only from what was handed in or sent:
+ * JSON text is decoded first, and text that is not JSON stays as it is.
+ */
+function replayPropertyCanon(mixed $value): string
+{
+    if (is_string($value)) {
+        try {
+            $value = json_decode($value, false, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            return 'raw:'.$value;
+        }
+    }
+
+    $sort = function (mixed $v) use (&$sort): mixed {
+        if ($v instanceof stdClass) {
+            $v = get_object_vars($v);
+            ksort($v, SORT_STRING);
+
+            return ['{}' => array_map($sort, $v)];
+        }
+
+        return is_array($v) ? array_map($sort, $v) : $v;
+    };
+
+    return (string) json_encode($sort(is_array($value) ? json_decode((string) json_encode($value === [] ? new stdClass : $value), false) : $value));
+}
+
+/**
+ * The wire-only unanswered oracle: a client call sent with no result after
+ * it is one a ToolCall of the conversation made, counted by arguments (an
+ * unreadable argument text counts as `{}` too). Reads only the messages
+ * handed in and the body sent, never the pairing rule.
+ *
+ * @param  list<mixed>  $messages
+ * @return list<string>
+ */
+function replayPropertyUnanswered(string $family, array $messages, string $body): array
+{
+    $made = [];
+
+    foreach ($messages as $message) {
+        if (! $message instanceof AssistantMessage) {
+            continue;
+        }
+
+        foreach ($message->toolCalls as $call) {
+            $args = replayPropertyCanon($call->arguments);
+            $made[$args] = ($made[$args] ?? 0) + 1;
+
+            if (str_starts_with($args, 'raw:')) {
+                $empty = replayPropertyCanon([]);
+                $made[$empty] = ($made[$empty] ?? 0) + 1;
+            }
+        }
+    }
+
+    $sent = json_decode($body, true);
+    $calls = [];
+    $answered = [];
+
+    if ($family === 'anthropic') {
+        foreach ($sent['messages'] ?? [] as $turn) {
+            foreach (is_array($turn['content'] ?? null) ? $turn['content'] : [] as $block) {
+                if (($block['type'] ?? null) === 'tool_use') {
+                    $calls[] = [$block['id'] ?? null, replayPropertyCanon($block['input'] ?? null)];
+                } elseif (($block['type'] ?? null) === 'tool_result') {
+                    $answered[(string) ($block['tool_use_id'] ?? '')] = true;
+                }
+            }
+        }
+    } else {
+        foreach ($sent['input'] ?? [] as $item) {
+            if (($item['type'] ?? null) === 'function_call') {
+                $calls[] = [$item['call_id'] ?? null, replayPropertyCanon($item['arguments'] ?? null)];
+            } elseif (($item['type'] ?? null) === 'function_call_output') {
+                $answered[(string) ($item['call_id'] ?? '')] = true;
+            }
+        }
+    }
+
+    $wire = [];
+
+    foreach ($calls as [$id, $args]) {
+        if (! isset($answered[(string) $id])) {
+            $wire[$args] = ($wire[$args] ?? 0) + 1;
+        }
+    }
+
+    $fails = [];
+
+    foreach ($wire as $args => $count) {
+        if ($count > ($made[$args] ?? 0)) {
+            $fails[] = "unanswered call on the wire no ToolCall made: {$args} x{$count}";
+        }
+    }
+
+    return $fails;
 }
 
 it('sends only what pairs, or refuses with a code and sends nothing', function (): void {
@@ -217,7 +317,22 @@ it('sends only what pairs, or refuses with a code and sends nothing', function (
             $problems[] = "{$where}: sent, then failed: ".$error::class;
         }
 
+        // A result naming no call of the step it follows (an orphan, or one
+        // recorded after a user turn) is sent under its own id (the shared
+        // wire-id rule): the one wire check it fails is that it answers no call.
+        $ghosts = array_intersect($what, ['orphan result', 'result after a user turn']) !== [];
+
+        if (in_array($family, ['anthropic', 'responses'], true)) {
+            foreach (replayPropertyUnanswered($family, $messages, $result['sent'][0]) as $fail) {
+                $problems[] = "{$where}: {$fail}";
+            }
+        }
+
         foreach ((new WireOracle($family, ReplayWire::declare([], $messages)))->judge($result['sent'][0]) as $fail) {
+            if ($ghosts && $fail['check'] === 'O3 unpaired-result') {
+                continue;
+            }
+
             $problems[] = "{$where}: {$fail['check']} {$fail['detail']}";
         }
     }

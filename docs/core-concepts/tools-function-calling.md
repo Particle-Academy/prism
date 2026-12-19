@@ -492,6 +492,44 @@ Handled tool errors are returned as tool results in the original call order. An 
 > [!NOTE]
 > Configure the appropriate [Laravel concurrency driver](https://laravel.com/docs/12.x/concurrency). Prism requires `laravel/serializable-closure` `^1.3.4|^2.0` so process workers can receive readonly tool-call array arguments and reasoning summaries. If your application locks an older version, update it together with Prism using `composer update particle-academy/prism laravel/serializable-closure --with-all-dependencies`.
 
+## Checking Calls Before They Run
+
+`beforeToolDispatch()` runs a check before every tool call the request makes. Use it to log, audit or refuse calls, including Laravel MCP tools and tools you didn't write.
+
+```php
+use Prism\Prism\ValueObjects\ToolDispatch;
+
+Prism::text()
+    ->using(Provider::Anthropic, 'claude-sonnet-5-5')
+    ->withTools([$searchTool, $deleteTool])
+    ->withMaxSteps(5)
+    ->beforeToolDispatch(function (ToolDispatch $dispatch): ?string {
+        AuditLog::record($dispatch->toolCallId, $dispatch->toolName, $dispatch->arguments);
+
+        return $dispatch->toolName === 'delete' ? 'Deleting is not allowed here.' : null;
+    })
+    ->withPrompt('Tidy up my files')
+    ->asText();
+```
+
+`ToolDispatch` has `toolCallId`, `toolName`, `arguments` (exactly what the tool receives), `tool`, `concurrent` and `approvalId` (set when an approved call runs on resume).
+
+- Return `null` to let the call run.
+- Return a string to refuse it. The tool doesn't run, and the model gets the string as a failed tool result.
+- Throw to stop. Nothing else is dispatched and the exception reaches your code.
+
+Any other return value is refused with a `PrismException`. The check runs in your process for every call: sequential calls, every call of a concurrent group before any of them starts, and approved calls on resume, on text, structured and streamed requests. It doesn't run for a call Prism wouldn't run anyway, such as a call to an unknown tool, a call with unreadable arguments, or a call waiting for approval. `Prism::structured()` requests take the same method.
+
+### Custom Providers
+
+A custom provider that uses the `CallsTools` concern passes the request to it, so the check applies to the calls it makes:
+
+```php
+$results = $this->callTools($request, $toolCalls);
+```
+
+Passing an array of tools instead, as in `$this->callTools($request->tools(), $toolCalls)`, is deprecated and will be removed in 0.159.0. Until then the array form raises one `E_USER_DEPRECATED` notice per process and applies the check of the request the tools came from. If those tools belong to more than one live request with different checks, the call throws a `PrismException` with the error code `ambiguous_tool_dispatch_hook`. The array form finds the request by the tool objects themselves. If a provider clones or rebuilds its tools before passing them, or the tools belong only to requests with no check, Prism cannot tell which request they came from: while any request with a check is in progress, the call throws a `PrismException` with the error code `unattributed_tool_dispatch_hook` and no tool runs. With no check set anywhere, it runs as before. Pass the request.
+
 ## Using Laravel MCP Tools
 
 Install the optional dependency first with `composer require laravel/mcp`. It is not a production dependency of Prism core.
@@ -579,6 +617,50 @@ For raw tool arguments, `arguments()` returns an associative PHP array. Use `arg
 These methods raise `PrismException` when the arguments are not a JSON object of named values: invalid JSON, a number, string, boolean or non-empty list, or a top-level numeric name such as `{"0": "prod"}`. An empty string, `0`, `null`, `[]` and `{}` mean no arguments. Prism reports such a call to the model as a failed tool result. It never reaches an approval check, a handler or a client. If you run your own tool loop, check `hasMalformedArguments()` first or catch the exception and return it to the model as a tool error.
 
 Provider-side calls are separate from your PHP tools: inspect `$step->providerToolCalls` on text steps when the provider populates them. To defer a custom call to your application, use `clientExecuted()`; to pause execution for an approval, use `requiresApproval()`. See [Human-in-the-Loop](/core-concepts/human-in-the-loop) for continuation and authorization requirements.
+
+### Tool output and prompt caching
+
+Tool output is data, so it never places a prompt-cache breakpoint. When a `ToolResult` you send back holds an array with a `cache_control` key at any depth, in any mix of upper and lower case (`Cache_Control`, `CACHE_CONTROL`), Prism removes that key before the request is sent, on every provider. That includes gateways such as OpenRouter and Requesty, which honour `cache_control` on content parts. Prism logs a warning naming the tool call and the number removed, with the kind `tool_output`, once per tool result.
+
+Your `ToolResult` keeps its marks; Prism sends a copy without them. It reads each tool result once per call, when the first request that carries it is built, so a mark added after `withMessages()` is removed too. Every later request of the call's tool loop sends that same copy, and what is reported is what is sent. A tool that returns a string is sent as that string.
+
+Tool output may hold plain objects (a `stdClass`, or a class of your own), `JsonSerializable` objects such as collections, backed enums, dates, `ArrayObject` and `ArrayIterator`. They are sent the way `json_encode` sends them: a backed enum as its value, a date or an `ArrayObject` as `json_encode` writes it. Any other built-in PHP object (a closure, an `SplObjectStorage`, a `DOMDocument`, an exception, a time zone) fails before anything is sent, with `invalid_tool_output`; convert it to an array first. An object is read once per call, and every place it appears gets the same copy. Output that JSON cannot send fails before anything is sent, with the error code `invalid_tool_output`. That covers an enum with no value, `INF` or `NAN`, output that refers to itself, output nested more than 480 levels deep, and output that would be more than a million JSON values, which only happens when the same objects or arrays appear in it many times over. On Gemini, Ollama, Replicate and the OpenAI Responses API, which send tool output as a JSON string, output that is not valid UTF-8 fails the same way.
+
+When one of your tools returns something JSON cannot send (a string that is not valid UTF-8, in its result, in the message of an exception it throws, or in an artifact's metadata), the call fails like any other tool failure: the model is sent "The tool's result could not be serialised, so it was not recorded." as the result, and the run goes on. This applies to sequential and concurrent tools alike.
+
+To hear what a request dropped, pass a closure to `onCacheMarksDropped()`. It is called once for each request that dropped something, just before that request is sent, with a list of `DroppedCacheMark`, one per mark: each mark stripped from tool output (`origin` and `reason` `tool_output`, with the block `type` and the tool call `id`), and on Anthropic each breakpoint the budget dropped (`origin` `derived` or `automatic`, with its `location` and a `reason` of `breakpoint_limit` or `ttl_order`). Each mark carries `step`: 0 for the first request of the call, then one more for each later request of its tool loop. A tool result's marks are reported only in the first request that carries it, not again when a later step replays it; a breakpoint is reported for every request it is dropped from. `toArray()` gives `origin`, `reason`, `type`, `id` and `step` for tool output, and `origin`, `location`, `reason` and `step` for a breakpoint. If the closure throws, that request and every later one in the call is not sent, and the exception reaches you unchanged. `$request->droppedCacheMarks()` gives everything recorded for the call so far without reporting or logging anything.
+
+```php
+use Prism\Prism\ValueObjects\DroppedCacheMark;
+
+$response = Prism::text()
+    ->using('anthropic', 'claude-sonnet-5-5')
+    ->withMessages($messages)
+    ->onCacheMarksDropped(function (array $dropped): void {
+        foreach ($dropped as $mark) {
+            /** @var DroppedCacheMark $mark */
+            logger()->info('cache mark dropped', $mark->toArray());
+        }
+    })
+    ->asText();
+```
+
+When the output holds objects, `cache_control` marks or PHP references, the tool results in `$response->steps` and `$response->messages` hold the copy Prism sent, not your objects: objects become `stdClass` or arrays, a top-level associative array left empty by removing a mark becomes `[]`, and a subclass of `ToolResult` or `ToolResultMessage` comes back as the base class. Output that is only arrays, strings and numbers is returned as it was.
+
+A tool call or tool result id must be valid UTF-8, because it is what pairs a call with its result. On OpenAI Responses a tool call is sent under its result id when it has one, and otherwise under its own id, and its result under the same value; a call or result with neither fails before anything is sent, with `invalid_tool_call_id`. An id that is not fails before anything is sent, with the error code `invalid_tool_call_id`. On Anthropic, OpenAI and Mistral this covers the ids of tool calls and results and the ids in stored content that is replayed.
+
+Every tool call in a request is sent under an id of its own, and every tool result under the id of the call it answers. Some providers number tool calls per response (`0`, `1`, ...), a model can repeat an id inside one response, and you can record a call again under an id already used. Prism walks the request from the oldest message. The first use of an id is sent as it is. A later call with an id already sent goes out as `<id>_<n>`, with the smallest `n` not already used. If the id has characters other than letters, digits, `_` and `-`, or the result would be longer than 64 characters, it goes out as the id's letters, digits, `_` and `-` (at most 47 of them) followed by `_` and 16 hex characters derived from the id and `n`. On Mistral, which accepts only nine letters and digits, the new id is nine letters and digits derived from the id and `n`. Calls that share an id are named in the order of the message's tool calls, wherever the request places them, and results that name a repeated id answer that id's calls in the message before them in that order: the first result answers the first call. A stored Responses item or Anthropic block goes with the tool call it records, matched by id and arguments; a tool call missing from a message's stored Responses items is sent after them, and the stored items keep the ids the provider gave them. This covers every provider that sends tool call ids, and on Anthropic and OpenAI Responses it includes the calls and results replayed from stored content. On OpenAI Responses a call's item id is renamed the same way; an item id equal to its call id is sent equal to the call's new id. Only the request changes: messages, steps and stored content keep the ids the provider and your tools used, and a request without a repeated id is sent exactly as before.
+
+A request whose results cannot be paired with its calls fails before anything is sent, with the error code `duplicate_tool_call_id`. That is the case when some but not all of several calls sharing an id have a result, when more results than calls name an id, or when a result names a call of an earlier message whose id the request already sent. It is also the case when a result's tool name or arguments differ from the call it answers in that order; a result without a name or arguments differs from nothing. On OpenAI Responses, a result that names a call under a call id that call was not sent with fails with `unresolved_tool_result`. An empty call or result id is no id, and fails before anything is sent with `invalid_tool_call_id` on Anthropic, OpenAI and Mistral.
+
+To cache up to a tool result, put the mark on the message with `cacheType`. Prism keeps it:
+
+```php
+use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
+
+$message = (new ToolResultMessage($toolResults))
+    ->copyWithProviderOptions(['cacheType' => 'ephemeral']);
+```
 
 ## Tool Artifacts
 
@@ -752,6 +834,8 @@ $response = Prism::text()
 
 Each provider offers different built-in capabilities. Check the provider-specific documentation for detailed information about available tools, configuration options, and usage examples.
 
+Provider tools are sent on Anthropic, OpenAI (Responses), Gemini and Vertex. On any other provider, and on OpenAI with the Chat Completions format, a request with provider tools fails before anything is sent, with the error code `provider_tools_unsupported`.
+
 ### ProviderTool Object
 
 The `ProviderTool` class accepts three parameters:
@@ -766,7 +850,7 @@ new ProviderTool(
 
 - **type**: The provider-specific tool identifier (required)
 - **name**: Optional custom name for the tool
-- **options**: Additional provider-specific configuration options
+- **options**: Additional provider-specific configuration options. They cannot set the keys the tool's own fields set: `type` and `name` on Anthropic, `type` on OpenAI. Such an option fails before anything is sent, with the error code `reserved_provider_tool_option`.
 
 ### Combining Provider Tools and Custom Tools
 

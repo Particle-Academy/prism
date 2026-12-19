@@ -13,7 +13,10 @@ use Prism\Prism\Exceptions\PrismRefusalException;
 use Prism\Prism\Providers\OpenAI\Concerns\ProcessRateLimits;
 use Prism\Prism\Providers\OpenAI\Concerns\ValidatesResponse;
 use Prism\Prism\Providers\OpenAI\Maps\ChatCompletionsFinishReasonMap;
+use Prism\Prism\Providers\OpenAI\Maps\ChatCompletionsUsageMap;
 use Prism\Prism\Providers\OpenAI\Maps\RequestPayloadMap;
+use Prism\Prism\Streaming\ToolCallId;
+use Prism\Prism\Support\ReceivedToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\Text\ResponseBuilder;
@@ -23,7 +26,6 @@ use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
 use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\ToolResult;
-use Prism\Prism\ValueObjects\Usage;
 
 class Text
 {
@@ -44,7 +46,7 @@ class Text
 
         $this->validateResponse($response);
 
-        $data = $response->json();
+        $data = ReceivedToolCallIds::fill($response, $response->json(), 'choices.0.message.tool_calls', 'openai');
 
         $refusal = data_get($data, 'choices.0.message.refusal');
         if (is_string($refusal) && $refusal !== '') {
@@ -80,7 +82,7 @@ class Text
 
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($request, $toolCalls, $hasPendingToolCalls, $approvalRequests);
 
         $this->addStep($data, $request, $clientResponse, FinishReason::ToolCalls, $toolResults);
 
@@ -126,11 +128,7 @@ class Text
             toolCalls: $this->mapToolCalls(data_get($data, 'choices.0.message.tool_calls', []) ?? []),
             toolResults: $toolResults,
             providerToolCalls: [],
-            usage: new Usage(
-                promptTokens: max(0, (int) data_get($data, 'usage.prompt_tokens', 0) - (int) data_get($data, 'usage.prompt_tokens_details.cached_tokens', 0)),
-                completionTokens: (int) data_get($data, 'usage.completion_tokens', 0),
-                cacheReadInputTokens: (int) data_get($data, 'usage.prompt_tokens_details.cached_tokens', 0) ?: null,
-            ),
+            usage: ChatCompletionsUsageMap::map((array) data_get($data, 'usage', [])),
             meta: new Meta(
                 id: data_get($data, 'id'),
                 model: data_get($data, 'model'),
@@ -151,7 +149,7 @@ class Text
     protected function mapToolCalls(array $toolCalls): array
     {
         return array_map(fn (array $toolCall): ToolCall => new ToolCall(
-            id: data_get($toolCall, 'id'),
+            id: ToolCallId::resolve(data_get($toolCall, 'id'), 'openai'),
             name: data_get($toolCall, 'function.name'),
             arguments: data_get($toolCall, 'function.arguments'),
         ), $toolCalls);

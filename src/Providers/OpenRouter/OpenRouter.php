@@ -27,6 +27,7 @@ use Prism\Prism\Providers\Provider;
 use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
+use Prism\Prism\Support\ProviderTools;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response as TextResponse;
 
@@ -54,6 +55,8 @@ class OpenRouter extends Provider
     #[\Override]
     public function text(TextRequest $request): TextResponse
     {
+        ProviderTools::refuseUnsupported($request, 'OpenRouter');
+
         $handler = new Text($this->client(
             $request->clientOptions(),
             $request->clientRetry()
@@ -65,6 +68,8 @@ class OpenRouter extends Provider
     #[\Override]
     public function structured(StructuredRequest $request): StructuredResponse
     {
+        ProviderTools::refuseUnsupported($request, 'OpenRouter');
+
         $handler = new Structured($this->client(
             $request->clientOptions(),
             $request->clientRetry()
@@ -87,6 +92,8 @@ class OpenRouter extends Provider
     #[\Override]
     public function stream(TextRequest $request): Generator
     {
+        ProviderTools::refuseUnsupported($request, 'OpenRouter');
+
         $handler = new Stream($this->client(
             $request->clientOptions(),
             $request->clientRetry()

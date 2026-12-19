@@ -103,12 +103,10 @@ class Text
     {
         $input = ['prompt' => MessageMap::map($request->messages())];
 
-        // Build system prompt
-        if ($request->systemPrompts() !== []) {
-            $input['system_prompt'] = implode("\n\n", array_map(
-                fn ($prompt): string => $prompt->content,
-                $request->systemPrompts()
-            ));
+        $systemPrompt = MessageMap::systemPrompt($request->systemPrompts());
+
+        if ($systemPrompt !== null) {
+            $input['system_prompt'] = $systemPrompt;
         }
 
         // Add other parameters

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prism\Prism\Support;
 
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Providers\Anthropic\Maps\MessageMap as AnthropicMessageMap;
 use Prism\Prism\Providers\Anthropic\Maps\RequestPayloadMap as AnthropicPayload;
 use Prism\Prism\Providers\Azure\Maps\MessageMap as AzureMessageMap;
 use Prism\Prism\Providers\DeepSeek\Maps\MessageMap as DeepSeekMessageMap;
@@ -12,6 +13,7 @@ use Prism\Prism\Providers\Gemini\Maps\MessageMap as GeminiMessageMap;
 use Prism\Prism\Providers\Groq\Maps\MessageMap as GroqMessageMap;
 use Prism\Prism\Providers\Mistral\Maps\MessageMap as MistralMessageMap;
 use Prism\Prism\Providers\Ollama\Maps\MessageMap as OllamaMessageMap;
+use Prism\Prism\Providers\OpenAI\Maps\MessageMap as OpenAIResponsesMessageMap;
 use Prism\Prism\Providers\OpenAI\Maps\RequestPayloadMap as OpenAIPayload;
 use Prism\Prism\Providers\OpenRouter\Maps\MessageMap as OpenRouterMessageMap;
 use Prism\Prism\Providers\Qwen\Maps\MessageMap as QwenMessageMap;
@@ -20,6 +22,7 @@ use Prism\Prism\Providers\XAI\Maps\MessageMap as XAIMessageMap;
 use Prism\Prism\Providers\Z\Maps\MessageMap as ZMessageMap;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Text\Request as TextRequest;
+use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 
 /**
  * Builds the request a handler would send, from a copy of the conversation
@@ -49,6 +52,37 @@ class ReplayPreflight
      * The providers whose messages and system prompts are built here.
      */
     public const MESSAGES_ONLY = ['Azure', 'DeepSeek', 'Gemini', 'Groq', 'Mistral', 'Ollama', 'OpenRouter', 'Qwen', 'Requesty', 'Vertex', 'XAI', 'Z'];
+
+    /**
+     * The stored calls of the conversation as the caller handed it in, before
+     * any pending call is resolved (a decision applied, a tool run, a denial
+     * added): a stored call nothing the caller gave answers is refused. A
+     * result the run makes up answers nothing the caller stored. Only the
+     * providers that replay stored calls are read; every other refusal is
+     * left to check().
+     *
+     * @param  class-string|string  $handler  the handler that will send the request
+     *
+     * @throws PrismException `unreplayable_stored_content`
+     */
+    public static function storedCallsAsHandedIn(string $handler, TextRequest|StructuredRequest $request): void
+    {
+        if (preg_match('/\APrism\\\\Prism\\\\Providers\\\\(Anthropic|OpenAI)\\\\Handlers\\\\(ChatCompletions\\\\)?\w+\z/', $handler, $match) !== 1) {
+            return;
+        }
+
+        // A message carrying only decisions holds no result the caller gave.
+        $messages = array_values(array_filter(
+            ReplayGuards::skeleton($request->messages()),
+            fn (mixed $message): bool => ! $message instanceof ToolResultMessage || $message->toolResults !== [],
+        ));
+
+        if ($match[1] === 'Anthropic') {
+            AnthropicMessageMap::refuseUnansweredAsHandedIn($messages);
+        } elseif (($match[2] ?? '') === '') {
+            OpenAIResponsesMessageMap::refuseUnansweredAsHandedIn($messages);
+        }
+    }
 
     /**
      * @param  class-string|string  $handler  the handler that will send the request

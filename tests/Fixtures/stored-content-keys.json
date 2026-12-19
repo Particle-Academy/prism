@@ -1,0 +1,199 @@
+{
+  "about": "Replayed stored provider content: a key holding a non-ASCII code point is refused; two keys equal after A-Z -> a-z only are refused; an ASCII key whose A-Z -> a-z form is a structural key without being it is refused. No NFKC. Refused with unreplayable_stored_content.",
+  "structural": [
+    "id",
+    "call_id",
+    "type",
+    "input",
+    "arguments",
+    "name",
+    "tool_use_id",
+    "content",
+    "output",
+    "role",
+    "cache_control"
+  ],
+  "positions": {
+    "php": {
+      "anthropic": [
+        "content_blocks",
+        "thinking_blocks",
+        "provider_tool_calls",
+        "provider_tool_results"
+      ],
+      "openai": [
+        "output_items"
+      ]
+    },
+    "ts": {
+      "anthropic": [
+        "content_blocks",
+        "thinking_blocks"
+      ],
+      "openai": [
+        "output_items"
+      ]
+    },
+    "py": {
+      "anthropic": [
+        "content_blocks",
+        "thinking_blocks"
+      ],
+      "openai": [
+        "output_items"
+      ]
+    }
+  },
+  "vectors": [
+    {
+      "keys": [
+        "id",
+        "type",
+        "name",
+        "input"
+      ],
+      "refused": false,
+      "why": "plain structural keys"
+    },
+    {
+      "keys": [
+        "type",
+        "signature",
+        "thinking"
+      ],
+      "refused": false,
+      "why": "plain keys beside a structural one"
+    },
+    {
+      "keys": [
+        "extra_note"
+      ],
+      "refused": false,
+      "why": "a plain non-structural key"
+    },
+    {
+      "keys": [
+        "Signature"
+      ],
+      "refused": false,
+      "why": "capitals in a key that is not structural and collides with nothing"
+    },
+    {
+      "keys": [
+        "",
+        "type"
+      ],
+      "refused": false,
+      "why": "an empty key is ASCII"
+    },
+    {
+      "keys": [
+        "ID"
+      ],
+      "refused": true,
+      "why": "upper-case structural key"
+    },
+    {
+      "keys": [
+        "Call_Id"
+      ],
+      "refused": true,
+      "why": "mixed-case structural key"
+    },
+    {
+      "keys": [
+        "TYPE"
+      ],
+      "refused": true,
+      "why": "upper-case type key"
+    },
+    {
+      "keys": [
+        "Type",
+        "type"
+      ],
+      "refused": true,
+      "why": "structural key shadowed in a different case"
+    },
+    {
+      "keys": [
+        "extra",
+        "EXTRA"
+      ],
+      "refused": true,
+      "why": "two keys equal after case-folding"
+    },
+    {
+      "keys": [
+        "na\u00efve"
+      ],
+      "refused": true,
+      "why": "non-ASCII key"
+    },
+    {
+      "keys": [
+        "\uff49\uff44"
+      ],
+      "refused": true,
+      "why": "fullwidth key NFKC would fold to id"
+    },
+    {
+      "keys": [
+        "\u0130d"
+      ],
+      "refused": true,
+      "why": "dotted capital I, which Unicode lower-cases to i plus a dot"
+    },
+    {
+      "keys": [
+        "\u017fignature"
+      ],
+      "refused": true,
+      "why": "long s, which Unicode case-folds to s"
+    },
+    {
+      "keys": [
+        "\u212a"
+      ],
+      "refused": true,
+      "why": "Kelvin sign, which Unicode lower-cases to k"
+    },
+    {
+      "keys": [
+        "type\u200b"
+      ],
+      "refused": true,
+      "why": "a zero-width space after a structural key"
+    },
+    {
+      "keys": [
+        "type",
+        "cache_control"
+      ],
+      "refused": false,
+      "why": "the exact mark key reads one way (the mark itself is removed, not refused)"
+    },
+    {
+      "keys": [
+        "Cache_Control"
+      ],
+      "refused": true,
+      "why": "mixed-case mark key"
+    },
+    {
+      "keys": [
+        "CACHE_CONTROL"
+      ],
+      "refused": true,
+      "why": "upper-case mark key"
+    },
+    {
+      "keys": [
+        "cache_control",
+        "Cache_control"
+      ],
+      "refused": true,
+      "why": "mark key shadowed in a different case"
+    }
+  ]
+}

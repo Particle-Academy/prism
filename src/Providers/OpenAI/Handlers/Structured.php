@@ -63,7 +63,7 @@ class Structured
 
         $this->validateResponse($response);
 
-        $data = $response->json();
+        $data = OutputItems::withReceivedIds($response->json());
 
         /** @var array<array-key, mixed> $output */
         $output = data_get($data, 'output', []);
@@ -75,7 +75,7 @@ class Structured
             toolCalls: $finishReason === FinishReason::ToolCalls
                 ? ToolCallMap::map($this->extractFunctionCalls($data), $this->extractReasoningOutput($data))
                 : [],
-            additionalContent: OutputItems::replayContent($output, $finishReason),
+            additionalContent: OutputItems::replayContent(OutputItems::replayedOutput($response, $output), $finishReason),
         ));
 
         if ($this->exceededMaxOutputTokens($data, $finishReason)) {
@@ -101,7 +101,7 @@ class Structured
         $hasPendingToolCalls = false;
         $approvalRequests = [];
         $this->refuseUnsendableStep($request, $toolCalls, stepAdded: true);
-        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($request, $toolCalls, $hasPendingToolCalls, $approvalRequests);
 
         if ($approvalRequests !== []) {
             // Replace the assistant message appended in handle() with one
@@ -176,7 +176,7 @@ class Structured
                 ...Arr::whereNotNull([
                     'citations' => $this->extractCitations($data),
                 ]),
-                ...OutputItems::replayContent($output, $finishReason),
+                ...OutputItems::replayContent(OutputItems::replayedOutput($clientResponse, $output), $finishReason),
             ],
             structured: $isStructuredStep && $finishReason !== FinishReason::Refusal ? $this->extractStructuredData($text) : [],
             toolCalls: $toolCalls,

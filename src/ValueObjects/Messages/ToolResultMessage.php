@@ -31,6 +31,21 @@ class ToolResultMessage implements Arrayable, DeclaresCacheStability, Message
         public readonly array $toolApprovalResponses = []
     ) {}
 
+    /**
+     * A copy carrying these tool results, with every option and cache hint.
+     *
+     * @param  ToolResult[]  $toolResults
+     */
+    public function withToolResults(array $toolResults): self
+    {
+        $copy = new self($toolResults, $this->toolApprovalResponses);
+        $copy->providerOptions = $this->providerOptions;
+        $copy->cacheStability = $this->cacheStability;
+        $copy->cacheTtl = $this->cacheTtl;
+
+        return $copy;
+    }
+
     public function findByApprovalId(string $approvalId): ?ToolApprovalResponse
     {
         foreach ($this->toolApprovalResponses as $response) {

@@ -102,14 +102,15 @@ it('does not mangle escape sequences already present in valid JSON', function ()
     ]);
 });
 
-it('handles JSON null string arguments correctly', function (): void {
+it('flags JSON null string arguments as unusable', function (): void {
     $toolCall = new ToolCall(
         id: 'test-id',
         name: 'test-tool',
         arguments: 'null'
     );
 
-    expect($toolCall->arguments())->toBe([]);
+    expect($toolCall->hasMalformedArguments())->toBeTrue()
+        ->and(fn (): array => $toolCall->arguments())->toThrow(PrismException::class);
 });
 
 it('throws a handled PrismException for malformed JSON string arguments', function (): void {

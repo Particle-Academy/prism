@@ -393,7 +393,7 @@ class Stream
         // Execute tools and emit results
         $toolResults = [];
         $hasPendingToolCalls = false;
-        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
+        yield from $this->callToolsAndYieldEventsWithPending($request, $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
 
         if ($hasPendingToolCalls) {
             // Client-executed or approval-required tool calls: end the stream
@@ -497,14 +497,12 @@ class Stream
      */
     protected function mapToolCalls(array $toolCalls): array
     {
-        // Ollama sends no id on most versions, and none goes back on its wire.
-        // A call without one is named by its position in the response, so
-        // every read of one response agrees and no two calls of a turn share
-        // an id their results could not be told apart by.
-        return array_map(fn (array $toolCall, int|string $position): ToolCall => new ToolCall(
-            id: ToolCallId::resolve(is_string($id = data_get($toolCall, 'id')) ? $id : null, 'ollama', fn (): string => 'call_'.$position),
+        // A call received without an id (Ollama sends none on most versions)
+        // is given a fresh one here, once: the step's calls are mapped once.
+        return array_map(fn (array $toolCall): ToolCall => new ToolCall(
+            id: ToolCallId::resolve(is_string($id = data_get($toolCall, 'id')) ? $id : null, 'ollama'),
             name: data_get($toolCall, 'name') ?? '',
             arguments: data_get($toolCall, 'arguments'),
-        ), $toolCalls, array_keys($toolCalls));
+        ), $toolCalls);
     }
 }

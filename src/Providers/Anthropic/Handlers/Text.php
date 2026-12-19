@@ -104,7 +104,7 @@ class Text
         $hasPendingToolCalls = false;
         $approvalRequests = [];
         $this->refuseUnsendableStep($this->request, $this->tempResponse->toolCalls, stepAdded: false);
-        $toolResults = $this->callToolsWithPending($this->request->tools(), $this->tempResponse->toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($this->request, $this->tempResponse->toolCalls, $hasPendingToolCalls, $approvalRequests);
 
         $this->addStep($toolResults, $approvalRequests);
 
@@ -140,14 +140,14 @@ class Text
      */
     protected function addStep(array $toolResults = [], array $toolApprovalRequests = []): void
     {
-        $data = $this->httpResponse->json();
+        $data = $this->reply();
 
         $this->responseBuilder->addStep(new Step(
             text: $this->tempResponse->text,
             finishReason: $this->tempResponse->finishReason,
             toolCalls: $this->tempResponse->toolCalls,
             toolResults: $toolResults,
-            providerToolCalls: $this->extractProviderToolCalls($data),
+            providerToolCalls: $this->extractProviderToolCalls($data, $this->replayContent()),
             usage: $this->tempResponse->usage,
             meta: $this->tempResponse->meta,
             messages: $this->request->messages(),
@@ -160,7 +160,7 @@ class Text
 
     protected function prepareTempResponse(): void
     {
-        $data = $this->httpResponse->json();
+        $data = $this->reply();
 
         $this->tempResponse = new Response(
             steps: new Collection,
@@ -184,7 +184,7 @@ class Text
             ),
             messages: new Collection,
             additionalContent: Arr::whereNotNull([
-                ...$this->extractAdditionalContent($data),
+                ...$this->extractAdditionalContent($data, replayContent: $this->replayContent()),
                 // What the server actually cleared (#35). Without it a caller
                 // cannot tell "cleared 40 tool results" from "the beta header
                 // was ignored" -- both look identical from outside: a

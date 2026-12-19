@@ -19,10 +19,12 @@ use Prism\Prism\Concerns\HasReasoning;
 use Prism\Prism\Concerns\HasSchema;
 use Prism\Prism\Concerns\HasTelemetryMetadata;
 use Prism\Prism\Concerns\HasTools;
+use Prism\Prism\Concerns\ReportsDroppedCacheMarks;
 use Prism\Prism\Contracts\Schema;
 use Prism\Prism\Enums\TelemetryOperation;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Support\CacheHints;
+use Prism\Prism\Support\ReplayableMessages;
 use Prism\Prism\Telemetry\Telemetry;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
 
@@ -42,6 +44,7 @@ class PendingRequest
     use HasSchema;
     use HasTelemetryMetadata;
     use HasTools;
+    use ReportsDroppedCacheMarks;
 
     /**
      * @deprecated Use `asStructured` instead.
@@ -58,7 +61,12 @@ class PendingRequest
         $context = Telemetry::start(TelemetryOperation::Structured, $this->providerKey(), $request->model(), $request, $this->telemetryUserId, $this->telemetrySessionId);
 
         try {
-            $response = $this->provider->structured($request);
+            // Every request the call sends reports what it dropped first.
+            $response = $request->whileSending(fn (): Response => $this->provider->structured($request));
+            // The caller reads back its own messages, not the copies sent.
+            // A Response subclass that carries a replay copy is rebuilt as the
+            // base Response class.
+            $response = ReplayableMessages::restoreStructuredOriginals($response);
 
             Telemetry::completed($context, $response, $response->finishReason, $response->usage);
 
@@ -110,6 +118,8 @@ class PendingRequest
             providerOptions: $this->providerOptions,
             providerTools: $this->providerTools,
             reasoningEnabled: $this->reasoningEnabled,
+            toolDispatchHook: $this->toolDispatchHook,
+            cacheMarksReport: $this->cacheMarksReport,
         );
     }
 }

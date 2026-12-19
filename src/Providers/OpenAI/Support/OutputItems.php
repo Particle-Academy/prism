@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Providers\OpenAI\Support;
 
+use Illuminate\Http\Client\Response as ClientResponse;
 use Illuminate\Support\Arr;
 use Prism\Prism\Enums\FinishReason;
+use Prism\Prism\Streaming\ToolCallId;
+use Prism\Prism\Support\Json;
 
 class OutputItems
 {
@@ -151,6 +154,89 @@ class OutputItems
             'phase' => self::phase($output),
             'refusal' => self::refusal($output),
         ]);
+    }
+
+    /**
+     * The reply's `output` with its empty objects kept, for what is stored to
+     * be replayed: `{}` goes back as `{}`. $output, decoded as arrays, when
+     * the body holds none.
+     *
+     * @param  array<array-key, mixed>  $output
+     * @return array<array-key, mixed>
+     */
+    public static function replayedOutput(ClientResponse $response, array $output): array
+    {
+        $replayed = data_get(Json::replyBody($response->body()), 'output');
+
+        if (! is_array($replayed)) {
+            return $output;
+        }
+
+        // A call_id given when the reply was received is stored with the
+        // call; an empty item id is no id, and is not stored.
+        foreach ($replayed as $at => $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            if (($item['type'] ?? null) !== 'function_call') {
+                continue;
+            }
+            $received = $output[$at] ?? null;
+
+            if ((($item['call_id'] ?? null) === null || $item['call_id'] === '') && (is_array($received) && is_string($received['call_id'] ?? null))) {
+                $item['call_id'] = $received['call_id'];
+            }
+
+            if (($item['id'] ?? null) === '') {
+                unset($item['id']);
+            }
+
+            $replayed[$at] = $item;
+        }
+
+        return $replayed;
+    }
+
+    /**
+     * The reply with every function call given the ids it was received
+     * without, once, as the streaming parse gives them: an absent or empty
+     * call_id or item id becomes a fresh id for the provider. Only the
+     * call_id is ever sent back; an item id that was not received is kept
+     * off the stored items (replayedOutput()).
+     *
+     * @param  array<array-key, mixed>|null  $data
+     * @return array<array-key, mixed>
+     */
+    public static function withReceivedIds(?array $data): array
+    {
+        $data ??= [];
+        $output = $data['output'] ?? null;
+
+        if (! is_array($output)) {
+            return $data;
+        }
+
+        foreach ($output as $at => $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            if (($item['type'] ?? null) !== 'function_call') {
+                continue;
+            }
+            ReceivedIds::assertText($item['call_id'] ?? null, $item['id'] ?? null, (int) $at);
+
+            foreach (['call_id', 'id'] as $key) {
+                if (($item[$key] ?? null) === null || $item[$key] === '') {
+                    $item[$key] = ToolCallId::resolve(null, 'openai');
+                }
+            }
+
+            $output[$at] = $item;
+        }
+
+        $data['output'] = $output;
+
+        return $data;
     }
 
     /**

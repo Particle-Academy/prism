@@ -319,7 +319,7 @@ $system = (new SystemMessage('Reusable application instructions'))
     ->withProviderOptions(['cacheType' => 'ephemeral', 'cacheTtl' => '1h']);
 ```
 
-Pass it to `withSystemPrompt($system)` and use a model/router that supports the selected cache controls. Set `withProviderOptions(['strict' => true])` on each tool when you need strict tool schemas.
+Pass it to `withSystemPrompt($system)` and use a model/router that supports the selected cache controls. A `cache_control` inside tool output is removed before sending: only marks you set with `cacheType` are sent (see [Tool output and prompt caching](/core-concepts/tools-function-calling#tool-output-and-prompt-caching)). Set `withProviderOptions(['strict' => true])` on each tool when you need strict tool schemas.
 
 `withReasoning(false)` supplies `reasoning: {exclude: true}` unless you set an explicit `reasoning` option. It controls returned reasoning content and does not guarantee lower reasoning cost.
 

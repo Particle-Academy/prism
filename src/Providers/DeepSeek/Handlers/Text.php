@@ -16,6 +16,7 @@ use Prism\Prism\Providers\DeepSeek\Maps\MessageMap;
 use Prism\Prism\Providers\DeepSeek\Maps\ToolCallMap;
 use Prism\Prism\Providers\DeepSeek\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\DeepSeek\Maps\ToolMap;
+use Prism\Prism\Support\ReceivedToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\Text\ResponseBuilder;
@@ -62,7 +63,7 @@ class Text
 
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($request, $toolCalls, $hasPendingToolCalls, $approvalRequests);
 
         $this->addStep($data, $request, $toolResults);
 
@@ -127,7 +128,7 @@ class Text
             )
         );
 
-        return $response->json();
+        return ReceivedToolCallIds::fill($response, $response->json(), 'choices.0.message.tool_calls', 'deepseek');
     }
 
     /**

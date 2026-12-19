@@ -36,6 +36,8 @@ use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallDeltaEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
+use Prism\Prism\Streaming\ToolCallId;
+use Prism\Prism\Support\Json;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Citation;
 use Prism\Prism\ValueObjects\MessagePartWithCitations;
@@ -52,6 +54,9 @@ class Stream
     use TracksStreamFailureUsage;
 
     protected AnthropicStreamState $state;
+
+    /** The JSON of the event being handled. */
+    protected string $eventJson = '';
 
     public function __construct(protected PendingRequest $client)
     {
@@ -242,7 +247,7 @@ class Stream
             }
 
             $toolCalls[] = new ToolCall(
-                id: $block['id'] ?? EventID::generate(),
+                id: ToolCallId::resolve($block['id'] ?? null, 'anthropic', null, '/\A[a-zA-Z0-9_-]+\z/D'),
                 name: $block['name'] ?? 'unknown',
                 arguments: $this->normalizeToolInput($this->state->toolCalls()[$index]['input'] ?? ''),
             );
@@ -256,8 +261,10 @@ class Stream
      */
     protected function normalizeToolInput(mixed $input): string|array
     {
+        // The streamed text as written: a decode to arrays would turn an
+        // empty object, or one whose keys are numbers, into a list.
         if (is_string($input) && $input !== '') {
-            return ToolCall::fromStreamedArguments($input);
+            return $input;
         }
 
         return $input === '' || $input === null ? [] : ToolCall::storableArguments($input);
@@ -341,7 +348,21 @@ class Stream
             $event['index'] ?? 0,
             $contentBlock['type'] ?? ''
         );
-        $this->state->startContentBlock($event['index'] ?? 0, $contentBlock);
+        // Stored as the event sent it, empty objects kept, to be replayed.
+        $replayed = $this->replayedFromEvent('content_block');
+
+        // A tool_use block received without an id, or with one that is not
+        // text, is given one now, stored with it and run, answered and
+        // replayed under it.
+        if (($contentBlock['type'] ?? null) === 'tool_use' && ToolCallId::received($contentBlock['id'] ?? null) === null) {
+            $contentBlock['id'] = ToolCallId::resolve(null, 'anthropic', null, '/\A[a-zA-Z0-9_-]+\z/D');
+
+            if (is_array($replayed)) {
+                $replayed['id'] = $contentBlock['id'];
+            }
+        }
+
+        $this->state->startContentBlock($event['index'] ?? 0, is_array($replayed) ? $replayed : $contentBlock);
 
         return match ($this->state->currentBlockType()) {
             'text' => new TextStartEvent(
@@ -390,7 +411,7 @@ class Stream
             'signature_delta' => $this->state->appendContentBlockField($index, 'signature', $delta['signature'] ?? ''),
             'input_json_delta' => $this->state->appendContentBlockInput($index, ToolCall::appendArgumentFragment('', $delta['partial_json'] ?? '')),
             'citations_delta' => is_array($delta['citation'] ?? null)
-                ? $this->state->appendContentBlockCitation($index, $delta['citation'])
+                ? $this->state->appendContentBlockCitation($index, (array) ($this->replayedFromEvent('delta.citation') ?? $delta['citation']))
                 : null,
             default => null,
         };
@@ -649,7 +670,7 @@ class Stream
     {
         if ($this->state->currentBlockIndex() !== null) {
             $this->state->addToolCall($this->state->currentBlockIndex(), [
-                'id' => $contentBlock['id'] ?? EventID::generate(),
+                'id' => ToolCallId::resolve($contentBlock['id'] ?? null, 'anthropic', null, '/\A[a-zA-Z0-9_-]+\z/D'),
                 'name' => $contentBlock['name'] ?? 'unknown',
                 'input' => '',
             ]);
@@ -717,7 +738,7 @@ class Stream
         $toolResults = [];
         $hasPendingToolCalls = false;
         $this->refuseUnsendableStep($request, $toolCalls, stepAdded: false);
-        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $toolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
+        yield from $this->callToolsAndYieldEventsWithPending($request, $toolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
 
         $this->state->markStepFinished();
         yield new StepFinishEvent(
@@ -813,7 +834,7 @@ class Stream
             toolType: $contentBlock['name'] ?? 'unknown',
             status: 'started',
             itemId: $contentBlock['id'],
-            data: $contentBlock,
+            data: $this->replayedContentBlock($contentBlock),
         );
     }
 
@@ -864,8 +885,22 @@ class Stream
             toolType: $contentBlock['type'],
             status: 'result_received',
             itemId: $contentBlock['tool_use_id'] ?? EventID::generate(),
-            data: $contentBlock,
+            data: $this->replayedContentBlock($contentBlock),
         );
+    }
+
+    /**
+     * The event's content block with its empty objects kept, or $contentBlock
+     * when the event cannot be read that way.
+     *
+     * @param  array<string, mixed>  $contentBlock
+     * @return array<string, mixed>
+     */
+    protected function replayedContentBlock(array $contentBlock): array
+    {
+        $replayed = $this->replayedFromEvent('content_block');
+
+        return is_array($replayed) ? $replayed : $contentBlock;
     }
 
     /**
@@ -927,6 +962,19 @@ class Stream
     }
 
     /**
+     * The value at $path in the event being handled, decoded with its empty
+     * objects kept: content Prism stores to replay goes back as it came.
+     */
+    protected function replayedFromEvent(string $path): mixed
+    {
+        try {
+            return data_get(Json::decodeReply($this->eventJson), $path);
+        } catch (\JsonException) {
+            return null;
+        }
+    }
+
+    /**
      * @return array<string, mixed>|null
      */
     protected function parseJsonData(string $jsonDataLine, ?string $eventType = null): ?array
@@ -941,6 +989,7 @@ class Stream
 
         try {
             $data = json_decode($jsonData, true, flags: JSON_THROW_ON_ERROR);
+            $this->eventJson = $jsonData;
 
             if ($eventType) {
                 $data['type'] = $eventType;

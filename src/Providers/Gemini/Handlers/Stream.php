@@ -412,7 +412,7 @@ class Stream
         // Execute tools and emit results
         $toolResults = [];
         $hasPendingToolCalls = false;
-        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
+        yield from $this->callToolsAndYieldEventsWithPending($request, $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
 
         if ($hasPendingToolCalls) {
             // Client-executed or approval-required tool calls: end the stream

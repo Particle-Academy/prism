@@ -635,7 +635,7 @@ class Stream
         // the consumer resolves them and resumes, as every other provider does.
         $toolResults = [];
         $hasPendingToolCalls = false;
-        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
+        yield from $this->callToolsAndYieldEventsWithPending($request, $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
 
         if ($hasPendingToolCalls) {
             $this->state->markStepFinished();

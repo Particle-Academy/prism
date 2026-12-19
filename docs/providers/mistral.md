@@ -132,6 +132,20 @@ return Prism::text()
 
 For complete streaming documentation, see [Streaming Output](/core-concepts/streaming-output).
 
+## Prompt caching
+
+Pass `prompt_cache_key` to route requests that share a prefix to the same cache, on text, structured and streamed requests:
+
+```php
+Prism::text()
+    ->using('mistral', 'mistral-large-latest')
+    ->withPrompt('...')
+    ->withProviderOptions(['prompt_cache_key' => 'tenant-7'])
+    ->asText();
+```
+
+The key must be a string of 1 to 64 characters. Prism throws a `PrismException` with the error code `invalid_provider_option` for any other value, before sending.
+
 ## Token Usage
 
 Mistral's `prompt_tokens` includes the tokens it served from the cache, so Prism takes them out to keep the input buckets apart (see [Token Usage](/core-concepts/text-generation#token-usage)). Text, structured and streamed responses all report usage like this:

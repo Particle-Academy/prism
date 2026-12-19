@@ -19,6 +19,7 @@ use Prism\Prism\Providers\OpenAI\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\OpenAI\Concerns\MapsUsage;
 use Prism\Prism\Providers\OpenAI\Concerns\ProcessRateLimits;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
+use Prism\Prism\Providers\OpenAI\Support\ReceivedIds;
 use Prism\Prism\Providers\OpenAI\ValueObjects\OpenAIStreamState;
 use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Streaming\Events\ErrorEvent;
@@ -38,6 +39,7 @@ use Prism\Prism\Streaming\Events\ToolCallDeltaEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\ToolCallId;
+use Prism\Prism\Support\Json;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -48,6 +50,9 @@ use Throwable;
 
 class Stream
 {
+    /** Names no tool, id or argument. */
+    protected const PARTS_DISAGREE = 'The parts of a streamed tool call do not state the same arguments, so no tool was run.';
+
     use BuildsRequestBody;
     use CallsTools;
     use MapsFinishReason;
@@ -56,6 +61,9 @@ class Stream
     use TracksStreamFailureUsage;
 
     protected OpenAIStreamState $state;
+
+    /** The JSON of the event being handled. */
+    protected string $eventJson = '';
 
     public function __construct(protected PendingRequest $client)
     {
@@ -176,7 +184,7 @@ class Stream
                         toolType: $itemType,
                         status: 'completed',
                         itemId: data_get($item, 'id', ''),
-                        data: $item
+                        data: is_array($replayed = $this->replayedFromEvent('item')) ? $replayed : $item
                     );
 
                     continue;
@@ -235,7 +243,7 @@ class Stream
                         toolType: $toolType,
                         status: $status,
                         itemId: data_get($data, 'item_id', ''),
-                        data: $data
+                        data: is_array($replayed = $this->replayedEvent()) ? $replayed : $data
                     );
 
                     continue;
@@ -439,6 +447,31 @@ class Stream
     }
 
     /**
+     * The event being handled, decoded with its empty objects kept.
+     */
+    protected function replayedEvent(): mixed
+    {
+        try {
+            return Json::decodeReply($this->eventJson);
+        } catch (\JsonException) {
+            return null;
+        }
+    }
+
+    /**
+     * The value at $path in the event being handled, decoded with its empty
+     * objects kept: content Prism stores to replay goes back as it came.
+     */
+    protected function replayedFromEvent(string $path): mixed
+    {
+        try {
+            return data_get(Json::decodeReply($this->eventJson), $path);
+        } catch (\JsonException) {
+            return null;
+        }
+    }
+
+    /**
      * @param  array<string, mixed>  $data
      */
     protected function captureOutputItem(array $data): void
@@ -448,6 +481,9 @@ class Stream
         }
 
         $item = data_get($data, 'item');
+        // Stored as the event sent it, empty objects kept, to be replayed.
+        $replayed = $this->replayedFromEvent('item');
+        $item = is_array($replayed) ? $replayed : $item;
 
         if (! OutputItems::isReplayable($item)) {
             return;
@@ -458,6 +494,8 @@ class Stream
             $index = $this->toolCallIndex($data);
             if ($index !== null) {
                 $call = $this->state->toolCalls()[$index];
+                $this->assertReceivedIds($item['call_id'] ?? null, $item['id'] ?? null, $index);
+                $this->assertSameCall($call, $item);
                 // The fallback is a local event identity, not a fabricated
                 // provider item reference. Replay only an id actually received.
                 $providerId = ToolCallId::remember($call['provider_id'] ?? null, $item['id'] ?? null);
@@ -484,6 +522,42 @@ class Stream
             } else {
                 $this->markToolCallComplete($item);
             }
+        }
+    }
+
+    /**
+     * The finished item is the call its earlier parts streamed, or no tool
+     * runs: its arguments must be there and be the streamed text, and its
+     * tool name must be the one the call was started under.
+     *
+     * @param  array<string, mixed>  $call
+     * @param  array<string, mixed>  $item
+     *
+     * @throws PrismException `malformed_tool_call_arguments`, `unreplayable_stored_content`
+     */
+    protected function assertSameCall(array $call, array $item): void
+    {
+        if (! is_string($item['arguments'] ?? null)) {
+            throw PrismException::coded('malformed_tool_call_arguments', self::PARTS_DISAGREE);
+        }
+
+        $this->assertSameArguments($call['arguments'] ?? '', $item['arguments']);
+
+        if (is_string($call['name'] ?? null) && $call['name'] !== '' && ($item['name'] ?? null) !== $call['name']) {
+            throw PrismException::unreplayableStoredContent();
+        }
+    }
+
+    /**
+     * Arguments that a later part of a streamed call states are the text its
+     * deltas streamed, byte for byte, when any were streamed.
+     *
+     * @throws PrismException `malformed_tool_call_arguments`
+     */
+    protected function assertSameArguments(mixed $streamed, mixed $stated): void
+    {
+        if (is_string($streamed) && $streamed !== '' && $stated !== $streamed) {
+            throw PrismException::coded('malformed_tool_call_arguments', self::PARTS_DISAGREE);
         }
     }
 
@@ -556,9 +630,29 @@ class Stream
         }
 
         try {
+            $this->eventJson = $line;
+
             return json_decode($line, true, flags: JSON_THROW_ON_ERROR);
         } catch (Throwable $e) {
             throw (new PrismStreamDecodeException('OpenAI', $e))->withStreamFailureUsage($this->streamFailureUsage());
+        }
+    }
+
+    /**
+     * A received call_id or item id that is not text, refused before any
+     * tool runs.
+     *
+     * @phpstan-assert string|null $callId
+     * @phpstan-assert string|null $itemId
+     *
+     * @throws PrismException with code invalid_tool_call_id
+     */
+    protected function assertReceivedIds(mixed $callId, mixed $itemId, int $index): void
+    {
+        try {
+            ReceivedIds::assertText($callId, $itemId, $index);
+        } catch (PrismException $e) {
+            throw $e->withStreamFailureUsage($this->streamFailureUsage());
         }
     }
 
@@ -573,12 +667,14 @@ class Stream
         if ($type === 'response.output_item.added' && data_get($data, 'item.type') === 'function_call') {
             $index = (int) data_get($data, 'output_index', count($this->state->toolCalls()));
             $existing = $this->state->toolCalls()[$index] ?? [];
-            $providerId = ToolCallId::remember($existing['provider_id'] ?? null, data_get($data, 'item.id'));
-            $callId = data_get($data, 'item.call_id');
-            if (! is_string($callId) || $callId === '') {
-                throw (new PrismException(sprintf('OpenAI function call at output index %d requires a non-empty provider call_id.', $index)))
-                    ->withStreamFailureUsage($this->streamFailureUsage());
-            }
+            $receivedCallId = data_get($data, 'item.call_id');
+            $receivedItemId = data_get($data, 'item.id');
+
+            $this->assertReceivedIds($receivedCallId, $receivedItemId, $index);
+            $providerId = ToolCallId::remember($existing['provider_id'] ?? null, $receivedItemId);
+            // A call_id the provider did not send is given when received,
+            // as for a call id on every other provider.
+            $callId = $existing['call_id'] ?? ToolCallId::resolve(ToolCallId::remember(null, $receivedCallId), 'openai');
 
             $toolCall = [
                 'id' => ToolCallId::resolve($existing['id'] ?? $providerId, 'openai'),
@@ -606,6 +702,7 @@ class Stream
                 return null;
             }
             $call = $this->state->toolCalls()[$index];
+            $this->assertReceivedIds(null, data_get($data, 'item_id'), $index);
             $this->state->updateToolCall($index, ['provider_id' => ToolCallId::remember($call['provider_id'] ?? null, data_get($data, 'item_id'))]);
             if ($type === 'response.function_call_arguments.delta') {
                 $delta = data_get($data, 'delta', '');
@@ -617,6 +714,9 @@ class Stream
                 );
             }
             $arguments = data_get($data, 'arguments', '');
+            if (array_key_exists('arguments', $data)) {
+                $this->assertSameArguments($call['arguments'] ?? '', $arguments);
+            }
             if ($arguments !== '') {
                 $this->state->updateToolCall($index, ['arguments' => $arguments]);
             }
@@ -634,7 +734,7 @@ class Stream
         $toolResults = [];
         $hasPendingToolCalls = false;
         $this->refuseUnsendableStep($request, $mappedToolCalls, stepAdded: false);
-        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
+        yield from $this->callToolsAndYieldEventsWithPending($request, $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
 
         if ($hasPendingToolCalls) {
             // Client-executed or approval-required tool calls: end the stream

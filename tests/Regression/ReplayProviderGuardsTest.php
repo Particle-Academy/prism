@@ -54,14 +54,19 @@ it('refuses an OpenAI Responses result whose call_id is not the call_id its call
     'another call_id' => ['call_2', 'unresolved_tool_result'],
 ]);
 
-it('refuses an OpenAI Responses result that names no call of the turn it follows', function (): void {
+// A result naming no call is sent under its own id (the shared wire-id rule),
+// never under the call_id of a call it does not answer.
+it('sends an OpenAI Responses result that names no call of the turn it follows under its own id', function (): void {
     $messages = [
         new UserMessage('Weather?'),
         new AssistantMessage('', [new ToolCall('fc_1', 'weather', ['city' => 'Paris'], 'call_1')]),
         new ToolResultMessage([new ToolResult('fc_9', 'weather', ['city' => 'Paris'], 'sunny')]),
     ];
 
-    expect(replayMapRefusal(fn (): array => (new OpenAIMessageMap($messages, []))()))->toBe('unresolved_tool_result');
+    $mapped = (new OpenAIMessageMap($messages, []))();
+    $outputs = array_values(array_filter($mapped, fn (array $item): bool => ($item['type'] ?? null) === 'function_call_output'));
+
+    expect(array_column($outputs, 'call_id'))->toBe(['fc_9']);
 });
 
 it('keeps the role and content an OpenAI Responses user message is built with over its attributes', function (): void {

@@ -20,6 +20,7 @@ use Prism\Prism\Providers\Mistral\Concerns\ValidatesResponse;
 use Prism\Prism\Providers\Mistral\Maps\MessageMap;
 use Prism\Prism\Providers\Mistral\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Mistral\Maps\ToolMap;
+use Prism\Prism\Providers\Support\PromptCacheOptions;
 use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
@@ -340,7 +341,7 @@ class Stream
 
         $toolResults = [];
         $hasPendingToolCalls = false;
-        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
+        yield from $this->callToolsAndYieldEventsWithPending($request, $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
 
         if ($hasPendingToolCalls) {
             // Client-executed or approval-required tool calls: end the stream
@@ -431,6 +432,7 @@ class Stream
                     'temperature' => $request->temperature(),
                     'top_p' => $request->topP(),
                     'reasoning_effort' => $request->providerOptions('reasoning_effort'),
+                    'prompt_cache_key' => PromptCacheOptions::key($request->providerOptions('prompt_cache_key'), 'Mistral'),
                     'tools' => ToolMap::map($request->tools()),
                     'tool_choice' => ToolChoiceMap::map($request->toolChoice()),
                 ]))

@@ -39,10 +39,22 @@ class ToolCall implements Arrayable
      */
     private static ?WeakMap $usableCalls = null;
 
+    /**
+     * Calls made by withoutMalformedArguments(): their arguments are the
+     * empty set because the call's own (kept here) could not be used.
+     *
+     * @var WeakMap<self, string|array<string, mixed>>|null
+     */
+    private static ?WeakMap $setAside = null;
+
     /** @var string|array<string, mixed> */
     public readonly string|array $arguments;
 
     /**
+     * Ids are strings; a host file without strict_types may coerce an int
+     * before construction. A provider id received as anything other than
+     * non-empty text is replaced with a fresh one when it is received.
+     *
      * @param  mixed  $arguments  A JSON string or a map. A provider can send
      *                            anything else, which is kept in a form that
      *                            is refused rather than read as no arguments.
@@ -108,9 +120,10 @@ class ToolCall implements Arrayable
      * `[]` for a `{}` the model sent, or fixing the wire would break the very
      * tools the wire exists to call.
      *
-     * An empty string, `0`, `null`, `[]` and `{}` mean none were given. Anything
-     * else that is not a map of named values is refused rather than read as no
-     * arguments, so a tool is never run on an empty set the model did not send.
+     * An empty string and `{}` mean none were given. Text whose JSON value is
+     * not an object, including `0`, `null` and `[]`, is refused rather than
+     * read as no arguments, so a tool is never run on an empty set the model
+     * did not send.
      *
      * @return array<string, mixed>
      *
@@ -158,8 +171,9 @@ class ToolCall implements Arrayable
     }
 
     /**
-     * Why the arguments are unusable, or null when they are fine. A JSON
-     * `null` and an empty string both mean the model supplied none.
+     * Why the arguments are unusable, or null when they are fine. An empty
+     * string means the model supplied none; any other text must hold a JSON
+     * object.
      *
      * Arguments are admitted only if they survive both decodes and the encode
      * a follow-up request uses, so that a call which ran can always be sent
@@ -181,12 +195,13 @@ class ToolCall implements Arrayable
             return $failure;
         }
 
-        if ($decoded === null) {
-            return null;
-        }
+        // Text is usable only as an object: decoded to arrays, `[]` would
+        // pass as an empty map. JSON whitespace may lead it.
+        $objectText = ! is_string($this->arguments) || $this->arguments === ''
+            || str_starts_with(ltrim($this->arguments, " \t\n\r"), '{');
 
         // An integer key would bind to a handler parameter by position.
-        if (! is_array($decoded) || array_filter(array_keys($decoded), is_int(...)) !== []) {
+        if (! $objectText || ! is_array($decoded) || array_filter(array_keys($decoded), is_int(...)) !== []) {
             return PrismException::toolCallArgumentsNotAnObject($this->name);
         }
 
@@ -223,7 +238,55 @@ class ToolCall implements Arrayable
             return $this;
         }
 
-        return new self($this->id, $this->name, [], $this->resultId, $this->reasoningId, $this->reasoningSummary);
+        $call = new self($this->id, $this->name, [], $this->resultId, $this->reasoningId, $this->reasoningSummary);
+        if (! self::$setAside instanceof WeakMap) {
+            /** @var WeakMap<self, string|array<string, mixed>> $setAside */
+            $setAside = new WeakMap;
+            self::$setAside = $setAside;
+        }
+
+        self::$setAside[$call] = $this->arguments;
+
+        return $call;
+    }
+
+    /**
+     * Whether the arguments the call was made with cannot be used, here or
+     * before withoutMalformedArguments() set them aside.
+     */
+    public function hadMalformedArguments(): bool
+    {
+        if ($this->hasMalformedArguments()) {
+            return true;
+        }
+
+        return self::$setAside?->offsetExists($this) === true;
+    }
+
+    /**
+     * The arguments as the provider sent them: for a call whose unusable
+     * arguments withoutMalformedArguments() set aside, those, not the empty
+     * set that replaced them.
+     *
+     * @return string|array<string, mixed>
+     */
+    public function receivedArguments(): string|array
+    {
+        return self::$setAside?->offsetExists($this) === true ? self::$setAside[$this] : $this->arguments;
+    }
+
+    /**
+     * Refuses a call whose own arguments cannot be used, with
+     * `malformed_tool_call_arguments`: sent where no stored record of the call
+     * holds arguments to send instead.
+     *
+     * @throws PrismException with code malformed_tool_call_arguments
+     */
+    public function assertUsableArguments(): void
+    {
+        if ($this->hadMalformedArguments()) {
+            throw PrismException::coded('malformed_tool_call_arguments', sprintf('The arguments of tool call %s cannot be used, and no stored record of the call holds arguments to send instead.', $this->name));
+        }
     }
 
     /**
@@ -268,7 +331,7 @@ class ToolCall implements Arrayable
         }
 
         $decoded = is_string($this->arguments)
-            ? $this->decodeArguments(preservingContainerTypes: true)
+            ? $this->decodeArgumentsAsObjects()
             : $this->arguments();
 
         if ($decoded instanceof stdClass) {
@@ -396,7 +459,7 @@ class ToolCall implements Arrayable
      */
     protected function decodeArguments(bool $preservingContainerTypes = false): mixed
     {
-        if (! is_string($this->arguments) || $this->arguments === '' || $this->arguments === '0') {
+        if (! is_string($this->arguments) || $this->arguments === '') {
             return [];
         }
 
@@ -419,6 +482,30 @@ class ToolCall implements Arrayable
     }
 
     /**
+     * The text decoded with every object kept an object, so that an empty
+     * one and one whose keys are numbers go back as objects. Only called on
+     * arguments already found usable.
+     *
+     * @throws PrismException
+     */
+    protected function decodeArgumentsAsObjects(): mixed
+    {
+        if (! is_string($this->arguments) || $this->arguments === '') {
+            return new stdClass;
+        }
+
+        try {
+            return json_decode($this->arguments, false, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            try {
+                return json_decode(self::escapeControlCharactersInStrings($this->arguments), false, 512, JSON_THROW_ON_ERROR);
+            } catch (JsonException $e) {
+                throw PrismException::malformedToolCallArguments($this->name, $e);
+            }
+        }
+    }
+
+    /**
      * Refuse text that cannot be decoded to objects, which is stricter than
      * decoding to arrays. Keeps nothing it decodes.
      *
@@ -428,7 +515,7 @@ class ToolCall implements Arrayable
      */
     protected function decodesToObjects(string $text): bool
     {
-        if ($text === '' || $text === '0') {
+        if ($text === '') {
             return false;
         }
 

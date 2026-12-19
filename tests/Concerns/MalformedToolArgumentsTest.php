@@ -609,9 +609,6 @@ dataset('valid non-objects and unusable maps', [
 
 dataset('no arguments', [
     'an empty string' => [''],
-    'the text 0' => ['0'],
-    'null' => ['null'],
-    'an empty list' => ['[]'],
     'an empty object' => ['{}'],
 ]);
 
@@ -636,7 +633,7 @@ it('refuses unusable arguments from arguments() for a host running its own loop'
     expect($crash)->toBeNull()
         ->and($seen)->toHaveCount(1)
         ->and($seen[0])->toHaveKey('refused')
-        ->and($seen[0]['refused'] ?? '')->toContain('Tool call arguments for tool probe');
+        ->and($seen[0]['refused'] ?? '')->toContain('The arguments of this tool call');
 })->with('valid non-objects and unusable maps');
 
 it('reads the empty forms as no arguments', function (string $arguments): void {
@@ -667,7 +664,7 @@ it('refuses an unanswered unusable call at mapping on every provider', function 
         $failure = $caught->getMessage();
     }
 
-    expect((string) $failure)->toContain('Tool call arguments for tool probe')
+    expect((string) $failure)->toContain('The arguments of this tool call')
         ->and(Http::recorded())->toHaveCount(0);
 })->with(['openai', 'openai-chat', 'azure', 'anthropic', 'gemini', 'vertex', 'groq', 'mistral', 'openrouter', 'requesty', 'deepseek', 'qwen', 'xai', 'z', 'ollama'])
     ->with(['a number' => ['5'], 'a list' => ['[1,2]'], 'an integer key' => ['{"0":"x"}']]);

@@ -47,6 +47,11 @@ function replayWireRun(array $target, string $entry): array
         }
 
         $want = $expected[$family] ?? $expected['*'];
+        // A result that names no call of its step is sent under its own id
+        // (the shared wire-id rule): the one wire check it fails is that it
+        // answers no call.
+        $unpaired = $want === 'sent-unpaired';
+        $want = $unpaired ? 'sent' : $want;
         $result = ReplayWire::send($target, $entry, $system, $messages);
         $error = $result['error'];
         $where = "{$target[0]}/{$entry} [{$label}]";
@@ -79,6 +84,10 @@ function replayWireRun(array $target, string $entry): array
             $fails = array_values(array_filter($fails, fn (array $f): bool => $f['check'] !== 'O9 role-count'));
         }
 
+        if ($unpaired) {
+            $fails = array_values(array_filter($fails, fn (array $f): bool => $f['check'] !== 'O3 unpaired-result'));
+        }
+
         foreach ($fails as $fail) {
             $problems[] = "{$where}: {$fail['check']} {$fail['detail']}";
         }
@@ -95,7 +104,7 @@ dataset('replay wire targets', function (): iterable {
     }
 });
 
-it('refuses, or sends safely, every hostile replay', function (array $target, string $entry): void {
+it('refuses, or sends safely, every malformed or ambiguous replay', function (array $target, string $entry): void {
     expect(replayWireRun($target, $entry))->toBe([]);
 })->with('replay wire targets');
 

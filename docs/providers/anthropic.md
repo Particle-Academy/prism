@@ -57,6 +57,8 @@ Prism::text()
     ->asText();
 ```
 
+The `cache_control` option can be an array or an object, such as a `stdClass` from decoded JSON, an `ArrayObject` or a `JsonSerializable` value. Prism reads it as it is sent, counts it toward the four breakpoints and checks its TTL order the same way in every case.
+
 We support Anthropic explicit cache breakpoints on:
 
 - System Messages (text only)
@@ -103,12 +105,71 @@ use Prism\Prism\ValueObjects\Media\Document;
 (new UserMessage('I am a long re-usable user message.'))->withProviderOptions(['cacheType' => AnthropicCacheType::ephemeral]);
 ```
 **Important:** To enable prompt caching:
-- System messages must use `withSystemPrompt()` or `withSystemPrompts()` (Anthropic does not allow SystemMessages in the messages array)
+- System prompts that carry a breakpoint must use `withSystemPrompt()` or `withSystemPrompts()`. A `SystemMessage` inside the messages array can't carry one (see [System messages inside a conversation](#system-messages-inside-a-conversation))
 - User and Assistant messages must use `withMessages()`
 - Tools use `withTools()`
 - All message types support caching via `withProviderOptions(['cacheType' => 'ephemeral'])`
 - You cannot use `withPrompt()` for caching as it doesn't allow adding provider options to individual messages
 - Anthropic supports two TTL options: `5m` (default) or `1h`. You can leave the `cacheTtl` unset and Anthropic will use the default TTL of `5m`.
+
+### Stability hints
+
+Instead of placing breakpoints yourself, you can say which messages stay the same from turn to turn with `withCacheHint()`. Prism places one breakpoint after the last stable message before the first volatile one. The same works on system prompts passed to `withSystemPrompts()`.
+
+```php
+use Prism\Prism\Enums\CacheStability;
+
+Prism::text()
+    ->using(Provider::Anthropic, 'claude-sonnet-5-5')
+    ->withSystemPrompts([
+        (new SystemMessage('Mode prompt and skills'))->withCacheHint(CacheStability::Stable, ttl: '1h'),
+        (new SystemMessage("Today's context"))->withCacheHint(CacheStability::Volatile),
+    ])
+    ->withMessages([
+        (new UserMessage('The manual'))->withCacheHint(CacheStability::Stable),
+        (new UserMessage('The question'))->withCacheHint(CacheStability::Volatile),
+    ])
+    ->asText();
+```
+
+A hint TTL of five minutes or less uses Anthropic's default. A longer one, such as `'1h'` or `'3600'`, becomes `"ttl": "1h"`. A hint never replaces a breakpoint you placed with `cacheType`: when its block already has one, nothing is added.
+
+### Breakpoint limits
+
+Anthropic accepts at most four breakpoints per request, counting the top-level `cache_control` option. A one-hour breakpoint can't follow a five-minute one, and the top-level option can't have a different TTL from a breakpoint on the last block. Prism checks the finished request against these rules before sending it:
+
+- If the request breaks a rule, Prism removes the top-level `cache_control` option first, and then breakpoints that came from stability hints, starting with the last. It logs a warning for each one it removes.
+- Breakpoints you set with `cacheType`, `cacheTtl` or `tool_result_cache_type` are never removed. If they break a rule on their own, Prism throws a `PrismException` with the error code `cache_breakpoint_conflict` and sends nothing.
+
+Only breakpoints in positions Anthropic reads count. A tool argument or a tool parameter that happens to be named `cache_control` is data and isn't counted.
+
+Tool output never places a breakpoint. If a tool result's content, or a server or MCP tool result replayed from a stored assistant turn, carries `cache_control`, Prism removes it before sending, logs the same warning it logs for any breakpoint it removes, with the kind `tool_output`, and never counts it toward the four. Every provider does the same for tool results (see [Tool output and prompt caching](/core-concepts/tools-function-calling#tool-output-and-prompt-caching)). Your stored messages are not changed. A breakpoint you put on a tool result message, or on a stored assistant turn, with `cacheType` stays.
+
+### System messages inside a conversation
+
+Some models accept a `SystemMessage` between turns, which lets you add per-turn instructions without changing the cached system prompt. The model treats it as an instruction from you, with the authority of the system prompt, so never build one from text an end user or a tool supplied. Ask the provider before you place one:
+
+```php
+use Prism\Prism\Facades\Prism;
+
+$provider = Prism::provider(Provider::Anthropic);
+
+if ($provider->acceptsSystemMessagesInConversation('claude-opus-5-5')) {
+    $messages[] = new SystemMessage("Today's context");
+}
+```
+
+It returns `true` for `claude-opus-5`, `claude-opus-5-5`, `claude-fable-5`, `claude-fable-5-1`, `claude-fable-5-2`, `claude-mythos-5`, `claude-mythos-5-1`, `claude-mythos-5-2`, `claude-sonnet-5-5` and `claude-haiku-5-5`, and for dated snapshots of them. It returns `false` for every other model.
+
+The message must come after a user message (or after an assistant message that ends in a server tool call), and must be the last message or be followed by an assistant message. Put per-turn context after the newest user message, not before it. Prism checks this before sending and throws a `PrismException` when it isn't met:
+
+| Error code | When |
+|------------|------|
+| `unknown_message_type` | The model doesn't accept a system message inside the conversation |
+| `misplaced_system_message` | The message is first, doesn't follow a user message, or is followed by a user message |
+| `invalid_system_message` | The message is empty, has a `cacheType`, or has a `clearAt` other than `next_user_message` |
+
+To show a reminder for one turn only, add `->withProviderOptions(['clearAt' => 'next_user_message'])`. Prism sends `clear_at` and adds the `mid-conversation-system-clear-at-2026-08-21` beta header for you. A system message inside the conversation never carries a breakpoint. Put the breakpoint on the user message before it.
 
 ### Cache-write usage and pricing
 
@@ -299,6 +360,11 @@ Thinking blocks have to go back to Anthropic complete and unmodified, in their o
   - For streams, persist the messages `StreamedMessages::fromEvents($events)` builds in your stream callback, after the messages you sent.
 - A turn that ends without `tool_use` (a refusal, `max_tokens`) never runs its tool calls, so Prism stores it without them: `content_blocks` leave out its `tool_use` blocks and any server tool use left without a result (except on `pause_turn`, where it goes back unchanged so the turn can [resume](#paused-turns)), and the step has no `toolCalls`. A refused turn replays as whatever text it produced, so don't expect tool calls from it when you continue the conversation. The untouched response is still in the step's `raw`.
 - When an `AssistantMessage` is mapped back to Anthropic, Prism uses the first of these it finds: `content_blocks`, then `thinking_blocks` (followed by the message's text and tool calls), then the legacy `thinking`/`thinking_signature` pair. Messages stored before `content_blocks` existed keep replaying as they always have.
+- Every replayed block needs a `type` that is one plain lower-case name: letters, digits and underscores, starting with a letter. A type with capitals, a hyphen or other characters, a missing type, or a near-copy of a tool block's type (`tooluse`, `my_customtool_result`) fails before anything is sent, with the error code `unreplayable_stored_content`. Blocks Claude returned always pass; this only refuses stored content that was changed after it was stored.
+- The top-level keys of each stored block (and of each stored provider tool call and result) must read one way: every key ASCII, no two keys that differ only in case, and no key that is a structural key (`id`, `type`, `tool_use_id`, `cache_control`, ...) in other capitals, such as `ID` or `Cache_Control`. Anything else fails before anything is sent, with `unreplayable_stored_content`.
+- A `cache_control` on a replayed block is removed before the request is sent: only your own `cacheType` places a breakpoint on a replayed turn. That covers a tool loop, where each step replays the previous reply. Only the key is removed; a thinking block's signature and every other field are sent as stored, and a tool call's `input` is sent exactly as it ran.
+- A replayed tool result is tool output, so every `cache_control` inside it is removed, at any depth, and reported. A block counts as a tool result when it was stored in `provider_tool_results`, when it has a `tool_use_id`, or when its type is `tool_result` or ends in `_tool_result`, whatever else its type says. A block whose type ends in `_use` is a tool call: its `input` is sent exactly as it ran, and every other key of it is treated as tool output and stripped the same way. A tool call that answers nothing loses only its own top-level `cache_control`, without a report.
+- Replayed content goes back with the containers it arrived with: an empty object in a reply (`"extra": {}`, `"meta": {}`, a tool input of `{}`) is sent back as `{}`, and an empty list as `[]`.
 - To deliberately drop replay state (for example, when you edit a message), remove those keys from `additionalContent`.
 
 A `cacheType` on an `AssistantMessage` that carries `content_blocks` goes on its last cacheable block; thinking and fallback blocks never get `cache_control`.
@@ -820,12 +886,7 @@ If you use an unsupported feature, Anthropic will return a 400 error with detail
 ## Limitations
 ### Messages
 
-Most providers' API include system messages in the messages array with a "system" role. Anthropic does not support the system role, and instead has a "system" property, separate from messages.
-
-Therefore, for Anthropic we:
-* Filter all `SystemMessage`s out, omitting them from messages.
-* Always submit the prompt defined with `->withSystemPrompt()` at the top of the system prompts array.
-* Move all `SystemMessage`s to the system prompts array in the order they were declared.
+Anthropic sends system prompts in a `system` property, separate from messages. Use `->withSystemPrompt()` or `->withSystemPrompts()` for them. A `SystemMessage` inside the messages array is sent in place only on models that accept one, under the rules in [System messages inside a conversation](#system-messages-inside-a-conversation).
 
 ### Images
 

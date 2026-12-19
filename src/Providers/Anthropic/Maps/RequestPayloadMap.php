@@ -10,9 +10,12 @@ use Prism\Prism\Providers\Anthropic\Concerns\ResolvesThinking;
 use Prism\Prism\Providers\Anthropic\Handlers\StructuredStrategies\AnthropicStructuredStrategy;
 use Prism\Prism\Providers\Anthropic\Handlers\StructuredStrategies\NativeOutputFormatStructuredStrategy;
 use Prism\Prism\Providers\Anthropic\Handlers\StructuredStrategies\ToolStructuredStrategy;
+use Prism\Prism\Providers\Anthropic\Support\CacheBreakpointBudget;
 use Prism\Prism\Structured\Request as StructuredRequest;
+use Prism\Prism\Support\ProviderTools;
 use Prism\Prism\Support\RequestPayloadProjection;
 use Prism\Prism\Text\Request as TextRequest;
+use Prism\Prism\ValueObjects\DroppedCacheMark;
 use Prism\Prism\ValueObjects\ProviderTool;
 
 /** @internal */
@@ -27,6 +30,8 @@ class RequestPayloadMap
     public static function project(TextRequest|StructuredRequest $request, string $mode): array
     {
         RequestPayloadProjection::assertProjectable($request);
+        // A projected payload is never sent, so its send's report hears nothing.
+        $request = $request->withoutCacheMarksReport();
 
         if ($mode === 'structured' && $request instanceof StructuredRequest) {
             $request = clone $request;
@@ -52,10 +57,12 @@ class RequestPayloadMap
      */
     public static function text(TextRequest $request, array $tools, mixed $thinking): array
     {
-        return Arr::whereNotNull([
+        [$system, $messages, $derived, $stripped] = self::mapPrompts($request);
+
+        $payload = CacheBreakpointBudget::enforce(Arr::whereNotNull([
             'model' => $request->model(),
-            'system' => MessageMap::mapSystemMessages($request->systemPrompts()) ?: null,
-            'messages' => MessageMap::map($request->messages(), $request->providerOptions()),
+            'system' => $system ?: null,
+            'messages' => $messages,
             'thinking' => $thinking,
             'max_tokens' => $request->maxTokens() ?? 64000,
             'temperature' => $request->temperature(),
@@ -84,7 +91,11 @@ class RequestPayloadMap
                 ? ['effort' => $request->providerOptions('effort')]
                 : null,
             'fallbacks' => $request->providerOptions('fallbacks'),
-        ]);
+        ]), $derived, $budget);
+
+        $request->recordCacheMarks([...$stripped, ...$budget]);
+
+        return $payload;
     }
 
     /** @return array<string, mixed> */
@@ -101,10 +112,12 @@ class RequestPayloadMap
     {
         $structuredStrategy = self::createStrategy($request);
 
+        [$system, $messages, $derived, $stripped] = self::mapPrompts($request);
+
         $basePayload = Arr::whereNotNull([
             'model' => $request->model(),
-            'messages' => MessageMap::map($request->messages(), $request->providerOptions()),
-            'system' => MessageMap::mapSystemMessages($request->systemPrompts()) ?: null,
+            'messages' => $messages,
+            'system' => $system ?: null,
             'thinking' => $thinking,
             'max_tokens' => $request->maxTokens() ?? 64000,
             'temperature' => $request->temperature(),
@@ -135,7 +148,11 @@ class RequestPayloadMap
             'fallbacks' => $request->providerOptions('fallbacks'),
         ]);
 
-        return $structuredStrategy->mutatePayload($basePayload);
+        $payload = CacheBreakpointBudget::enforce($structuredStrategy->mutatePayload($basePayload), $derived, $budget);
+
+        $request->recordCacheMarks([...$stripped, ...$budget]);
+
+        return $payload;
     }
 
     public static function createStrategy(StructuredRequest $request): AnthropicStructuredStrategy
@@ -158,11 +175,34 @@ class RequestPayloadMap
             fn (ProviderTool $tool): array => [
                 'type' => $tool->type,
                 'name' => $tool->name,
-                ...$tool->options,
+                ...ProviderTools::options($tool, ['type', 'name']),
             ],
             $request->providerTools()
         );
 
         return array_merge($providerTools, $tools);
+    }
+
+    /**
+     * The system blocks and messages, the paths of every mark derived from
+     * a stability hint -- the marks the breakpoint budget may give up -- and
+     * the marks stripped from replayed tool output.
+     *
+     * @return array{0: array<int, mixed>, 1: array<int, mixed>, 2: list<string>, 3: list<DroppedCacheMark>}
+     */
+    protected static function mapPrompts(TextRequest|StructuredRequest $request): array
+    {
+        [$system, $systemDerived] = MessageMap::mapSystemMessagesWithDerivedMarks($request->systemPrompts());
+        [$messages, $messageDerived, $stripped] = MessageMap::mapWithDerivedMarks($request->messages(), $request->providerOptions(), $request->model());
+
+        return [
+            $system,
+            $messages,
+            [
+                ...array_map(fn (string $path): string => 'system.'.$path, $systemDerived),
+                ...array_map(fn (string $path): string => 'messages.'.$path, $messageDerived),
+            ],
+            $stripped,
+        ];
     }
 }

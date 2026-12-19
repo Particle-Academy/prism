@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prism\Prism\Providers\Replicate\Maps;
 
 use Prism\Prism\Contracts\Message;
+use Prism\Prism\Support\ToolOutputMarks;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -34,6 +35,22 @@ class MessageMap
         return trim($prompt);
     }
 
+    /**
+     * The request's system prompts as Replicate's `system_prompt` input, one
+     * paragraph each, or null when there are none. Text, structured and
+     * stream send it the same way.
+     *
+     * @param  array<int, SystemMessage>  $systemPrompts
+     */
+    public static function systemPrompt(array $systemPrompts): ?string
+    {
+        if ($systemPrompts === []) {
+            return null;
+        }
+
+        return implode("\n\n", array_map(fn (SystemMessage $prompt): string => $prompt->content, $systemPrompts));
+    }
+
     protected static function mapSystemMessage(SystemMessage $message): string
     {
         return "System: {$message->content}\n\n";
@@ -54,9 +71,9 @@ class MessageMap
         $results = [];
 
         foreach ($message->toolResults as $result) {
-            $resultText = is_string($result->result)
-                ? $result->result
-                : json_encode($result->result);
+            // Output JSON cannot encode is refused, not sent as an empty result.
+            $wire = $result->wireResult();
+            $resultText = is_string($wire) ? $wire : ToolOutputMarks::encoded($wire);
 
             $results[] = sprintf(
                 'Tool: %s\nResult: %s',

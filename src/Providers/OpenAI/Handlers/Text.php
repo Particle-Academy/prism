@@ -59,7 +59,7 @@ class Text
 
         $this->validateResponse($response);
 
-        $data = $response->json();
+        $data = OutputItems::withReceivedIds($response->json());
 
         $this->citations = $this->extractCitations($data);
 
@@ -91,11 +91,11 @@ class Text
         $hasPendingToolCalls = false;
         $approvalRequests = [];
         $this->refuseUnsendableStep($request, $toolCalls, stepAdded: false);
-        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($request, $toolCalls, $hasPendingToolCalls, $approvalRequests);
 
         $this->addStep($data, $request, $clientResponse, $toolResults, $approvalRequests);
 
-        $providerToolCalls = ProviderToolCallMap::map(data_get($data, 'output', []));
+        $providerToolCalls = ProviderToolCallMap::map(OutputItems::replayedOutput($clientResponse, data_get($data, 'output', [])));
 
         $request->addMessage(new AssistantMessage(
             content: OutputItems::text(data_get($data, 'output', [])),
@@ -105,7 +105,7 @@ class Text
                     'citations' => $this->citations,
                     'provider_tool_calls' => $providerToolCalls === [] ? null : $providerToolCalls,
                 ]),
-                ...OutputItems::replayContent(data_get($data, 'output', []), FinishReason::ToolCalls),
+                ...OutputItems::replayContent(OutputItems::replayedOutput($clientResponse, data_get($data, 'output', [])), FinishReason::ToolCalls),
             ],
             toolApprovalRequests: $approvalRequests,
         ));
@@ -168,7 +168,7 @@ class Text
                 ? ToolCallMap::map(array_filter($output, fn (array $output): bool => $output['type'] === 'function_call'))
                 : [],
             toolResults: $toolResults,
-            providerToolCalls: ProviderToolCallMap::map($output),
+            providerToolCalls: ProviderToolCallMap::map(OutputItems::replayedOutput($clientResponse, $output)),
             usage: $this->mapUsage($data),
             meta: new Meta(
                 id: data_get($data, 'id'),
@@ -180,7 +180,7 @@ class Text
             systemPrompts: $request->systemPrompts(),
             additionalContent: [
                 ...$this->extractAdditionalContent($output),
-                ...OutputItems::replayContent($output, $finishReason),
+                ...OutputItems::replayContent(OutputItems::replayedOutput($clientResponse, $output), $finishReason),
             ],
             raw: $data,
             toolApprovalRequests: $toolApprovalRequests,

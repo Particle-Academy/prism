@@ -112,17 +112,18 @@ it('runs no tool, reports no event and records no telemetry on a resume its rehe
         });
 
     // Every message passes the conversation checks on its own. Only the resume
-    // as it will be sent is refused: the approved call's result would carry an
-    // id a stored server tool result already answers, and the earlier step's
-    // open call would be closed with a denial. The rehearsal finds that first.
+    // as it will be sent is refused: an earlier turn's stored content holds a
+    // tool_use whose input cannot be read, which only building the provider's
+    // request reads, and the earlier step's open call would be closed with a
+    // denial. The rehearsal finds that first.
     $messages = [
         new UserMessage('go'),
         new AssistantMessage('', [new ToolCall('toolu_D', 'gate_x', ['token' => 'd'])], [], [new ToolApprovalRequest('apr_d', 'toolu_D', ToolApprovalRequest::ARGUMENTS_AS_SENT)]),
         new UserMessage('next'),
-        new AssistantMessage('searched', [], [
-            'provider_tool_calls' => [['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => '{"query":"q"}']],
-            'provider_tool_results' => [['type' => 'web_search_tool_result', 'tool_use_id' => 'toolu_G', 'content' => []]],
-        ]),
+        new AssistantMessage('searched', [], ['content_blocks' => [
+            ['type' => 'text', 'text' => 'searched'],
+            ['type' => 'tool_use', 'id' => 'toolu_Z', 'name' => 'gate_x', 'input' => '{bad'],
+        ]]),
         new UserMessage('again'),
         new AssistantMessage('', [new ToolCall('toolu_G', 'gate_x', ['token' => 'n1'])], [], [new ToolApprovalRequest('apr_g', 'toolu_G', ToolApprovalRequest::ARGUMENTS_AS_SENT)]),
         new ToolResultMessage([], [new ToolApprovalResponse('apr_g', true)]),
@@ -144,7 +145,7 @@ it('runs no tool, reports no event and records no telemetry on a resume its rehe
         $code = $e->code();
     }
 
-    expect($code)->toBe('duplicate_tool_call_id')
+    expect($code)->toBe('malformed_tool_call_arguments')
         ->and($ran)->toBe(0)
         ->and($events)->toBe([])
         ->and(Http::recorded())->toHaveCount(0);

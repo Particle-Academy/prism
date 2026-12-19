@@ -26,9 +26,27 @@ use Prism\Prism\ValueObjects\ToolResult;
 class FailureCallsToolsHandler
 {
     use CallsTools {
-        callTools as public execute;
-        callToolsAndYieldEvents as public stream;
         resolveToolApprovalsAndYieldEvents as public resume;
+    }
+
+    /**
+     * @param  Tool[]  $tools
+     * @param  ToolCall[]  $toolCalls
+     * @return ToolResult[]
+     */
+    public function execute(array $tools, array $toolCalls): array
+    {
+        return $this->callTools(new Request(model: 'test', tools: $tools), $toolCalls);
+    }
+
+    /**
+     * @param  Tool[]  $tools
+     * @param  ToolCall[]  $toolCalls
+     * @param  ToolResult[]  $toolResults
+     */
+    public function stream(array $tools, array $toolCalls, string $messageId, array &$toolResults): Generator
+    {
+        yield from $this->callToolsAndYieldEvents(new Request(model: 'test', tools: $tools), $toolCalls, $messageId, $toolResults);
     }
 }
 

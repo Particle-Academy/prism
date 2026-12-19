@@ -18,6 +18,7 @@ use Prism\Prism\Providers\Azure\Maps\MessageMap;
 use Prism\Prism\Providers\Azure\Maps\ToolCallMap;
 use Prism\Prism\Providers\Azure\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Azure\Maps\ToolMap;
+use Prism\Prism\Support\ReceivedToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\Text\ResponseBuilder;
@@ -69,7 +70,7 @@ class Text
 
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($request, $toolCalls, $hasPendingToolCalls, $approvalRequests);
 
         // The step records the conversation as this request carried it; the
         // response builder appends the step's assistant message and results.
@@ -136,7 +137,7 @@ class Text
                     ]))
                 );
 
-            return $response->json();
+            return ReceivedToolCallIds::fill($response, $response->json(), 'choices.0.message.tool_calls', 'azure');
         } catch (RequestException $e) {
             $this->provider->handleRequestException($request->model(), $e);
         }

@@ -13,6 +13,7 @@ use Prism\Prism\Providers\Ollama\Concerns\ValidatesResponse;
 use Prism\Prism\Providers\Ollama\Maps\MessageMap;
 use Prism\Prism\Providers\Ollama\Maps\ToolMap;
 use Prism\Prism\Streaming\ToolCallId;
+use Prism\Prism\Support\ReceivedToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response;
 use Prism\Prism\Text\ResponseBuilder;
@@ -81,7 +82,7 @@ class Text
                 ], $request->providerOptions())),
             ]);
 
-        return $response->json();
+        return ReceivedToolCallIds::fill($response, $response->json(), 'message.tool_calls', 'ollama');
     }
 
     /**
@@ -93,7 +94,7 @@ class Text
 
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($request, $toolCalls, $hasPendingToolCalls, $approvalRequests);
 
         $this->addStep($data, $request, $toolResults);
 
@@ -158,14 +159,13 @@ class Text
      */
     protected function mapToolCalls(array $toolCalls): array
     {
-        // Ollama sends no id on most versions, and none goes back on its wire.
-        // A call without one is named by its position in the response, so
-        // every read of one response agrees and no two calls of a turn share
-        // an id their results could not be told apart by.
-        return array_map(fn (array $toolCall, int|string $position): ToolCall => new ToolCall(
-            id: ToolCallId::resolve(is_string($id = data_get($toolCall, 'id')) ? $id : null, 'ollama', fn (): string => 'call_'.$position),
+        // A call received without an id (Ollama sends none on most versions)
+        // was given a fresh one when the reply was read, the same on every
+        // read of the reply.
+        return array_map(fn (array $toolCall): ToolCall => new ToolCall(
+            id: ToolCallId::resolve(is_string($id = data_get($toolCall, 'id')) ? $id : null, 'ollama'),
             name: data_get($toolCall, 'function.name'),
             arguments: data_get($toolCall, 'function.arguments'),
-        ), $toolCalls, array_keys($toolCalls));
+        ), $toolCalls);
     }
 }

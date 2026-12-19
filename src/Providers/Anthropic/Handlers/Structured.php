@@ -56,7 +56,7 @@ class Structured
 
         $this->sendRequest();
 
-        $data = $this->httpResponse->json();
+        $data = $this->reply();
 
         $tempResponse = $this->buildTempResponse();
 
@@ -134,7 +134,7 @@ class Structured
         $hasPendingToolCalls = false;
         $approvalRequests = [];
         $this->refuseUnsendableStep($this->request, $customToolCalls, stepAdded: true);
-        $toolResults = $this->callToolsWithPending($this->request->tools(), $customToolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($this->request, $customToolCalls, $hasPendingToolCalls, $approvalRequests);
 
         $this->attachApprovalRequests($approvalRequests, $tempResponse, $toolCalls);
         $this->addStep($toolCalls, $tempResponse, $toolResults, $approvalRequests);
@@ -151,7 +151,7 @@ class Structured
         $hasPendingToolCalls = false;
         $approvalRequests = [];
         $this->refuseUnsendableStep($this->request, $customToolCalls, stepAdded: true);
-        $toolResults = $this->callToolsWithPending($this->request->tools(), $customToolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($this->request, $customToolCalls, $hasPendingToolCalls, $approvalRequests);
 
         $this->attachApprovalRequests($approvalRequests, $tempResponse, $toolCalls);
 
@@ -276,7 +276,7 @@ class Structured
      */
     protected function addStep(array $toolCalls, Response $tempResponse, array $toolResults = [], array $toolApprovalRequests = []): void
     {
-        $data = $this->httpResponse->json();
+        $data = $this->reply();
         $isStructuredStep = $this->determineIfStructuredStep($toolCalls, $toolResults);
 
         $this->responseBuilder->addStep(new Step(
@@ -289,7 +289,7 @@ class Structured
             additionalContent: $tempResponse->additionalContent,
             structured: $isStructuredStep ? ($tempResponse->structured ?? []) : [],
             toolCalls: $toolCalls,
-            providerToolCalls: $this->extractProviderToolCalls($data),
+            providerToolCalls: $this->extractProviderToolCalls($data, $this->replayContent()),
             toolResults: $toolResults,
             raw: $data,
             toolApprovalRequests: $toolApprovalRequests,
@@ -338,7 +338,7 @@ class Structured
 
     protected function buildTempResponse(): Response
     {
-        $data = $this->httpResponse->json();
+        $data = $this->reply();
 
         $baseResponse = new Response(
             steps: new Collection,
@@ -359,7 +359,7 @@ class Structured
                 model: data_get($data, 'model'),
                 rateLimits: $this->processRateLimits($this->httpResponse)
             ),
-            additionalContent: $this->extractAdditionalContent($data)
+            additionalContent: $this->extractAdditionalContent($data, replayContent: $this->replayContent())
         );
 
         return $this->strategy->mutateResponse($this->httpResponse, $baseResponse);

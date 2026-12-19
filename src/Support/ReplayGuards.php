@@ -32,14 +32,11 @@ use Prism\Prism\ValueObjects\ToolResult;
  * - `invalid_tool_call_id`: an id that is empty, or is not well-formed UTF-8.
  *   Such an id cannot be sent, or is read as another id once a decoder
  *   replaces what it cannot read.
- * - `duplicate_tool_call_id`: two calls of one turn sharing an id or a result
- *   id, or two results of one turn naming one call. Nothing on any wire can
- *   say which of two such calls a result answers.
- * - `unresolved_tool_result`: a result that does not answer exactly one call
- *   of the assistant turn it directly follows (only tool results between), or
- *   names a result id that call does not have. Results that open the request,
- *   before any assistant turn, answer calls a server already holds and are
- *   left to the provider, which refuses them where its wire cannot.
+ *
+ * Pairing is not checked here: calls that share an id are named and answered
+ * in message order, and a result is paired, or refused with
+ * `duplicate_tool_call_id` or `unresolved_tool_result`, by each provider's
+ * message map (ToolCallWireIds), as the shared wire-id rule says.
  *
  * Every refusal names no id, argument or content.
  */
@@ -74,40 +71,6 @@ class ReplayGuards
     ];
 
     /**
-     * @param  array<array-key, mixed>  $systemPrompts
-     *
-     * @throws PrismException `unknown_message_type`
-     */
-    public static function systemPrompts(array $systemPrompts): void
-    {
-        foreach ($systemPrompts as $prompt) {
-            if (! $prompt instanceof SystemMessage) {
-                throw PrismException::unknownMessageType(
-                    get_debug_type($prompt).' among the system prompts; only a system message may be passed there'
-                );
-            }
-        }
-    }
-
-    /**
-     * @param  array<array-key, mixed>  $messages
-     *
-     * @throws PrismException `reserved_message_attribute`, `invalid_tool_call_id`,
-     *                        `duplicate_tool_call_id`, `unresolved_tool_result`
-     */
-    public static function conversation(array $messages): void
-    {
-        foreach ($messages as $message) {
-            if ($message instanceof UserMessage) {
-                self::refuseReservedAttributes($message->additionalAttributes);
-            }
-        }
-
-        self::refuseInvalidIds($messages);
-        self::refuseUnpairedResults($messages);
-    }
-
-    /**
      * Unicode White_Space, spelled as codepoints so every port uses the same
      * set rather than its own trim().
      */
@@ -132,6 +95,39 @@ class ReplayGuards
      * reorder what a reader sees; and the line and paragraph separators.
      */
     public const ID_ANYWHERE = '\x{0000}-\x{001F}\x{007F}-\x{009F}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{2028}\x{2029}';
+
+    /**
+     * @param  array<array-key, mixed>  $systemPrompts
+     *
+     * @throws PrismException `unknown_message_type`
+     */
+    public static function systemPrompts(array $systemPrompts): void
+    {
+        foreach ($systemPrompts as $prompt) {
+            if (! $prompt instanceof SystemMessage) {
+                throw PrismException::unknownMessageType(
+                    get_debug_type($prompt).' among the system prompts; only a system message may be passed there'
+                );
+            }
+        }
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $messages
+     *
+     * @throws PrismException `reserved_message_attribute`, `invalid_tool_call_id`, `unresolved_tool_result`
+     */
+    public static function conversation(array $messages): void
+    {
+        foreach ($messages as $message) {
+            if ($message instanceof UserMessage) {
+                self::refuseReservedAttributes($message->additionalAttributes);
+            }
+        }
+
+        self::refuseInvalidIds($messages);
+        self::refuseResultsUnderOtherCallIds($messages);
+    }
 
     /**
      * Whether a value is an id that can be sent and paired: a non-empty string
@@ -212,7 +208,7 @@ class ReplayGuards
      *   without being it (`ID`, `CALL_ID`, `Type`);
      * - a `type` that is not one plain lower-case name, or is a variant of a
      *   structural type (`tooluse`, `tool-use`);
-     * - a stored `message` item with a `role` other than `assistant`.
+     * - a stored `message` item whose `role` is not `assistant`, or absent.
      *
      * @param  array<array-key, mixed>  $objects
      *
@@ -243,7 +239,7 @@ class ReplayGuards
                 throw PrismException::unreplayableStoredContent();
             }
 
-            if ($stored['type'] === 'message' && array_key_exists('role', $stored) && $stored['role'] !== 'assistant') {
+            if ($stored['type'] === 'message' && ($stored['role'] ?? null) !== 'assistant') {
                 throw PrismException::unreplayableStoredContent();
             }
         }
@@ -320,7 +316,10 @@ class ReplayGuards
             }
 
             foreach ($message->toolResults as $result) {
-                $answered[$anchor][$result->toolCallId] = true;
+                // An empty id is no id: such a result answers no call.
+                if ($result->toolCallId !== '') {
+                    $answered[$anchor][$result->toolCallId] = true;
+                }
             }
         }
 
@@ -359,9 +358,14 @@ class ReplayGuards
     }
 
     /**
-     * A step's tool calls, checked before any of them runs: the next request
-     * would refuse a step whose calls cannot be told apart, so none of its
-     * tools may run first and leave a result nothing can send.
+     * A step's tool calls as one model response gave them, checked before any
+     * of them runs: the next request would refuse a step with an id that
+     * cannot be sent, so none of its tools may run first and leave a result
+     * nothing can send. Two calls of one response under one id cannot say
+     * which result answers which, so the step is refused, whatever their
+     * names. A call is keyed by the id the model gave it: its call_id when it
+     * has one, else its id. Renaming a repeated id applies only to replaying
+     * stored history.
      *
      * @param  array<array-key, ToolCall>  $toolCalls
      *
@@ -369,10 +373,58 @@ class ReplayGuards
      */
     public static function step(array $toolCalls): void
     {
-        $step = [new AssistantMessage('', array_values($toolCalls))];
+        self::refuseInvalidIds([new AssistantMessage('', array_values($toolCalls))]);
 
-        self::refuseInvalidIds($step);
-        self::refuseUnpairedResults($step);
+        $seen = [];
+
+        foreach ($toolCalls as $call) {
+            $id = $call->resultId !== null && $call->resultId !== '' ? $call->resultId : $call->id;
+
+            if (isset($seen[$id])) {
+                throw PrismException::duplicateToolCallId();
+            }
+
+            $seen[$id] = true;
+        }
+    }
+
+    /**
+     * A result that names a call of the request under a call_id that call was
+     * never sent with answers nothing that was sent: refused with
+     * `unresolved_tool_result`, on every provider. A result naming no call
+     * of the request is not refused here.
+     *
+     * @param  array<array-key, mixed>  $messages
+     *
+     * @throws PrismException `unresolved_tool_result`
+     */
+    protected static function refuseResultsUnderOtherCallIds(array $messages): void
+    {
+        $callIds = [];
+
+        foreach ($messages as $message) {
+            if ($message instanceof AssistantMessage) {
+                foreach ($message->toolCalls as $call) {
+                    if ($call->id !== '' && $call->resultId !== null && $call->resultId !== '') {
+                        $callIds[$call->id][$call->resultId] = true;
+                    }
+                }
+            }
+        }
+
+        foreach ($messages as $message) {
+            if (! $message instanceof ToolResultMessage) {
+                continue;
+            }
+
+            foreach ($message->toolResults as $result) {
+                $callId = $result->toolCallResultId;
+
+                if ($callId !== null && $callId !== '' && isset($callIds[$result->toolCallId]) && ! isset($callIds[$result->toolCallId][$callId])) {
+                    throw PrismException::unresolvedToolResult();
+                }
+            }
+        }
     }
 
     /**
@@ -406,6 +458,10 @@ class ReplayGuards
     }
 
     /**
+     * Every call and result must be named by an id that can be sent. A
+     * Responses call (one with a call_id) is paired by its call_id, and an
+     * item id of "" is no item id; any other empty id is no id.
+     *
      * @param  array<array-key, mixed>  $messages
      *
      * @throws PrismException `invalid_tool_call_id`
@@ -415,15 +471,13 @@ class ReplayGuards
         foreach ($messages as $message) {
             if ($message instanceof AssistantMessage) {
                 foreach ($message->toolCalls as $call) {
-                    if (! self::isWellFormedId($call->id)
-                        || ($call->resultId !== null && ! self::isWellFormedId($call->resultId))) {
+                    if (! self::namesOne($call->id, $call->resultId)) {
                         throw PrismException::invalidToolCallId();
                     }
                 }
             } elseif ($message instanceof ToolResultMessage) {
                 foreach ($message->toolResults as $result) {
-                    if (! self::isWellFormedId($result->toolCallId)
-                        || ($result->toolCallResultId !== null && ! self::isWellFormedId($result->toolCallResultId))) {
+                    if (! self::namesOne($result->toolCallId, $result->toolCallResultId)) {
                         throw PrismException::invalidToolCallId();
                     }
                 }
@@ -432,91 +486,16 @@ class ReplayGuards
     }
 
     /**
-     * Pairing, turn by turn, the way every id-keyed wire pairs: a result
-     * answers a call of the assistant turn it directly follows.
-     *
-     * @param  array<array-key, mixed>  $messages
-     *
-     * @throws PrismException `duplicate_tool_call_id`, `unresolved_tool_result`
+     * Whether an id and an optional call_id name a call that can be sent: the
+     * call_id when it is given and not "", else the id, is well-formed, and
+     * each of them that is not "" is well-formed.
      */
-    protected static function refuseUnpairedResults(array $messages): void
+    protected static function namesOne(string $id, ?string $callId): bool
     {
-        /** @var array<string, ToolCall>|null $turn */
-        $turn = null;
-        $answered = [];
-        $sawAssistant = false;
-        $headIds = [];
-        $callIds = [];
+        $pairedBy = $callId !== null && $callId !== '' ? $callId : $id;
 
-        foreach ($messages as $message) {
-            if ($message instanceof AssistantMessage) {
-                $turn = [];
-                $resultIds = [];
-                $answered = [];
-                $sawAssistant = true;
-
-                foreach ($message->toolCalls as $call) {
-                    if (isset($turn[$call->id])) {
-                        throw PrismException::duplicateToolCallId();
-                    }
-
-                    $turn[$call->id] = $call;
-                    $callIds[$call->id] = true;
-
-                    if ($call->resultId !== null) {
-                        if (isset($resultIds[$call->resultId])) {
-                            throw PrismException::duplicateToolCallId();
-                        }
-
-                        $resultIds[$call->resultId] = true;
-                    }
-                }
-
-                continue;
-            }
-
-            if (! $message instanceof ToolResultMessage) {
-                $turn = null;
-
-                continue;
-            }
-
-            foreach ($message->toolResults as $result) {
-                if ($turn === null) {
-                    // Directly after something other than an assistant turn.
-                    if ($sawAssistant) {
-                        throw PrismException::unresolvedToolResult();
-                    }
-
-                    $headIds[] = $result->toolCallId;
-
-                    continue;
-                }
-
-                $call = $turn[$result->toolCallId] ?? null;
-
-                if (! $call instanceof ToolCall) {
-                    throw PrismException::unresolvedToolResult();
-                }
-
-                if ($result->toolCallResultId !== null && $result->toolCallResultId !== ($call->resultId ?? $call->id)) {
-                    throw PrismException::unresolvedToolResult();
-                }
-
-                if (isset($answered[$result->toolCallId])) {
-                    throw PrismException::duplicateToolCallId();
-                }
-
-                $answered[$result->toolCallId] = true;
-            }
-        }
-
-        // A result opening the request answers a call the server holds, never
-        // one this request carries after it.
-        foreach ($headIds as $id) {
-            if (isset($callIds[$id])) {
-                throw PrismException::unresolvedToolResult();
-            }
-        }
+        return self::isWellFormedId($pairedBy)
+            && ($id === '' || self::isWellFormedId($id))
+            && ($callId === null || $callId === '' || self::isWellFormedId($callId));
     }
 }

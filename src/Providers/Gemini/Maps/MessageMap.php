@@ -7,7 +7,8 @@ namespace Prism\Prism\Providers\Gemini\Maps;
 use Exception;
 use Illuminate\Support\Arr;
 use Prism\Prism\Contracts\Message;
-use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Support\StepResultOrder;
+use Prism\Prism\Support\ToolOutputMarks;
 use Prism\Prism\ValueObjects\Media\Audio;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
@@ -37,6 +38,7 @@ class MessageMap
      */
     public function __invoke(): array
     {
+        StepResultOrder::assertCounts($this->messages);
         $this->contents['contents'] = [];
 
         foreach ($this->messages as $message) {
@@ -60,18 +62,14 @@ class MessageMap
         };
     }
 
+    /**
+     * The API takes one system instruction with any number of parts: each
+     * system prompt is one part, in the order given.
+     */
     protected function mapSystemMessage(SystemMessage $message): void
     {
-        if (isset($this->contents['system_instruction'])) {
-            throw new PrismException('Gemini only supports one system instruction.');
-        }
-
-        $this->contents['system_instruction'] = [
-            'parts' => [
-                [
-                    'text' => $message->content,
-                ],
-            ],
+        $this->contents['system_instruction']['parts'][] = [
+            'text' => $message->content,
         ];
     }
 
@@ -84,7 +82,7 @@ class MessageMap
                     'name' => $toolResult->toolName,
                     'response' => [
                         'name' => $toolResult->toolName,
-                        'content' => json_encode($toolResult->result),
+                        'content' => ToolOutputMarks::encoded($toolResult->wireResult()),
                     ],
                 ],
             ];

@@ -7,6 +7,8 @@ namespace Prism\Prism\Providers\Ollama\Maps;
 use Exception;
 use Prism\Prism\Concerns\FiltersEmptyValues;
 use Prism\Prism\Contracts\Message;
+use Prism\Prism\Support\StepResultOrder;
+use Prism\Prism\Support\ToolOutputMarks;
 use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
@@ -33,6 +35,8 @@ class MessageMap
      */
     public function map(): array
     {
+        StepResultOrder::assertCounts($this->messages);
+
         array_map(
             $this->mapMessage(...),
             $this->messages
@@ -66,9 +70,9 @@ class MessageMap
             $this->mappedMessages[] = [
                 'role' => 'tool',
                 'tool_name' => $toolResult->toolName,
-                'content' => is_string($toolResult->result)
-                    ? $toolResult->result
-                    : (string) json_encode($toolResult->result),
+                'content' => is_string($toolResult->wireResult())
+                    ? $toolResult->wireResult()
+                    : ToolOutputMarks::encoded($toolResult->wireResult()),
             ];
         }
     }

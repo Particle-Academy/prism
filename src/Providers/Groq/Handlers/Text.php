@@ -16,6 +16,8 @@ use Prism\Prism\Providers\Groq\Maps\FinishReasonMap;
 use Prism\Prism\Providers\Groq\Maps\MessageMap;
 use Prism\Prism\Providers\Groq\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Groq\Maps\ToolMap;
+use Prism\Prism\Streaming\ToolCallId;
+use Prism\Prism\Support\ReceivedToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\Text\ResponseBuilder;
@@ -45,7 +47,7 @@ class Text
 
         $this->validateResponse($response);
 
-        $data = $response->json();
+        $data = ReceivedToolCallIds::fill($response, $response->json(), 'choices.0.message.tool_calls', 'groq');
 
         $finishReason = FinishReasonMap::map(data_get($data, 'choices.0.finish_reason', ''));
 
@@ -83,7 +85,7 @@ class Text
 
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($request, $toolCalls, $hasPendingToolCalls, $approvalRequests);
 
         $this->addStep($data, $request, $clientResponse, FinishReason::ToolCalls, $toolResults);
 
@@ -167,7 +169,7 @@ class Text
             }
 
             return new ToolCall(
-                id: data_get($toolCall, 'id'),
+                id: ToolCallId::resolve(data_get($toolCall, 'id'), 'groq'),
                 name: $name,
                 arguments: $arguments === '' ? '{}' : $arguments,
             );

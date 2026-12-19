@@ -5,14 +5,21 @@ declare(strict_types=1);
 use Prism\Prism\Concerns\CallsTools;
 use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\Streaming\Events\ToolResultEvent;
+use Prism\Prism\Text\Request;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\ToolCall;
 
 class TestToolCaller
 {
     use CallsTools {
-        callToolsAndYieldEvents as public;
         groupToolCallsByConcurrency as public;
+    }
+
+    public function callToolsAndYieldEvents(array $tools, array $toolCalls, string $messageId, array &$toolResults): Generator
+    {
+        $hasPendingToolCalls = false;
+
+        yield from $this->yieldToolEvents(new Request(model: 'test', tools: $tools), $toolCalls, $messageId, $toolResults, $hasPendingToolCalls, filterPending: false);
     }
 }
 
@@ -225,7 +232,7 @@ it('handles errors in concurrent tools while maintaining order', function (): vo
     expect($toolResults[0]->result)->toBe('Success: test1');
 
     expect($toolResults[1]->toolName)->toBe('error_tool');
-    expect($toolResults[1]->result)->toContain('not found');
+    expect($toolResults[1]->result)->toContain('is not one of the tools offered');
 
     expect($toolResults[2]->toolName)->toBe('another_success');
     expect($toolResults[2]->result)->toBe('Another success: test3');
@@ -236,7 +243,7 @@ it('handles errors in concurrent tools while maintaining order', function (): vo
 
     expect($events[1]->toolResult->toolName)->toBe('error_tool');
     expect($events[1]->success)->toBeFalse();
-    expect($events[1]->error)->toContain('not found');
+    expect($events[1]->error)->toContain('is not one of the tools offered');
 
     expect($events[2]->toolResult->toolName)->toBe('another_success');
     expect($events[2]->success)->toBeTrue();

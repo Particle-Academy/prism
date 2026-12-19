@@ -6,6 +6,7 @@ namespace Tests\Fixtures\ToolFailure;
 
 use Prism\Prism\Concerns\CallsTools;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Text\Request;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\ToolOutput;
@@ -17,7 +18,7 @@ class Caller
 
     public function stream(array $tools, array $calls, array &$results): array
     {
-        return iterator_to_array($this->callToolsAndYieldEvents($tools, $calls, 'message', $results));
+        return iterator_to_array($this->callToolsAndYieldEvents(new Request(model: 'test', tools: $tools), $calls, 'message', $results));
     }
 
     public static function tool(string $scenario): Tool

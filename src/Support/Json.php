@@ -40,6 +40,35 @@ class Json
     }
 
     /**
+     * A provider reply or stream event as a handler reads it: what
+     * `json_decode($json, true)` gives (a top-level object is an array, even
+     * an empty one), except that an empty object below the top level stays
+     * an object. Content Prism keeps for replay then goes back as it came:
+     * `{}` as `{}`, `[]` as `[]`.
+     *
+     * @throws \JsonException
+     */
+    public static function decodeReply(string $json): mixed
+    {
+        $decoded = self::decode($json, preservingContainerTypes: true);
+
+        return $decoded instanceof stdClass ? [] : $decoded;
+    }
+
+    /**
+     * A reply body, read as decodeReply() reads it; null when it is not JSON,
+     * as `Response::json()` gives it.
+     */
+    public static function replyBody(string $body): mixed
+    {
+        try {
+            return self::decodeReply($body);
+        } catch (\JsonException) {
+            return null;
+        }
+    }
+
+    /**
      * Every populated object becomes an array — which is what the rest of the
      * codebase has always been handed — and every EMPTY one stays an object.
      */

@@ -15,6 +15,8 @@ use Prism\Prism\Providers\Z\Concerns\MapsUsage;
 use Prism\Prism\Providers\Z\Maps\MessageMap;
 use Prism\Prism\Providers\Z\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Z\Maps\ToolMap;
+use Prism\Prism\Streaming\ToolCallId;
+use Prism\Prism\Support\ReceivedToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\Text\ResponseBuilder;
@@ -47,7 +49,7 @@ class Text
 
         $response = $this->sendRequest($request);
 
-        $data = $response->json();
+        $data = ReceivedToolCallIds::fill($response, $response->json(), 'choices.0.message.tool_calls', 'z');
 
         $finishReason = $this->mapFinishReason($data);
 
@@ -72,7 +74,7 @@ class Text
 
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($request, $toolCalls, $hasPendingToolCalls, $approvalRequests);
 
         // The step records the conversation as this request carried it; the
         // response builder appends the step's assistant message and results.
@@ -133,7 +135,7 @@ class Text
     protected function mapToolCalls(array $toolCalls): array
     {
         return array_map(fn (array $toolCall): ToolCall => new ToolCall(
-            id: data_get($toolCall, 'id'),
+            id: ToolCallId::resolve(data_get($toolCall, 'id'), 'z'),
             name: data_get($toolCall, 'function.name'),
             arguments: data_get($toolCall, 'function.arguments'),
         ), $toolCalls);

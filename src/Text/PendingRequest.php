@@ -20,6 +20,7 @@ use Prism\Prism\Concerns\HasProviderTools;
 use Prism\Prism\Concerns\HasReasoning;
 use Prism\Prism\Concerns\HasTelemetryMetadata;
 use Prism\Prism\Concerns\HasTools;
+use Prism\Prism\Concerns\ReportsDroppedCacheMarks;
 use Prism\Prism\Enums\TelemetryOperation;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Streaming\Adapters\BroadcastAdapter;
@@ -28,6 +29,7 @@ use Prism\Prism\Streaming\Adapters\SSEAdapter;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StreamEvent;
 use Prism\Prism\Support\CacheHints;
+use Prism\Prism\Support\ReplayableMessages;
 use Prism\Prism\Telemetry\Telemetry;
 use Prism\Prism\Telemetry\TelemetryContext;
 use Prism\Prism\Tool;
@@ -49,6 +51,7 @@ class PendingRequest
     use HasReasoning;
     use HasTelemetryMetadata;
     use HasTools;
+    use ReportsDroppedCacheMarks;
 
     /**
      * @deprecated Use `asText` instead.
@@ -70,7 +73,12 @@ class PendingRequest
         $context = Telemetry::start(TelemetryOperation::Text, $this->providerKey(), $request->model(), $request, $this->telemetryUserId, $this->telemetrySessionId);
 
         try {
-            $response = $this->provider->text($request);
+            // Every request the call sends reports what it dropped first.
+            $response = $request->whileSending(fn (): Response => $this->provider->text($request));
+            // The caller reads back its own messages, not the copies sent.
+            // A Response subclass that carries a replay copy is rebuilt as the
+            // base Response class.
+            $response = ReplayableMessages::restoreTextOriginals($response);
 
             Telemetry::completed($context, $response, $response->finishReason, $response->usage);
 
@@ -104,7 +112,9 @@ class PendingRequest
             $events = $context instanceof TelemetryContext
                 ? Telemetry::instrumentStream($context, $stream, $request)
                 : $stream;
-            while ($events->valid()) {
+            // The provider sends as the stream is advanced, so every advance
+            // runs as this call: each request reports what it dropped first.
+            while ($request->whileSending(fn (): bool => $events->valid())) {
                 $key = $events->key();
                 $event = $events->current();
                 if ($event instanceof ErrorEvent && $event->errorType === 'stream_read_failed') {
@@ -113,11 +123,11 @@ class PendingRequest
                 try {
                     $sent = yield $key => $event;
                 } catch (Throwable $consumerException) { // @phpstan-ignore catch.neverThrown (Generator::throw() injects at yield; covered by published compatibility tests.)
-                    $events->throw($consumerException);
+                    $request->whileSending(fn (): mixed => $events->throw($consumerException));
 
                     continue;
                 }
-                $events->send($sent);
+                $request->whileSending(fn (): mixed => $events->send($sent));
             }
         } catch (RequestException $e) {
             Telemetry::failed($context, $e);
@@ -202,6 +212,8 @@ class PendingRequest
             providerOptions: $this->providerOptions,
             providerTools: $this->providerTools,
             reasoningEnabled: $this->reasoningEnabled,
+            toolDispatchHook: $this->toolDispatchHook,
+            cacheMarksReport: $this->cacheMarksReport,
         );
     }
 }

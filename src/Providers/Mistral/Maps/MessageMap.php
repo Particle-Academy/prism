@@ -7,6 +7,9 @@ namespace Prism\Prism\Providers\Mistral\Maps;
 use Exception;
 use Prism\Prism\Concerns\FiltersEmptyValues;
 use Prism\Prism\Contracts\Message;
+use Prism\Prism\Support\StepResultOrder;
+use Prism\Prism\Support\ToolCallIds;
+use Prism\Prism\Support\ToolCallWireIds;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -30,10 +33,10 @@ class MessageMap
         protected array $messages,
         protected array $systemPrompts
     ) {
-        $this->messages = array_merge(
+        $this->messages = StepResultOrder::messages(array_merge(
             $this->systemPrompts,
             $this->messages
-        );
+        ));
     }
 
     /**
@@ -45,6 +48,9 @@ class MessageMap
             $this->mapMessage(...),
             $this->messages
         );
+
+        $this->mappedMessages = ToolCallWireIds::chat($this->mappedMessages, ToolCallWireIds::mistralWireId(...));
+        ToolCallIds::refuseDuplicatesInChat($this->mappedMessages);
 
         return $this->mappedMessages;
     }
@@ -71,9 +77,11 @@ class MessageMap
     protected function mapToolResultMessage(ToolResultMessage $message): void
     {
         foreach ($message->toolResults as $toolResult) {
+            ToolCallIds::assertSendable($toolResult->toolCallId);
+
             $this->mappedMessages[] = [
                 'role' => 'tool',
-                'content' => $toolResult->result,
+                'content' => $toolResult->wireResult(),
                 'tool_call_id' => $toolResult->toolCallId,
             ];
         }
@@ -94,6 +102,10 @@ class MessageMap
 
     protected function mapAssistantMessage(AssistantMessage $message): void
     {
+        foreach ($message->toolCalls as $toolCall) {
+            ToolCallIds::assertSendable($toolCall->id);
+        }
+
         $toolCalls = array_map(fn (ToolCall $toolCall): array => [
             'id' => $toolCall->id,
             'type' => 'function',

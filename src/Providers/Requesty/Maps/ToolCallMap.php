@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Providers\Requesty\Maps;
 
+use Prism\Prism\Streaming\ToolCallId;
 use Prism\Prism\ValueObjects\ToolCall;
 
 class ToolCallMap
@@ -15,7 +16,7 @@ class ToolCallMap
     public static function map(array $toolCalls): array
     {
         return array_map(fn (array $toolCall): ToolCall => new ToolCall(
-            id: $toolCall['id'],
+            id: ToolCallId::resolve($toolCall['id'] ?? null, 'requesty'),
             name: $toolCall['function']['name'],
             // The raw string, not a decode of it. ToolCall decodes for PHP
             // callers and separately for the wire, and only the second keeps

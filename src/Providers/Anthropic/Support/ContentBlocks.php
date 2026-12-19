@@ -201,7 +201,7 @@ class ContentBlocks
         $ids = [];
 
         foreach ($blocks as $block) {
-            if (str_ends_with((string) ($block['type'] ?? ''), '_tool_result') && isset($block['tool_use_id'])) {
+            if (is_string($block['type'] ?? null) && str_ends_with($block['type'], '_tool_result') && isset($block['tool_use_id'])) {
                 $ids[] = $block['tool_use_id'];
             }
         }
@@ -220,7 +220,8 @@ class ContentBlocks
      */
     protected static function normalizeForReplay(array $block): array
     {
-        if (! array_key_exists('input', $block)) {
+        // An empty object as it arrived is already what the API requires.
+        if (! array_key_exists('input', $block) || $block['input'] instanceof stdClass) {
             return $block;
         }
 

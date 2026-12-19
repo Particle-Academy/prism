@@ -6,6 +6,7 @@ namespace Prism\Prism\Exceptions;
 
 use Exception;
 use JsonSerializable;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\ValueObjects\StreamFailureUsage;
 use Prism\Prism\ValueObjects\ToolCall;
 use Throwable;
@@ -18,7 +19,51 @@ class PrismException extends Exception implements JsonSerializable
 
     public ?string $responseBody = null;
 
-    private ?string $stableCode = null;
+    private ?string $errorCode = null;
+
+    private ?string $toolName = null;
+
+    /**
+     * A stable, cross-language name for why the request was refused, shared
+     * with prism-ts and prism-py (e.g. `cache_breakpoint_conflict`). Null for
+     * an exception that has not been given one. The same value as code().
+     */
+    public function errorCode(): ?string
+    {
+        return $this->code();
+    }
+
+    /**
+     * The tool name a refusal is about, for logs only: chosen by the model
+     * or the application, so never part of the message.
+     */
+    public function toolName(): ?string
+    {
+        return $this->toolName;
+    }
+
+    public function withToolName(?string $name): static
+    {
+        $this->toolName = $name;
+
+        return $this;
+    }
+
+    public function withErrorCode(?string $code): static
+    {
+        $this->errorCode = $code;
+
+        return $this;
+    }
+
+    public static function coded(string $code, string $message): self
+    {
+        if ($code === PrismStoredContentRefused::CODE) {
+            return new PrismStoredContentRefused($message);
+        }
+
+        return (new self($message))->withErrorCode($code);
+    }
 
     public function streamFailureUsage(): ?StreamFailureUsage
     {
@@ -46,7 +91,11 @@ class PrismException extends Exception implements JsonSerializable
             }
         }
 
-        return [...$public, ...($this->streamFailureUsage instanceof StreamFailureUsage ? ['failure_usage' => $this->streamFailureUsage->toArray()] : [])];
+        return [
+            ...$public,
+            ...($this->streamFailureUsage instanceof StreamFailureUsage ? ['failure_usage' => $this->streamFailureUsage->toArray()] : []),
+            ...($this->errorCode !== null ? ['error_code' => $this->errorCode] : []),
+        ];
     }
 
     public static function promptOrMessages(): self
@@ -54,12 +103,15 @@ class PrismException extends Exception implements JsonSerializable
         return new self('You can only use `prompt` or `messages`');
     }
 
+    /**
+     * Fixed text: the name was chosen by the model, so it is kept for logs
+     * (toolName()) and never written into text a model can be sent.
+     */
     public static function toolNotFound(string $name, Throwable $previous): self
     {
-        return new self(
-            sprintf('Tool (%s) not found', $name),
-            previous: $previous
-        );
+        return (new self('The tool this call names is not one of the tools offered.', previous: $previous))
+            ->withErrorCode('tool_not_found')
+            ->withToolName($name);
     }
 
     public static function multipleToolsFound(string $name, Throwable $previous): self
@@ -78,12 +130,12 @@ class PrismException extends Exception implements JsonSerializable
         );
     }
 
+    /** Fixed text, as toolNotFound(): the name is kept in toolName(). */
     public static function malformedToolCallArguments(string $toolName, Throwable $previous): self
     {
-        return (new self(
-            sprintf('Tool call arguments for tool %s are not valid JSON', $toolName),
-            previous: $previous
-        ))->withErrorCode('malformed_tool_call_arguments');
+        return (new self('The arguments of this tool call are not valid JSON.', previous: $previous))
+            ->withErrorCode('malformed_tool_call_arguments')
+            ->withToolName($toolName);
     }
 
     /**
@@ -96,13 +148,10 @@ class PrismException extends Exception implements JsonSerializable
         return (new self(sprintf('Cannot send %s.', $what)))->withErrorCode('unknown_message_type');
     }
 
-    /** Names no id. */
+    /** Names no id. One text for the code on every path, shared with the ports. */
     public static function invalidToolCallId(): self
     {
-        return (new self(
-            'A tool call or tool result in this request has an id that is not a well-formed, '
-            .'non-empty string, so it could not be paired.'
-        ))->withErrorCode('invalid_tool_call_id');
+        return (new self(ToolCallIds::MESSAGE))->withErrorCode('invalid_tool_call_id');
     }
 
     /** Names no id, argument or content. */
@@ -133,12 +182,7 @@ class PrismException extends Exception implements JsonSerializable
 
     public static function unreplayableStoredContent(): self
     {
-        return (new self(
-            'Stored provider content in this request could be read as something other than what '
-            .'was checked (a key differing from another only in case or form, a type that is not '
-            .'one plain lower-case name, or a block or item that does not belong where it is), so '
-            .'it was not sent.'
-        ))->withErrorCode('unreplayable_stored_content');
+        return new PrismStoredContentRefused;
     }
 
     /**
@@ -150,17 +194,21 @@ class PrismException extends Exception implements JsonSerializable
      */
     public function code(): ?string
     {
-        return $this->stableCode;
+        return $this->errorCode;
     }
 
+    /** Fixed text, as toolNotFound(): the name is kept in toolName(). */
     public static function toolCallArgumentsNotAnObject(string $toolName): self
     {
-        return new self(sprintf('Tool call arguments for tool %s are not a JSON object', $toolName));
+        return (new self('The arguments of this tool call are not a JSON object.'))
+            ->withErrorCode('malformed_tool_call_arguments')
+            ->withToolName($toolName);
     }
 
     public static function toolCallArgumentsNotDeclared(string $toolName): self
     {
-        return new self(sprintf('Tool call arguments for tool %s cannot be used: they name a parameter the tool does not declare', $toolName));
+        return (new self('The arguments of this tool call cannot be used: they name a parameter the tool does not declare.'))
+            ->withToolName($toolName);
     }
 
     public static function toolApprovalExpired(string $toolName): self
@@ -229,12 +277,5 @@ class PrismException extends Exception implements JsonSerializable
             ucfirst($method),
             $provider,
         ));
-    }
-
-    protected function withErrorCode(string $code): static
-    {
-        $this->stableCode = $code;
-
-        return $this;
     }
 }

@@ -34,6 +34,7 @@ use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\ToolCallId;
+use Prism\Prism\Support\Json;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -52,6 +53,9 @@ class Stream
     use ValidatesResponses;
 
     protected OpenRouterStreamState $state;
+
+    /** The JSON of the event being handled. */
+    protected string $eventJson = '';
 
     public function __construct(protected PendingRequest $client)
     {
@@ -314,6 +318,8 @@ class Stream
         }
 
         try {
+            $this->eventJson = $line;
+
             return json_decode($line, true, flags: JSON_THROW_ON_ERROR);
         } catch (Throwable $e) {
             throw (new PrismStreamDecodeException('OpenRouter', $e))->withStreamFailureUsage($this->streamFailureUsage());
@@ -409,14 +415,30 @@ class Stream
     }
 
     /**
+     * The value at $path in the event being handled, decoded with its empty
+     * objects kept: content Prism stores to replay goes back as it came.
+     */
+    protected function replayedFromEvent(string $path): mixed
+    {
+        try {
+            return data_get(Json::decodeReply($this->eventJson), $path);
+        } catch (\JsonException) {
+            return null;
+        }
+    }
+
+    /**
      * @param  array<string, mixed>  $data
      */
     protected function captureReasoningDetails(array $data): void
     {
-        $details = data_get($data, 'choices.0.delta.reasoning_details', []);
+        // Stored as the event sent it, empty objects kept, to be replayed.
+        $replayed = $this->replayedFromEvent('choices.0.delta.reasoning_details');
+        $details = is_array($replayed) ? $replayed : data_get($data, 'choices.0.delta.reasoning_details', []);
 
         foreach ($details as $detail) {
-            $this->state->addReasoningDetail($detail);
+            // A whole entry that is an empty object stays an empty array, as before.
+            $this->state->addReasoningDetail(is_array($detail) ? $detail : []);
         }
     }
 
@@ -485,7 +507,7 @@ class Stream
 
         $toolResults = [];
         $hasPendingToolCalls = false;
-        yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
+        yield from $this->callToolsAndYieldEventsWithPending($request, $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls);
 
         if ($hasPendingToolCalls) {
             // Client-executed or approval-required tool calls: end the stream

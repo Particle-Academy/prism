@@ -3,6 +3,7 @@
 namespace Prism\Prism\Providers\OpenAI\Concerns;
 
 use Prism\Prism\Providers\OpenAI\Maps\ToolMap;
+use Prism\Prism\Support\ProviderTools;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\ProviderTool;
 
@@ -22,7 +23,7 @@ trait BuildsTools
         $providerTools = array_map(
             fn (ProviderTool $tool): array => [
                 'type' => $tool->type,
-                ...$tool->options,
+                ...ProviderTools::options($tool, ['type']),
             ],
             $request->providerTools()
         );

@@ -9,6 +9,9 @@ use Exception;
 use Prism\Prism\Concerns\FiltersEmptyValues;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Providers\Support\Payload;
+use Prism\Prism\Support\StepResultOrder;
+use Prism\Prism\Support\ToolCallIds;
+use Prism\Prism\Support\ToolCallWireIds;
 use Prism\Prism\ValueObjects\Media\Audio;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
@@ -35,10 +38,10 @@ class MessageMap
         protected array $messages,
         protected array $systemPrompts
     ) {
-        $this->messages = array_merge(
+        $this->messages = StepResultOrder::messages(array_merge(
             $this->systemPrompts,
             $this->messages
-        );
+        ));
     }
 
     /**
@@ -50,6 +53,9 @@ class MessageMap
             $this->mapMessage(...),
             $this->messages
         );
+
+        $this->mappedMessages = ToolCallWireIds::chat($this->mappedMessages);
+        ToolCallIds::refuseDuplicatesInChat($this->mappedMessages);
 
         return $this->mappedMessages;
     }
@@ -115,7 +121,7 @@ class MessageMap
                 return self::withoutEmptyValues([
                     'type' => 'tool_result',
                     'tool_call_id' => $toolResult->toolCallId,
-                    'content' => $toolResult->result,
+                    'content' => $toolResult->wireResult(),
                     'cache_control' => $isLastResult ? $cacheControl : null,
                 ]);
             }, $toolResults, array_keys($toolResults));
@@ -130,7 +136,7 @@ class MessageMap
                 $this->mappedMessages[] = [
                     'role' => 'tool',
                     'tool_call_id' => $toolResult->toolCallId,
-                    'content' => $toolResult->result,
+                    'content' => $toolResult->wireResult(),
                 ];
             }
         }

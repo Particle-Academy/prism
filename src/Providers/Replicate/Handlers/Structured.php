@@ -42,7 +42,7 @@ class Structured
         $payload = [
             'version' => $this->extractVersionFromModel($request->model()),
             'input' => array_merge(
-                ['prompt' => $prompt],
+                array_filter(['prompt' => $prompt, 'system_prompt' => MessageMap::systemPrompt($request->systemPrompts())], fn (?string $value): bool => $value !== null),
                 $this->buildInputParameters($request)
             ),
         ];

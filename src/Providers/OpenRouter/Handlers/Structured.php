@@ -22,6 +22,7 @@ use Prism\Prism\Providers\OpenRouter\ValueObjects\Billing;
 use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Structured\Step;
+use Prism\Prism\Support\ReceivedToolCallIds;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
@@ -84,7 +85,9 @@ class Structured
             ]))
         );
 
-        return $response->json() ?? [];
+        $this->replyBody = $response->body();
+
+        return ReceivedToolCallIds::fill($response, $response->json() ?? [], 'choices.0.message.tool_calls', 'openrouter');
     }
 
     /**
@@ -106,7 +109,7 @@ class Structured
 
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($request, $toolCalls, $hasPendingToolCalls, $approvalRequests);
 
         $request = $request->addMessage(new AssistantMessage(
             data_get($data, 'choices.0.message.content') ?? '',

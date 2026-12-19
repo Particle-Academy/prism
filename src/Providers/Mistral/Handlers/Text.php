@@ -18,6 +18,10 @@ use Prism\Prism\Providers\Mistral\Concerns\ValidatesResponse;
 use Prism\Prism\Providers\Mistral\Maps\MessageMap;
 use Prism\Prism\Providers\Mistral\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Mistral\Maps\ToolMap;
+use Prism\Prism\Providers\Support\PromptCacheOptions;
+use Prism\Prism\Streaming\EventID;
+use Prism\Prism\Streaming\ToolCallId;
+use Prism\Prism\Support\ReceivedToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response;
 use Prism\Prism\Text\ResponseBuilder;
@@ -53,7 +57,7 @@ class Text
 
         $this->validateResponse($response);
 
-        $data = $response->json();
+        $data = ReceivedToolCallIds::fill($response, $response->json(), 'choices.0.message.tool_calls', 'mistral', fallback: static fn (): string => substr(EventID::generate('mistral'), -9), format: '/\A[a-zA-Z0-9]{9}\z/D');
 
         return match ($this->mapFinishReason($data)) {
             FinishReason::ToolCalls => $this->handleToolCalls($data, $request, $response),
@@ -70,7 +74,7 @@ class Text
 
         $hasPendingToolCalls = false;
         $approvalRequests = [];
-        $toolResults = $this->callToolsWithPending($request->tools(), $toolCalls, $hasPendingToolCalls, $approvalRequests);
+        $toolResults = $this->callToolsWithPending($request, $toolCalls, $hasPendingToolCalls, $approvalRequests);
 
         $this->addStep($data, $request, $clientResponse, $toolResults);
 
@@ -147,6 +151,7 @@ class Text
                 'temperature' => $request->temperature(),
                 'top_p' => $request->topP(),
                 'reasoning_effort' => $request->providerOptions('reasoning_effort'),
+                'prompt_cache_key' => PromptCacheOptions::key($request->providerOptions('prompt_cache_key'), 'Mistral'),
                 'tools' => ToolMap::map($request->tools()),
                 'tool_choice' => ToolChoiceMap::map($request->toolChoice()),
             ]))
@@ -166,7 +171,11 @@ class Text
         }
 
         return array_map(fn ($toolCall): ToolCall => new ToolCall(
-            id: data_get($toolCall, 'id'),
+            id: ToolCallId::resolve(
+                data_get($toolCall, 'id'), 'mistral',
+                static fn (): string => substr(EventID::generate('mistral'), -9),
+                '/\A[a-zA-Z0-9]{9}\z/D',
+            ),
             name: data_get($toolCall, 'function.name'),
             arguments: data_get($toolCall, 'function.arguments'),
         ), $toolCalls);
