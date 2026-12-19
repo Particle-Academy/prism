@@ -50,6 +50,9 @@ use Throwable;
 
 class Stream
 {
+    /** Names no tool, id or argument. */
+    protected const PARTS_DISAGREE = 'The parts of a streamed tool call do not state the same arguments, so no tool was run.';
+
     use BuildsRequestBody;
     use CallsTools;
     use MapsFinishReason;
@@ -492,6 +495,7 @@ class Stream
             if ($index !== null) {
                 $call = $this->state->toolCalls()[$index];
                 $this->assertReceivedIds($item['call_id'] ?? null, $item['id'] ?? null, $index);
+                $this->assertSameCall($call, $item);
                 // The fallback is a local event identity, not a fabricated
                 // provider item reference. Replay only an id actually received.
                 $providerId = ToolCallId::remember($call['provider_id'] ?? null, $item['id'] ?? null);
@@ -518,6 +522,42 @@ class Stream
             } else {
                 $this->markToolCallComplete($item);
             }
+        }
+    }
+
+    /**
+     * The finished item is the call its earlier parts streamed, or no tool
+     * runs: its arguments must be there and be the streamed text, and its
+     * tool name must be the one the call was started under.
+     *
+     * @param  array<string, mixed>  $call
+     * @param  array<string, mixed>  $item
+     *
+     * @throws PrismException `malformed_tool_call_arguments`, `unreplayable_stored_content`
+     */
+    protected function assertSameCall(array $call, array $item): void
+    {
+        if (! is_string($item['arguments'] ?? null)) {
+            throw PrismException::coded('malformed_tool_call_arguments', self::PARTS_DISAGREE);
+        }
+
+        $this->assertSameArguments($call['arguments'] ?? '', $item['arguments']);
+
+        if (is_string($call['name'] ?? null) && $call['name'] !== '' && ($item['name'] ?? null) !== $call['name']) {
+            throw PrismException::unreplayableStoredContent();
+        }
+    }
+
+    /**
+     * Arguments that a later part of a streamed call states are the text its
+     * deltas streamed, byte for byte, when any were streamed.
+     *
+     * @throws PrismException `malformed_tool_call_arguments`
+     */
+    protected function assertSameArguments(mixed $streamed, mixed $stated): void
+    {
+        if (is_string($streamed) && $streamed !== '' && $stated !== $streamed) {
+            throw PrismException::coded('malformed_tool_call_arguments', self::PARTS_DISAGREE);
         }
     }
 
@@ -674,6 +714,9 @@ class Stream
                 );
             }
             $arguments = data_get($data, 'arguments', '');
+            if (array_key_exists('arguments', $data)) {
+                $this->assertSameArguments($call['arguments'] ?? '', $arguments);
+            }
             if ($arguments !== '') {
                 $this->state->updateToolCall($index, ['arguments' => $arguments]);
             }
