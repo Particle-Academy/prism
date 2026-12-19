@@ -628,3 +628,50 @@ it('refuses a restored Anthropic tool_use whose object input holds other argumen
     expect($sent)->toHaveCount(0);
     expect(storedPairingCode($e))->toBe('unreplayable_stored_content');
 });
+
+describe('stored tool_use ids', function (): void {
+    it('refuses a turn whose tool calls repeat an id, sending nothing', function (string $entry): void {
+        $sent = storedPairingTransport();
+
+        [$e] = storedPairingSend('anthropic', [
+            new UserMessage('Look it up.'),
+            new AssistantMessage('', [new ToolCall('toolu_1', 'lookup', ['q' => 'a']), new ToolCall('toolu_1', 'fetch', ['q' => 'b'])], ['content_blocks' => [
+                ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'lookup', 'input' => ['q' => 'a']],
+                ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'fetch', 'input' => ['q' => 'b']],
+            ]]),
+            new ToolResultMessage([new ToolResult('toolu_1', 'lookup', ['q' => 'a'], 'found'), new ToolResult('toolu_1', 'fetch', ['q' => 'b'], 'found')]),
+            new UserMessage('Thanks.'),
+        ], $entry);
+
+        expect($sent)->toHaveCount(0);
+        expect(storedPairingCode($e))->toBe('unreplayable_stored_content');
+    })->with(['text', 'stream', 'structured']);
+
+    it('refuses a tool_use whose id is not text, before or after a fallback block, sending nothing', function (string $entry, string $where, mixed $id): void {
+        $sent = storedPairingTransport();
+        $odd = ['type' => 'tool_use', 'id' => $id, 'name' => 'lookup', 'input' => ['q' => 'z']];
+        $fallback = ['type' => 'fallback', 'from' => ['model' => 'claude-opus-5-5'], 'to' => ['model' => 'claude-opus-5']];
+        $own = ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'lookup', 'input' => ['q' => 'a']];
+
+        [$e] = storedPairingSend('anthropic', storedPairingAnthropicHistory(
+            $where === 'before' ? [$odd, $fallback, $own] : [$fallback, $own, $odd]
+        ), $entry);
+
+        expect($sent)->toHaveCount(0);
+        expect(storedPairingCode($e))->toBe('unreplayable_stored_content');
+    })->with(['text', 'stream', 'structured'])->with(['before', 'after'])->with(['a list' => [['x']], 'a number' => 7, 'null' => null]);
+
+    it('still sends a turn whose declined tool_use before a fallback block has a text id', function (): void {
+        $sent = storedPairingTransport();
+
+        [$e] = storedPairingSend('anthropic', storedPairingAnthropicHistory([
+            ['type' => 'tool_use', 'id' => 'toolu_declined', 'name' => 'lookup', 'input' => ['q' => 'z']],
+            ['type' => 'fallback', 'from' => ['model' => 'claude-opus-5-5'], 'to' => ['model' => 'claude-opus-5']],
+            ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'lookup', 'input' => ['q' => 'a']],
+        ]));
+
+        expect(storedPairingCode($e))->not->toBe('unreplayable_stored_content');
+        expect($sent)->toHaveCount(1);
+    });
+});
+

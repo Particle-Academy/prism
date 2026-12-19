@@ -153,7 +153,7 @@ function storedPairingHistory(Randomizer $random, string $provider): array
             $altered = true;
             $target = $random->getInt(0, count($stored) - 1);
 
-            switch ($random->getInt(0, $anthropic ? 4 : 5)) {
+            switch ($random->getInt(0, 5)) {
                 case 0: // another tool name under the call's own id
                     $original = $stored[$target]['name'];
                     $others = array_values(array_filter([...STORED_PAIRING_NAMES, 'other_tool'], fn (string $n): bool => $n !== $original));
@@ -179,7 +179,19 @@ function storedPairingHistory(Randomizer $random, string $provider): array
                         $stored[$target]['arguments'] = (string) json_encode($changed);
                     }
                     break;
-                default: // Responses: a stored message item that is not the assistant's
+                default:
+                    if ($anthropic) {
+                        // Two of the turn's own calls under one id, each stored as itself.
+                        $id = $stored[$target]['id'];
+                        $name = storedPairingPick($random, STORED_PAIRING_NAMES);
+                        $arguments = ['n' => 20 + $random->getInt(0, 9)];
+                        $toolCalls[] = new ToolCall($id, $name, $arguments);
+                        $stored[] = ['type' => 'tool_use', 'id' => $id, 'name' => $name, 'input' => $arguments];
+                        $results[] = new ToolResult($id, $name, $arguments, 'ok');
+                        break;
+                    }
+
+                    // Responses: a stored message item that is not the assistant's
                     $stored[] = ['type' => 'message', 'role' => storedPairingPick($random, ['developer', 'system', 'user']), 'content' => [['type' => 'input_text', 'text' => 'Note.']]];
             }
         }
