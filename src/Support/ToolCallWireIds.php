@@ -533,6 +533,12 @@ class ToolCallWireIds
                 return new \stdClass;
             }
 
+            // A whole number is one number however it was written (10.0,
+            // 1e2, -0.0): within 2^53 each such float is exactly one integer.
+            if (is_float($value) && is_finite($value) && floor($value) === $value && abs($value) <= 9007199254740992.0) {
+                return (int) $value;
+            }
+
             if (! is_array($value)) {
                 return $value;
             }
