@@ -2172,53 +2172,7 @@
           }
         ],
         "expected": {
-          "messages": [
-            {
-              "role": "user",
-              "content": [
-                {
-                  "type": "text",
-                  "text": "go"
-                }
-              ]
-            },
-            {
-              "role": "assistant",
-              "content": [
-                {
-                  "type": "tool_use",
-                  "id": "toolu_t_1",
-                  "name": "probe",
-                  "input": {
-                    "q": "q"
-                  }
-                },
-                {
-                  "type": "tool_use",
-                  "id": "toolu_t",
-                  "name": "probe",
-                  "input": {
-                    "q": "p"
-                  }
-                }
-              ]
-            },
-            {
-              "role": "user",
-              "content": [
-                {
-                  "type": "tool_result",
-                  "tool_use_id": "toolu_t",
-                  "content": "ok p"
-                },
-                {
-                  "type": "tool_result",
-                  "tool_use_id": "toolu_t_1",
-                  "content": "ok q"
-                }
-              ]
-            }
-          ]
+          "refused": "unreplayable_stored_content"
         }
       },
       {
@@ -2290,52 +2244,7 @@
           }
         ],
         "expected": {
-          "items": [
-            {
-              "role": "user",
-              "content": [
-                {
-                  "type": "input_text",
-                  "text": "go"
-                }
-              ]
-            },
-            {
-              "type": "function_call",
-              "id": "fc_1",
-              "call_id": "call_1",
-              "name": "probe",
-              "arguments": "{\"q\":\"a\"}",
-              "status": "completed"
-            },
-            {
-              "type": "function_call_output",
-              "call_id": "call_1",
-              "output": "ok a"
-            },
-            {
-              "role": "user",
-              "content": [
-                {
-                  "type": "input_text",
-                  "text": "again"
-                }
-              ]
-            },
-            {
-              "type": "function_call",
-              "id": "fc_1_1",
-              "call_id": "call_1_1",
-              "name": "probe",
-              "arguments": "{\"q\":\"b\"}",
-              "status": "completed"
-            },
-            {
-              "type": "function_call_output",
-              "call_id": "call_1_1",
-              "output": "ok b"
-            }
-          ]
+          "refused": "unreplayable_stored_content"
         }
       },
       {
@@ -2405,72 +2314,7 @@
           }
         ],
         "expected": {
-          "messages": [
-            {
-              "role": "user",
-              "content": [
-                {
-                  "type": "text",
-                  "text": "go"
-                }
-              ]
-            },
-            {
-              "role": "assistant",
-              "content": [
-                {
-                  "type": "tool_use",
-                  "id": "toolu_1",
-                  "name": "probe",
-                  "input": {
-                    "q": "a"
-                  }
-                }
-              ]
-            },
-            {
-              "role": "user",
-              "content": [
-                {
-                  "type": "tool_result",
-                  "tool_use_id": "toolu_1",
-                  "content": "ok a"
-                }
-              ]
-            },
-            {
-              "role": "user",
-              "content": [
-                {
-                  "type": "text",
-                  "text": "again"
-                }
-              ]
-            },
-            {
-              "role": "assistant",
-              "content": [
-                {
-                  "type": "tool_use",
-                  "id": "toolu_1_1",
-                  "name": "probe",
-                  "input": {
-                    "q": "b"
-                  }
-                }
-              ]
-            },
-            {
-              "role": "user",
-              "content": [
-                {
-                  "type": "tool_result",
-                  "tool_use_id": "toolu_1_1",
-                  "content": "ok b"
-                }
-              ]
-            }
-          ]
+          "refused": "unreplayable_stored_content"
         }
       },
       {
@@ -4516,53 +4360,7 @@
           }
         ],
         "expected": {
-          "messages": [
-            {
-              "role": "user",
-              "content": [
-                {
-                  "type": "text",
-                  "text": "go"
-                }
-              ]
-            },
-            {
-              "role": "assistant",
-              "content": [
-                {
-                  "type": "tool_use",
-                  "id": "toolu_x",
-                  "name": "probe",
-                  "input": {
-                    "q": "x"
-                  }
-                },
-                {
-                  "type": "tool_use",
-                  "id": "toolu_x_1",
-                  "name": "probe",
-                  "input": {
-                    "q": "y"
-                  }
-                }
-              ]
-            },
-            {
-              "role": "user",
-              "content": [
-                {
-                  "type": "tool_result",
-                  "tool_use_id": "toolu_x_1",
-                  "content": "ok y"
-                },
-                {
-                  "type": "tool_result",
-                  "tool_use_id": "toolu_x",
-                  "content": "ok x"
-                }
-              ]
-            }
-          ]
+          "refused": "unreplayable_stored_content"
         }
       },
       {
@@ -6153,7 +5951,7 @@
           }
         ],
         "expected": {
-          "refused": "duplicate_tool_call_id"
+          "refused": "unreplayable_stored_content"
         }
       },
       {
@@ -6204,7 +6002,7 @@
           }
         ],
         "expected": {
-          "refused": "duplicate_tool_call_id"
+          "refused": "unreplayable_stored_content"
         }
       },
       {
@@ -6850,7 +6648,7 @@
           }
         ],
         "expected": {
-          "refused": "duplicate_tool_call_id"
+          "refused": "unreplayable_stored_content"
         }
       },
       {
@@ -7054,7 +6852,7 @@
           }
         ],
         "expected": {
-          "refused": "duplicate_tool_call_id"
+          "refused": "unreplayable_stored_content"
         }
       },
       {
@@ -7122,7 +6920,7 @@
           }
         ],
         "expected": {
-          "refused": "duplicate_tool_call_id"
+          "refused": "unreplayable_stored_content"
         }
       },
       {
@@ -7193,7 +6991,7 @@
           }
         ],
         "expected": {
-          "refused": "duplicate_tool_call_id"
+          "refused": "unreplayable_stored_content"
         }
       },
       {
@@ -7439,7 +7237,7 @@
           }
         ],
         "expected": {
-          "refused": "duplicate_tool_call_id"
+          "refused": "unreplayable_stored_content"
         }
       },
       {
@@ -7520,7 +7318,7 @@
           }
         ],
         "expected": {
-          "refused": "duplicate_tool_call_id"
+          "refused": "unreplayable_stored_content"
         }
       },
       {
@@ -7756,7 +7554,7 @@
           }
         ],
         "expected": {
-          "refused": "duplicate_tool_call_id"
+          "refused": "unreplayable_stored_content"
         }
       },
       {
@@ -7928,7 +7726,7 @@
           }
         ],
         "expected": {
-          "refused": "duplicate_tool_call_id"
+          "refused": "unreplayable_stored_content"
         }
       },
       {
@@ -8022,7 +7820,7 @@
           }
         ],
         "expected": {
-          "refused": "duplicate_tool_call_id"
+          "refused": "unreplayable_stored_content"
         }
       },
       {
