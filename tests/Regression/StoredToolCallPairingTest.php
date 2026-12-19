@@ -674,4 +674,3 @@ describe('stored tool_use ids', function (): void {
         expect($sent)->toHaveCount(1);
     });
 });
-
