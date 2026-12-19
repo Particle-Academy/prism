@@ -1074,6 +1074,31 @@ class MessageMap
     }
 
     /**
+     * Whether a stored provider tool input is an object: a map (an empty
+     * array included, as an empty object is held), an object, or text
+     * holding one. Empty text and null mean none was stored, and the text
+     * `[]` is how an empty input was once written.
+     */
+    protected static function isObjectInput(mixed $input): bool
+    {
+        if ($input === null || $input === '' || is_object($input)) {
+            return true;
+        }
+
+        if (is_array($input)) {
+            return $input === [] || ! array_is_list($input);
+        }
+
+        if (! is_string($input)) {
+            return false;
+        }
+
+        $text = trim($input, " \t\n\r");
+
+        return $text === '[]' || str_starts_with($text, '{');
+    }
+
+    /**
      * A stored provider tool entry as the block it records: an array as
      * stored, or a ProviderToolCall's data. Null for anything else.
      *
@@ -1173,6 +1198,13 @@ class MessageMap
                 ReplayGuards::refuseAmbiguousStoredContent([$toolCall]);
 
                 if (! in_array($toolCall['type'], ContentBlocks::SERVER_TOOL_USE_TYPES, true)) {
+                    throw PrismException::unreplayableStoredContent();
+                }
+
+                // Sent as it was received or not at all: a tool name that is
+                // not text, or an input that is not an object, has no block.
+                if (! is_string($toolCall['name'] ?? null) || $toolCall['name'] === ''
+                    || (array_key_exists('input', $toolCall) && ! self::isObjectInput($toolCall['input']))) {
                     throw PrismException::unreplayableStoredContent();
                 }
 
