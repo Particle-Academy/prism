@@ -258,6 +258,15 @@ class MessageMap
                 continue;
             }
 
+            // An id that cannot be paired is refused wherever the block sits,
+            // including before a fallback block that replay drops it with.
+            foreach ($blocks as $block) {
+                if (is_array($block) && in_array($block['type'] ?? null, ['tool_use', 'server_tool_use', 'mcp_tool_use'], true)
+                    && array_key_exists('id', $block) && ! ReplayGuards::isWellFormedId($block['id'])) {
+                    throw PrismException::invalidToolCallId();
+                }
+            }
+
             // Only what replay sends is paired: read as forReplay() keeps it.
             $kept = array_filter($blocks, is_array(...)) === $blocks ? ContentBlocks::forReplay($blocks) : $blocks;
 
@@ -1337,6 +1346,16 @@ class MessageMap
                     $taken[$call] = true;
                     $held[$at] = $call;
                     $holding[$from] = true;
+
+                    // A held block goes out with its call's own input, never
+                    // the stored one: what was compared is what is sent.
+                    if (! $calls[$call]->hadMalformedArguments()) {
+                        $own = $calls[$call]->argumentsAsObject();
+
+                        if (json_encode($kept[$at]['input'] ?? null) !== json_encode($own)) {
+                            $kept[$at]['input'] = $own;
+                        }
+                    }
                 }
             }
         }

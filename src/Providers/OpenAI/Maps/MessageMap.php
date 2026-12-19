@@ -736,10 +736,6 @@ class MessageMap
                     }
 
                     $text = $item['arguments'] ?? '';
-                    $call = collect($toolCalls)->first(fn (ToolCall $toolCall): bool => $toolCall->arguments === $text)
-                        ?? new ToolCall('', '', $text);
-
-                    $item['arguments'] = $call->replayableArgumentsText();
 
                     // The call this item records, by call_id and arguments;
                     // arguments that cannot be read, only by the provider's
@@ -747,6 +743,10 @@ class MessageMap
                     $held = is_string($item['call_id'] ?? null)
                         ? ToolCallWireIds::storedCallOf($toolCalls, $taken, $item['call_id'], $text, self::callIdOf(...), is_string($item['name'] ?? null) ? $item['name'] : null)
                         : null;
+
+                    // A held item goes out with its call's own arguments, never
+                    // the stored text: what was compared is what is sent.
+                    $item['arguments'] = ($held !== null ? $toolCalls[$held] : new ToolCall('', '', $text))->replayableArgumentsText();
 
                     // Arguments that cannot be read, on an item that records
                     // no call, have nothing to send in their place: refused,

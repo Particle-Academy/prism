@@ -208,7 +208,7 @@ class ReplayGuards
      *   without being it (`ID`, `CALL_ID`, `Type`);
      * - a `type` that is not one plain lower-case name, or is a variant of a
      *   structural type (`tooluse`, `tool-use`);
-     * - a stored `message` item with a `role` other than `assistant`.
+     * - a stored `message` item whose `role` is not `assistant`, or absent.
      *
      * @param  array<array-key, mixed>  $objects
      *
@@ -239,7 +239,7 @@ class ReplayGuards
                 throw PrismException::unreplayableStoredContent();
             }
 
-            if ($stored['type'] === 'message' && array_key_exists('role', $stored) && $stored['role'] !== 'assistant') {
+            if ($stored['type'] === 'message' && ($stored['role'] ?? null) !== 'assistant') {
                 throw PrismException::unreplayableStoredContent();
             }
         }

@@ -40,6 +40,10 @@ class PrismException extends Exception implements JsonSerializable
 
     public static function coded(string $code, string $message): self
     {
+        if ($code === PrismStoredContentRefused::CODE) {
+            return new PrismStoredContentRefused($message);
+        }
+
         return (new self($message))->withErrorCode($code);
     }
 
@@ -157,12 +161,7 @@ class PrismException extends Exception implements JsonSerializable
 
     public static function unreplayableStoredContent(): self
     {
-        return (new self(
-            'Stored provider content in this request could be read as something other than what '
-            .'was checked (a key differing from another only in case or form, a type that is not '
-            .'one plain lower-case name, or a block or item that does not belong where it is), so '
-            .'it was not sent.'
-        ))->withErrorCode('unreplayable_stored_content');
+        return new PrismStoredContentRefused;
     }
 
     /**
