@@ -29,6 +29,9 @@ use Prism\Prism\ValueObjects\ToolResult;
 
 class MessageMap
 {
+    /** A stored block's position, carried through replay; no stored key can be it. */
+    protected const REPLAY_SOURCE = "\0replay_source";
+
     use FiltersEmptyValues;
     use NormalizesCacheControl;
 
@@ -369,8 +372,22 @@ class MessageMap
      */
     protected static function pairedContentBlocks(AssistantMessage $message, array $contentBlocks): array
     {
+        // One id, one call: a turn whose calls share an id cannot say which
+        // of them a stored block is.
+        $ids = array_map(fn (ToolCall $toolCall): string => $toolCall->id, $message->toolCalls);
+
+        if (count($ids) !== count(array_unique($ids))) {
+            throw new PrismStoredContentRefused;
+        }
+
+        $contentBlocks = array_values($contentBlocks);
+
         foreach ($contentBlocks as $key => $block) {
-            if (! is_array($block) || ! is_string($block['type'] ?? null)) {
+            if (! is_array($block) || ! is_string($block['type'] ?? null) || array_key_exists(self::REPLAY_SOURCE, $block)) {
+                throw new PrismStoredContentRefused;
+            }
+
+            if ($block['type'] === 'tool_use' && ! is_string($block['id'] ?? null)) {
                 throw new PrismStoredContentRefused;
             }
 
@@ -380,15 +397,19 @@ class MessageMap
             }
         }
 
+        // Each block carries its position through replay, so a paired call's
+        // input is written back to the very block it was compared with.
         /** @var array<int, array<string, mixed>> $contentBlocks */
-        $content = ContentBlocks::forReplay($contentBlocks);
+        $content = ContentBlocks::forReplay(array_map(
+            fn (array $block, int $key): array => [...$block, self::REPLAY_SOURCE => $key],
+            $contentBlocks,
+            array_keys($contentBlocks),
+        ));
 
         $unclaimed = array_map(
             fn (ToolCall $toolCall): array => [$toolCall, ReplayGuards::canonical(ReplayGuards::callArguments($toolCall))],
             $message->toolCalls,
         );
-
-        $inputs = [];
 
         foreach ($content as $block) {
             $type = $block['type'] ?? null;
@@ -425,18 +446,11 @@ class MessageMap
 
             // What was compared is what is sent: the call's own arguments.
             // Held as a map, the form replay reads a stored input in.
-            $inputs[$unclaimed[$held][0]->id] = ReplayGuards::asArray(ReplayGuards::callArguments($unclaimed[$held][0]));
+            $contentBlocks[$block[self::REPLAY_SOURCE]]['input'] = ReplayGuards::asArray(ReplayGuards::callArguments($unclaimed[$held][0]));
             unset($unclaimed[$held]);
         }
 
-        // By id: a block of the same id that replay drops is not sent anyway.
-        foreach ($contentBlocks as $key => $block) {
-            if ($block['type'] === 'tool_use' && isset($inputs[$block['id'] ?? null])) {
-                $contentBlocks[$key]['input'] = $inputs[$block['id']];
-            }
-        }
-
-        return array_values($contentBlocks);
+        return $contentBlocks;
     }
 
     /**
