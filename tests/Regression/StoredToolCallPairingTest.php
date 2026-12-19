@@ -628,4 +628,3 @@ it('refuses a restored Anthropic tool_use whose object input holds other argumen
     expect($sent)->toHaveCount(0);
     expect(storedPairingCode($e))->toBe('unreplayable_stored_content');
 });
-
