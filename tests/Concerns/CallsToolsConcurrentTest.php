@@ -232,7 +232,7 @@ it('handles errors in concurrent tools while maintaining order', function (): vo
     expect($toolResults[0]->result)->toBe('Success: test1');
 
     expect($toolResults[1]->toolName)->toBe('error_tool');
-    expect($toolResults[1]->result)->toContain('not found');
+    expect($toolResults[1]->result)->toContain('is not one of the tools offered');
 
     expect($toolResults[2]->toolName)->toBe('another_success');
     expect($toolResults[2]->result)->toBe('Another success: test3');
@@ -243,7 +243,7 @@ it('handles errors in concurrent tools while maintaining order', function (): vo
 
     expect($events[1]->toolResult->toolName)->toBe('error_tool');
     expect($events[1]->success)->toBeFalse();
-    expect($events[1]->error)->toContain('not found');
+    expect($events[1]->error)->toContain('is not one of the tools offered');
 
     expect($events[2]->toolResult->toolName)->toBe('another_success');
     expect($events[2]->success)->toBeTrue();

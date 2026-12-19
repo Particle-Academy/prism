@@ -133,8 +133,8 @@ it('yields failed ToolResultEvent when tool is not found', function (): void {
     expect($events)->toHaveCount(1)
         ->and($events[0])->toBeInstanceOf(ToolResultEvent::class)
         ->and($events[0]->success)->toBeFalse()
-        ->and($events[0]->error)->toContain('not found')
-        ->and($events[0]->toolResult->result)->toContain('not found')
+        ->and($events[0]->error)->toContain('is not one of the tools offered')
+        ->and($events[0]->toolResult->result)->toContain('is not one of the tools offered')
         ->and($toolResults)->toHaveCount(1);
 });
 
@@ -175,9 +175,9 @@ it('continues processing other tool calls when one fails', function (): void {
     $results = $handler->execute([$tool], $toolCalls);
 
     expect($results)->toHaveCount(3)
-        ->and($results[0]->result)->toContain('not found')
+        ->and($results[0]->result)->toContain('is not one of the tools offered')
         ->and($results[1]->result)->toBe('success')
-        ->and($results[2]->result)->toContain('not found');
+        ->and($results[2]->result)->toContain('is not one of the tools offered');
 });
 
 it('throws non-PrismException errors', function (): void {
