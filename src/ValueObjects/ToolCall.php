@@ -331,7 +331,7 @@ class ToolCall implements Arrayable
         }
 
         $decoded = is_string($this->arguments)
-            ? $this->decodeArguments(preservingContainerTypes: true)
+            ? $this->decodeArgumentsAsObjects()
             : $this->arguments();
 
         if ($decoded instanceof stdClass) {
@@ -475,6 +475,30 @@ class ToolCall implements Arrayable
                     self::escapeControlCharactersInStrings($this->arguments),
                     $preservingContainerTypes
                 );
+            } catch (JsonException $e) {
+                throw PrismException::malformedToolCallArguments($this->name, $e);
+            }
+        }
+    }
+
+    /**
+     * The text decoded with every object kept an object, so that an empty
+     * one and one whose keys are numbers go back as objects. Only called on
+     * arguments already found usable.
+     *
+     * @throws PrismException
+     */
+    protected function decodeArgumentsAsObjects(): mixed
+    {
+        if (! is_string($this->arguments) || $this->arguments === '') {
+            return new stdClass;
+        }
+
+        try {
+            return json_decode($this->arguments, false, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            try {
+                return json_decode(self::escapeControlCharactersInStrings($this->arguments), false, 512, JSON_THROW_ON_ERROR);
             } catch (JsonException $e) {
                 throw PrismException::malformedToolCallArguments($this->name, $e);
             }

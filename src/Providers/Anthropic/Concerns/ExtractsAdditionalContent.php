@@ -120,17 +120,56 @@ trait ExtractsAdditionalContent
     protected function extractToolCalls(array $data): array
     {
         $toolCalls = [];
+        $content = data_get($this->withReplaySafeContent($data), 'content') ?? [];
+        $serving = ContentBlocks::servingBlocks($content);
+        $written = $this->writtenToolInputs(count($content), count($serving));
 
-        foreach (ContentBlocks::servingBlocks(data_get($this->withReplaySafeContent($data), 'content') ?? []) as $content) {
-            if (data_get($content, 'type') === 'tool_use') {
+        foreach ($serving as $position => $block) {
+            if (data_get($block, 'type') === 'tool_use') {
                 $toolCalls[] = new ToolCall(
-                    id: ToolCallId::resolve(data_get($content, 'id'), 'anthropic', null, '/\A[a-zA-Z0-9_-]+\z/D'),
-                    name: data_get($content, 'name'),
-                    arguments: data_get($content, 'input')
+                    id: ToolCallId::resolve(data_get($block, 'id'), 'anthropic', null, '/\A[a-zA-Z0-9_-]+\z/D'),
+                    name: data_get($block, 'name'),
+                    arguments: $written[$position] ?? data_get($block, 'input')
                 );
             }
         }
 
         return $toolCalls;
+    }
+
+    /**
+     * The input of each serving tool_use block as JSON text read from the
+     * reply body with every object kept an object, by serving position: an
+     * empty object, or one whose keys are numbers, decoded to arrays would
+     * go back as a list. Empty when the body cannot be read that way.
+     *
+     * @return array<int, string>
+     */
+    protected function writtenToolInputs(int $blocks, int $serving): array
+    {
+        if (! isset($this->httpResponse)) {
+            return [];
+        }
+
+        $body = json_decode($this->httpResponse->body(), false, 512);
+        $raw = $body instanceof \stdClass && is_array($body->content ?? null) ? array_values($body->content) : null;
+
+        if ($raw === null || count($raw) !== $blocks) {
+            return [];
+        }
+
+        $written = [];
+
+        foreach (array_slice($raw, $blocks - $serving) as $position => $block) {
+            if ($block instanceof \stdClass && ($block->type ?? null) === 'tool_use' && ($block->input ?? null) instanceof \stdClass) {
+                $text = json_encode($block->input, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+
+                if (is_string($text)) {
+                    $written[$position] = $text;
+                }
+            }
+        }
+
+        return $written;
     }
 }

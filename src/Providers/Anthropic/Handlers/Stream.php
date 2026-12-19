@@ -261,8 +261,10 @@ class Stream
      */
     protected function normalizeToolInput(mixed $input): string|array
     {
+        // The streamed text as written: a decode to arrays would turn an
+        // empty object, or one whose keys are numbers, into a list.
         if (is_string($input) && $input !== '') {
-            return ToolCall::fromStreamedArguments($input);
+            return $input;
         }
 
         return $input === '' || $input === null ? [] : ToolCall::storableArguments($input);
