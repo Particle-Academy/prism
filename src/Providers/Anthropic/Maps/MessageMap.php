@@ -1621,6 +1621,11 @@ class MessageMap
         }
 
         if (isset($message->additionalContent['thinking']) && isset($message->additionalContent['thinking_signature'])) {
+            // Replayed as a block built from them, so only two texts.
+            if (! is_string($message->additionalContent['thinking']) || ! is_string($message->additionalContent['thinking_signature'])) {
+                throw PrismException::unreplayableStoredContent();
+            }
+
             return [[
                 'type' => 'thinking',
                 'thinking' => $message->additionalContent['thinking'],
