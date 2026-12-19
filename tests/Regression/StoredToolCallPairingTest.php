@@ -691,4 +691,3 @@ it('refuses a Responses turn whose tool calls repeat a call_id, sending nothing'
     expect($sent)->toHaveCount(0);
     expect(storedPairingCode($e))->toBe('unreplayable_stored_content');
 })->with(['text', 'stream', 'structured']);
-

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Contracts\Message;
+use Prism\Prism\Exceptions\PrismStoredContentRefused;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
 use Prism\Prism\Schema\ObjectSchema;
@@ -295,12 +296,20 @@ it('runs no gated call of an OpenAI Responses step whose two calls share one id 
         ->withPrompt('Weather in Paris and Rome')->asText();
 
     $step = $response->steps->last();
+    $refused = null;
 
-    Prism::text()->using('openai', 'test-model')->withTools([g392Tool($ran)])->withMaxSteps(3)
-        ->withMessages([...$response->messages, g392Decisions($step->toolApprovalRequests, $decisions)])
-        ->asText();
+    // The stored turn cannot say which of the two calls its items are, so it
+    // is not sent again either.
+    try {
+        Prism::text()->using('openai', 'test-model')->withTools([g392Tool($ran)])->withMaxSteps(3)
+            ->withMessages([...$response->messages, g392Decisions($step->toolApprovalRequests, $decisions)])
+            ->asText();
+    } catch (PrismStoredContentRefused $e) {
+        $refused = $e;
+    }
 
-    expect($ran)->toBe([]);
+    expect($ran)->toBe([])
+        ->and($refused?->code())->toBe('unreplayable_stored_content');
 })->with('g392 mixed decisions');
 
 /*
