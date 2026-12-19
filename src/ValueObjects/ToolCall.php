@@ -120,9 +120,10 @@ class ToolCall implements Arrayable
      * `[]` for a `{}` the model sent, or fixing the wire would break the very
      * tools the wire exists to call.
      *
-     * An empty string, `0`, `null`, `[]` and `{}` mean none were given. Anything
-     * else that is not a map of named values is refused rather than read as no
-     * arguments, so a tool is never run on an empty set the model did not send.
+     * An empty string and `{}` mean none were given. Text whose JSON value is
+     * not an object, including `0`, `null` and `[]`, is refused rather than
+     * read as no arguments, so a tool is never run on an empty set the model
+     * did not send.
      *
      * @return array<string, mixed>
      *
@@ -170,8 +171,9 @@ class ToolCall implements Arrayable
     }
 
     /**
-     * Why the arguments are unusable, or null when they are fine. A JSON
-     * `null` and an empty string both mean the model supplied none.
+     * Why the arguments are unusable, or null when they are fine. An empty
+     * string means the model supplied none; any other text must hold a JSON
+     * object.
      *
      * Arguments are admitted only if they survive both decodes and the encode
      * a follow-up request uses, so that a call which ran can always be sent
@@ -193,12 +195,13 @@ class ToolCall implements Arrayable
             return $failure;
         }
 
-        if ($decoded === null) {
-            return null;
-        }
+        // Text is usable only as an object: decoded to arrays, `[]` would
+        // pass as an empty map. JSON whitespace may lead it.
+        $objectText = ! is_string($this->arguments) || $this->arguments === ''
+            || str_starts_with(ltrim($this->arguments, " \t\n\r"), '{');
 
         // An integer key would bind to a handler parameter by position.
-        if (! is_array($decoded) || array_filter(array_keys($decoded), is_int(...)) !== []) {
+        if (! $objectText || ! is_array($decoded) || array_filter(array_keys($decoded), is_int(...)) !== []) {
             return PrismException::toolCallArgumentsNotAnObject($this->name);
         }
 
@@ -456,7 +459,7 @@ class ToolCall implements Arrayable
      */
     protected function decodeArguments(bool $preservingContainerTypes = false): mixed
     {
-        if (! is_string($this->arguments) || $this->arguments === '' || $this->arguments === '0') {
+        if (! is_string($this->arguments) || $this->arguments === '') {
             return [];
         }
 
@@ -488,7 +491,7 @@ class ToolCall implements Arrayable
      */
     protected function decodesToObjects(string $text): bool
     {
-        if ($text === '' || $text === '0') {
+        if ($text === '') {
             return false;
         }
 
