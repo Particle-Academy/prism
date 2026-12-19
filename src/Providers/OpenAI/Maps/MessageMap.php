@@ -264,7 +264,68 @@ class MessageMap
             self::refuseUnreadableStoredCalls($items, $owners[$at]);
         }
 
+        foreach ($stored as $at => $items) {
+            self::refuseStoredCallsNoCallHolds($items, $owners[$at]);
+        }
+
         return $emptyArguments;
+    }
+
+    /**
+     * Stored items are sent in place of the turn's calls, so each stored
+     * function_call must BE one of them: a call of the turn with its
+     * call_id, tool name and arguments, no two items holding one call. A
+     * turn whose calls share a call_id cannot say which call an item is.
+     * Anything else tells the provider something about the turn that is not
+     * what it was: refused. An item whose arguments cannot be read is
+     * refused as such.
+     *
+     * @param  array<array-key, mixed>  $items
+     *
+     * @throws PrismException `unreplayable_stored_content`
+     */
+    protected static function refuseStoredCallsNoCallHolds(array $items, AssistantMessage $owner): void
+    {
+        $toolCalls = array_values($owner->toolCalls);
+        $callIds = array_map(self::callIdOf(...), $toolCalls);
+
+        if (count($callIds) !== count(array_unique($callIds))) {
+            throw PrismException::unreplayableStoredContent();
+        }
+
+        $taken = [];
+
+        foreach ($items as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            if (! OutputItems::isReplayable($item)) {
+                continue;
+            }
+            $item = OutputItems::normalize($item);
+            if (($item['type'] ?? null) !== 'function_call') {
+                continue;
+            }
+            // A call_id that cannot be paired is refused as such, first.
+            if (! ReplayGuards::isWellFormedId($item['call_id'] ?? null)) {
+                continue;
+            }
+
+            $text = $item['arguments'] ?? '';
+            $held = is_string($item['call_id'] ?? null)
+                ? ToolCallWireIds::storedCallOf($toolCalls, $taken, $item['call_id'], $text, self::callIdOf(...), is_string($item['name'] ?? null) ? $item['name'] : null)
+                : null;
+
+            if ($held !== null) {
+                $taken[$held] = true;
+
+                continue;
+            }
+
+            if (! (new ToolCall('', '', $text))->hasMalformedArguments()) {
+                throw PrismException::unreplayableStoredContent();
+            }
+        }
     }
 
     /**

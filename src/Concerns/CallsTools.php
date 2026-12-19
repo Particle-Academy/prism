@@ -415,6 +415,10 @@ trait CallsTools
      */
     protected function refuseUnsendableStep(StructuredRequest|TextRequest $request, array $toolCalls, bool $stepAdded): void
     {
+        // The step as the response gave it first: an id it repeats is the
+        // response's fault, refused as such before the turn is replayed.
+        ReplayGuards::step($toolCalls);
+
         // The copy shares the request's cache mark ledger: its messages are
         // set, never added, so the rehearsal moves the tool loop no step on.
         $future = (clone $request)->setMessages([

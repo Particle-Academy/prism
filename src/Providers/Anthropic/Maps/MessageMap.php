@@ -353,7 +353,65 @@ class MessageMap
             }
         }
 
+        foreach ($stored as [$blocks, $isContent, $message]) {
+            if ($isContent) {
+                self::refuseStoredCallsNoCallHolds(array_values($blocks), $message);
+            }
+        }
+
         return $emptyArguments;
+    }
+
+    /**
+     * Stored blocks are sent in place of the turn's calls, so each stored
+     * tool_use replay sends must BE one of them: a call of the turn with its
+     * id, tool name and arguments, no two blocks holding one call. A turn
+     * whose calls share an id cannot say which call a block is. Anything
+     * else tells the provider something about the turn that is not what it
+     * was: refused. A block whose input cannot be read is refused as such.
+     *
+     * @param  list<mixed>  $raw
+     *
+     * @throws PrismException `unreplayable_stored_content`
+     */
+    protected static function refuseStoredCallsNoCallHolds(array $raw, AssistantMessage $owner): void
+    {
+        $ids = array_map(fn (ToolCall $toolCall): string => $toolCall->id, array_values($owner->toolCalls));
+
+        if (count($ids) !== count(array_unique($ids))) {
+            throw PrismException::unreplayableStoredContent();
+        }
+
+        $holding = self::storedHolding($raw, $owner)[1];
+        $marked = [];
+
+        foreach ($raw as $index => $block) {
+            if (is_array($block)) {
+                $marked[] = [...$block, self::RAW_INDEX => $index];
+            }
+        }
+
+        foreach (ContentBlocks::forReplay($marked) as $block) {
+            $from = $block[self::RAW_INDEX];
+            /** @var array<string, mixed> $stored */
+            $stored = $raw[$from];
+            if (($stored['type'] ?? null) !== 'tool_use') {
+                continue;
+            }
+            if (isset($holding[$from])) {
+                continue;
+            }
+            // An id that cannot be paired is refused as such, first.
+            if (! ReplayGuards::isWellFormedId($stored['id'] ?? null)) {
+                continue;
+            }
+
+            $input = $stored['input'] ?? null;
+
+            if (is_array($input) || is_object($input) || (is_string($input) && ! (new ToolCall('', '', $input))->hasMalformedArguments())) {
+                throw PrismException::unreplayableStoredContent();
+            }
+        }
     }
 
     /**
