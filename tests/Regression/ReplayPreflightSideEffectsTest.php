@@ -82,11 +82,60 @@ it('fetches, sends and dispatches nothing while it checks a request', function (
         ? Prism::structured()->using($provider, 'm')->withSchema(new ObjectSchema('a', 'A', [new StringSchema('a', 'A')], ['a']))->withMessages($messages)->toRequest()
         : Prism::text()->using($provider, 'm')->withMessages($messages)->toRequest();
 
-    ReplayPreflight::check($handler, $request);
+    $refusal = null;
+
+    try {
+        ReplayPreflight::check($handler, $request);
+    } catch (PrismException $e) {
+        $refusal = $e->getMessage();
+    }
+
+    // These take media only as bytes. A URL is never fetched for them, so the
+    // check refuses the request and says what the app has to call.
+    if (in_array($provider, ['gemini', 'vertex', 'ollama'], true)) {
+        expect($refusal)->toContain("provider needs this media's bytes, and it was built from a URL.")
+            ->toEndWith('call fetchUrlContent() on the media before sending it.');
+    } else {
+        expect($refusal)->toBeNull();
+    }
 
     expect(Http::recorded())->toHaveCount(0);
     Event::assertNothingDispatched();
 })->with('replay preflight handlers');
+
+it('runs no approved tool when an attachment it needs as bytes was never fetched', function (string $provider): void {
+    config()->set("prism.providers.{$provider}.api_key", 'k');
+    config()->set('prism.providers.vertex', [...config('prism.providers.vertex', []), 'project_id' => 'p', 'region' => 'us-central1', 'access_token' => 't', 'credentials_path' => null]);
+    config()->set('prism.providers.ollama.url', 'http://ollama.test');
+    Http::fake();
+    Http::preventStrayRequests();
+    $ran = 0;
+
+    $tool = Tool::as('gate_x')->for('Gate')->withStringParameter('token', 'Token')->requiresApproval()
+        ->using(function (string $token) use (&$ran): string {
+            $ran++;
+
+            return 'ran:'.$token;
+        });
+
+    $pending = Prism::text()->using($provider, 'm')->withTools([$tool])->withMaxSteps(3)->withMessages([
+        new UserMessage('Look at this', [Image::fromUrl('https://media.example.test/picture.png')]),
+        new AssistantMessage('', [new ToolCall('call_1', 'gate_x', ['token' => 'n1'])], [], [new ToolApprovalRequest('apr_1', 'call_1', ToolApprovalRequest::ARGUMENTS_AS_SENT)]),
+        new ToolResultMessage([], [new ToolApprovalResponse('apr_1', true)]),
+    ]);
+
+    $refusal = null;
+
+    try {
+        $pending->asText();
+    } catch (PrismException $e) {
+        $refusal = $e->getMessage();
+    }
+
+    expect($refusal)->toContain("provider needs this media's bytes, and it was built from a URL.")
+        ->and($ran)->toBe(0)
+        ->and(Http::recorded())->toHaveCount(0);
+})->with(['gemini', 'vertex', 'ollama']);
 
 it('runs no tool, reports no event and records no telemetry on a resume its rehearsal refuses', function (string $path): void {
     config()->set('prism.telemetry.enabled', true);
