@@ -7,6 +7,7 @@ namespace Prism\Prism\Concerns;
 use Closure;
 use Generator;
 use Illuminate\Concurrency\ProcessDriver;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Concurrency;
 use Illuminate\Support\ItemNotFoundException;
 use Illuminate\Support\MultipleItemsFoundException;
@@ -586,7 +587,8 @@ trait CallsTools
                 }
 
                 try {
-                    ReplayPreflight::check(static::class, $future, $runs instanceof ToolCall);
+                    $client = get_object_vars($this)['client'] ?? null;
+                    ReplayPreflight::check(static::class, $future, $runs instanceof ToolCall, $client instanceof PendingRequest ? $client->getOptions() : null);
                 } catch (PrismDuplicateToolCallId|PrismUnresolvedToolResult $refusal) {
                     throw $runs instanceof ToolCall && self::canBeSent($withoutARun) ? $refusal->forWaitingCall($runs) : $refusal;
                 }

@@ -25,6 +25,7 @@ use Prism\Prism\Providers\Qwen\Maps\MessageMap as QwenMessageMap;
 use Prism\Prism\Providers\Requesty\Maps\MessageMap as RequestyMessageMap;
 use Prism\Prism\Providers\XAI\Maps\MessageMap as XAIMessageMap;
 use Prism\Prism\Providers\Z\Maps\MessageMap as ZMessageMap;
+use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Tool;
@@ -41,6 +42,9 @@ use Throwable;
  * payload: messages, system prompts, tools, structured strategies. Every other
  * provider that resolves approvals builds its messages and system prompts with
  * its own message map; the rest of its payload is built only as it is sent.
+ * Before an approved tool runs, its tools and tool choice are built here too
+ * (RequestTools), and what a stream refuses before it is opened is refused
+ * here (refuseUnopenableStream()), each with the error the send would throw.
  *
  * Before an approved tool runs, what was built from the real texts is also
  * written as JSON, as the send will write it. What cannot be written is
@@ -95,10 +99,11 @@ class ReplayPreflight
     /**
      * @param  class-string|string  $handler  the handler that will send the request
      * @param  bool  $approvedCallRuns  whether a tool runs in this send before the request goes out
+     * @param  array<array-key, mixed>|null  $clientOptions  the options of the HTTP client the handler sends with, null when not known
      *
      * @throws PrismException
      */
-    public static function check(string $handler, TextRequest|StructuredRequest $request, bool $approvedCallRuns = true): void
+    public static function check(string $handler, TextRequest|StructuredRequest $request, bool $approvedCallRuns = true, ?array $clientOptions = null): void
     {
         if (preg_match('/\APrism\\\\Prism\\\\Providers\\\\(\w+)\\\\Handlers\\\\(ChatCompletions\\\\)?(\w+)\z/', $handler, $match) !== 1) {
             $coreHandler = self::coreHandlerFor($request);
@@ -164,6 +169,38 @@ class ReplayPreflight
         // them one level deeper than they are sent.
         if ($approvedCallRuns && in_array($provider, self::MESSAGES_ONLY, true) && json_encode(self::besideMessages($provider, $request)) === false) {
             throw new PrismUnwritableRequest;
+        }
+
+        // Where no tool runs, the send refuses these itself, as it always has.
+        if ($approvedCallRuns) {
+            RequestTools::build($provider, $request);
+            self::refuseUnopenableStream($provider, $request, $mode === 'stream', $clientOptions);
+        }
+    }
+
+    /**
+     * What a stream refuses before anything is sent: on Azure a request that
+     * allows no step, and everywhere a total deadline that is no number of
+     * seconds. The deadline is read from the client the handler sends with,
+     * and only from one Prism built: another one may never read it.
+     *
+     * @param  array<array-key, mixed>|null  $clientOptions
+     *
+     * @throws PrismException
+     */
+    protected static function refuseUnopenableStream(string $provider, TextRequest|StructuredRequest $request, bool $streams, ?array $clientOptions): void
+    {
+        if ($streams && $provider === 'Azure' && $request->maxSteps() < 1) {
+            throw new PrismException('Maximum tool call chain depth exceeded');
+        }
+
+        if ($clientOptions === null || ! array_key_exists(StreamDeadline::DEFAULT_TIMEOUT_OPTION, $clientOptions)) {
+            return;
+        }
+
+        // A caller can ask for a streamed body on any request.
+        if ($streams || ! empty($clientOptions['stream'])) {
+            StreamDeadline::secondsFrom($clientOptions);
         }
     }
 
