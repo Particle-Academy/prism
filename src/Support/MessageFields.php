@@ -42,7 +42,11 @@ class MessageFields
     public static function disguises(array $data, array $fields): bool
     {
         foreach (array_keys($data) as $key) {
-            if (! is_string($key) || ! mb_check_encoding($key, 'UTF-8')) {
+            if (! is_string($key)) {
+                continue;
+            }
+
+            if (! mb_check_encoding($key, 'UTF-8')) {
                 continue;
             }
 
