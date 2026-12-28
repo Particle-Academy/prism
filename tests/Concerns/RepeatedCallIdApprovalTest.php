@@ -847,13 +847,13 @@ function g392ResultsBySegment(array $messages): array
     return $out;
 }
 
-it('keeps a result recorded without arguments with the step it follows', function (string $path): void {
+it('keeps a result recorded without arguments with the step it follows', function (string $path, string $argument): void {
     Http::fakeSequence()->whenEmpty(Http::response(g392GeminiText('{"answer":"done"}')));
     $ran = [];
     $history = [
         new UserMessage('Do the things'),
         new AssistantMessage('', [new ToolCall('a', 'gate_x', [])]),
-        new AssistantMessage('', [new ToolCall('a', 'gate_x', ['raw' => 'r'])], [], [new ToolApprovalRequest('apr_r', 'a', ToolApprovalRequest::ARGUMENTS_AS_SENT)]),
+        new AssistantMessage('', [new ToolCall('a', 'gate_x', [$argument => 'r'])], [], [new ToolApprovalRequest('apr_r', 'a', ToolApprovalRequest::ARGUMENTS_AS_SENT)]),
         new ToolResultMessage([new ToolResult('a', 'gate_x', [], 'refused:r')], [new ToolApprovalResponse('apr_r', true)]),
     ];
 
@@ -866,7 +866,7 @@ it('keeps a result recorded without arguments with the step it follows', functio
             1 => ['a|gate_x|[]|'.G392_NO_RESULT_REASON],
             3 => ['a|gate_x|[]|refused:r'],
         ]);
-})->with(['text', 'structured']);
+})->with(['text', 'structured'])->with(['raw', 'token']);
 
 /** What the model reads as results in one of the requests. @return list<string> */
 function g392WireResults(int $at): array
@@ -893,13 +893,13 @@ it('keeps a result with the step it is recorded after, in two structured request
     Http::assertSentCount(2);
 })->with('g392 later step ids');
 
-it('keeps a result recorded without arguments with the step it follows, in two streams', function (): void {
+it('keeps a result recorded without arguments with the step it follows, in two streams', function (string $argument): void {
     Http::fake(['*' => Http::response("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Done.\"}],\"role\":\"model\"},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":1,\"candidatesTokenCount\":1,\"totalTokenCount\":2},\"modelVersion\":\"test-model\"}\n\n", 200, ['Content-Type' => 'text/event-stream'])]);
     $ran = [];
     $history = [
         new UserMessage('Do the things'),
         new AssistantMessage('', [new ToolCall('a', 'gate_x', [])]),
-        new AssistantMessage('', [new ToolCall('a', 'gate_x', ['raw' => 'r'])], [], [new ToolApprovalRequest('apr_r', 'a', ToolApprovalRequest::ARGUMENTS_AS_SENT)]),
+        new AssistantMessage('', [new ToolCall('a', 'gate_x', [$argument => 'r'])], [], [new ToolApprovalRequest('apr_r', 'a', ToolApprovalRequest::ARGUMENTS_AS_SENT)]),
         new ToolResultMessage([new ToolResult('a', 'gate_x', [], 'refused:r')], [new ToolApprovalResponse('apr_r', true)]),
     ];
     $results = [];
@@ -918,7 +918,7 @@ it('keeps a result recorded without arguments with the step it follows, in two s
 
     expect([count($results[0]), count($results[1])])->toBe([1, 0]);
     Http::assertSentCount(2);
-});
+})->with(['raw', 'token']);
 
 it('reads every result row of a step together: a later same-id result does not displace another call\'s', function (string $path): void {
     Http::fakeSequence()->whenEmpty(Http::response(g392GeminiText('{"answer":"done"}')));
