@@ -56,7 +56,8 @@ use Throwable;
  * its own message map; the rest of its payload is built only as it is sent.
  * Before an approved tool runs, its tools and tool choice are built here too
  * (RequestTools), and a stream that can only end with an error is refused here
- * (refuseUnopenableStream()), each with the error the send would throw.
+ * (refuseUnopenableStream()), each with the class and the text of the
+ * error the send would throw.
  *
  * Before an approved tool runs, what was built from the real texts is also
  * written as JSON, as the send will write it. What cannot be written is

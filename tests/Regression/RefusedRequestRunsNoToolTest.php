@@ -14,24 +14,30 @@ use Prism\Prism\Facades\Tool;
 use Prism\Prism\PrismManager;
 use Prism\Prism\Providers\Anthropic\Handlers\Stream as AnthropicStream;
 use Prism\Prism\Providers\Azure\Handlers\Stream as AzureStream;
+use Prism\Prism\Providers\Azure\Handlers\Structured as AzureStructured;
 use Prism\Prism\Providers\DeepSeek\Handlers\Stream as DeepSeekStream;
+use Prism\Prism\Providers\DeepSeek\Handlers\Structured as DeepSeekStructured;
 use Prism\Prism\Providers\Gemini\Handlers\Stream as GeminiStream;
 use Prism\Prism\Providers\Groq\Handlers\Stream as GroqStream;
+use Prism\Prism\Providers\Groq\Handlers\Structured as GroqStructured;
 use Prism\Prism\Providers\Mistral\Handlers\Stream as MistralStream;
 use Prism\Prism\Providers\Ollama\Handlers\Stream as OllamaStream;
+use Prism\Prism\Providers\Ollama\Handlers\Structured as OllamaStructured;
 use Prism\Prism\Providers\OpenAI\Handlers\ChatCompletions\Stream as OpenAIChatStream;
 use Prism\Prism\Providers\OpenAI\Handlers\Stream as OpenAIStream;
 use Prism\Prism\Providers\OpenRouter\Handlers\Stream as OpenRouterStream;
 use Prism\Prism\Providers\Provider;
 use Prism\Prism\Providers\Qwen\Handlers\Stream as QwenStream;
+use Prism\Prism\Providers\Qwen\Handlers\Structured as QwenStructured;
 use Prism\Prism\Providers\Requesty\Handlers\Stream as RequestyStream;
 use Prism\Prism\Providers\Vertex\Handlers\Stream as VertexStream;
 use Prism\Prism\Providers\XAI\Handlers\Stream as XAIStream;
+use Prism\Prism\Providers\XAI\Handlers\Structured as XAIStructured;
 use Prism\Prism\Providers\Z\Handlers\Stream as ZStream;
+use Prism\Prism\Providers\Z\Handlers\Structured as ZStructured;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\Support\ReplayPreflight;
-use Prism\Prism\Support\RequestTools;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -138,6 +144,10 @@ function refusedReply(string $provider, bool $stream): string
     $usage = ['input_tokens' => 1, 'output_tokens' => 1];
     $sse = fn (array $events): string => implode('', array_map(fn (array $event): string => "event: {$event['type']}\ndata: ".json_encode($event)."\n\n", $events));
 
+    if ($provider === 'anthropic' && ! $stream) {
+        return (string) json_encode(['id' => 'msg_1', 'type' => 'message', 'role' => 'assistant', 'model' => 'm', 'usage' => $usage, 'stop_reason' => 'end_turn', 'content' => [['type' => 'text', 'text' => $text]]]);
+    }
+
     if ($provider === 'anthropic') {
         return $sse([
             ['type' => 'message_start', 'message' => ['id' => 'msg_1', 'type' => 'message', 'role' => 'assistant', 'model' => 'm', 'content' => [], 'usage' => $usage]],
@@ -153,11 +163,11 @@ function refusedReply(string $provider, bool $stream): string
         $said = ['type' => 'message', 'id' => 'msg_1', 'status' => 'completed', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => $text, 'annotations' => []]]];
         $reply = ['id' => 'resp_1', 'model' => 'm', 'status' => 'completed', 'output' => [$said], 'usage' => $usage];
 
-        return $sse([
+        return $stream ? $sse([
             ['type' => 'response.created', 'response' => [...$reply, 'status' => 'in_progress', 'output' => []]],
             ['type' => 'response.output_text.delta', 'item_id' => 'msg_1', 'output_index' => 0, 'content_index' => 0, 'delta' => $text],
             ['type' => 'response.completed', 'response' => $reply],
-        ]);
+        ]) : (string) json_encode($reply);
     }
 
     if ($provider === 'ollama') {
@@ -181,16 +191,8 @@ function refusedReply(string $provider, bool $stream): string
         : $wrap('message', $said, 'stop');
 }
 
-/**
- * Sends one conversation with an approved call once for each change, and
- * counts after each send how often the tool ran and what went out so far.
- * Every request starts from the same stored messages.
- *
- * @param  list<Closure>  $changes  each changes the request before it is sent
- * @param  list<\Prism\Prism\Tool>  $others  tools beside the approved one
- * @return list<array{ran: int, sent: int, events: int, error: ?Throwable}>
- */
-function refusedPlay(string $provider, string $way, array $changes, array $others = [], bool $approved = true, ?Schema $schema = null): array
+/** Collects the body of every request that goes out. Once in a test: the first server answers. @return ArrayObject<int, string> */
+function refusedServer(string $provider, string $way): ArrayObject
 {
     foreach ([...array_keys(REFUSED_WAYS), 'openai', 'anthropic'] as $name) {
         config()->set("prism.providers.{$name}.api_key", 'k');
@@ -204,13 +206,29 @@ function refusedPlay(string $provider, string $way, array $changes, array $other
     config()->set('prism.providers.ollama.url', 'http://ollama.test');
     config()->set('prism.providers.openai.api_format', $provider === 'openai chat' ? 'chat_completions' : 'responses');
 
-    $ran = new ArrayObject;
     $bodies = new ArrayObject;
     Http::fake(function ($request) use ($bodies, $provider, $way) {
         $bodies[] = $request->body();
 
         return Http::response(refusedReply($provider, $way === 'stream'), 200, ['Content-Type' => $way === 'stream' ? 'text/event-stream' : 'application/json']);
     });
+
+    return $bodies;
+}
+
+/**
+ * Sends one conversation with an approved call once for each change, and
+ * counts after each send how often the tool ran and what went out so far.
+ * Every request starts from the same stored messages.
+ *
+ * @param  list<Closure>  $changes  each changes the request before it is sent
+ * @param  list<\Prism\Prism\Tool>  $others  tools beside the approved one
+ * @return list<array{ran: int, sent: int, events: int, error: ?Throwable}>
+ */
+function refusedPlay(string $provider, string $way, array $changes, array $others = [], bool $approved = true, ?Schema $schema = null): array
+{
+    $bodies = refusedServer($provider, $way);
+    $ran = new ArrayObject;
     $pay = Tool::as('pay')->for('p')->withStringParameter('to', 'to')->requiresApproval()->using(function (string $to) use ($ran): string {
         $ran[] = $to;
 
@@ -268,6 +286,16 @@ function refusedIsRefused(array $seen, string $class, ?string $message = null): 
     }
 }
 
+/** The same, with the error PHP gives for the field of RefusedOwnSchema that is no list of rules, from the map that reads the fields. */
+function refusedIsOfTheSchema(array $seen): void
+{
+    refusedIsRefused($seen, TypeError::class);
+
+    expect($seen['error']->getMessage())->toContain('Gemini\Maps\SchemaMap::')
+        ->and($seen['error']->getMessage())->toContain('Argument #1 ($property) must be of type array')
+        ->and(array_column($seen['error']->getTrace(), 'function'))->toContain('normalizeProperties');
+}
+
 /** The tool ran once and the request went out. Mistral sends a structured request with tools first and with the schema then. */
 function refusedIsSent(array $seen, string $provider, string $way): void
 {
@@ -320,14 +348,24 @@ it('fails as it always has for such a choice where no approved tool runs', funct
         ->and([$seen['error']::class, $seen['error']->getMessage()])->toBe(REFUSED_CHOICES[$provider][$choice]);
 })->with(fn (): iterable => refusedChoiceCases(true));
 
-it('does not refuse a structured request for a choice that is not sent with it', function (string $provider): void {
+it('sends a structured request without the tools and the tool choice where the provider gets neither, and the check does not refuse it', function (string $provider, string $handler): void {
+    $bodies = refusedServer($provider, 'structured');
+    $find = Tool::as('find')->for('f')->withStringParameter('q', 'q')->using(fn (): string => 'found');
     $request = Prism::structured()->withSchema(new ObjectSchema('a', 'A', [new StringSchema('a', 'A')], ['a']))
-        ->using(strtolower($provider), 'm')->withToolChoice(ToolChoice::None)->withMessages([new UserMessage('go')])->toRequest();
+        ->using($provider, 'm')->withTools([$find])->withToolChoice(ToolChoice::None)->withMessages([new UserMessage('go')]);
 
-    ReplayPreflight::check("Prism\\Prism\\Providers\\{$provider}\\Handlers\\Structured", $request);
+    ReplayPreflight::check($handler, $request->toRequest());
 
-    expect(RequestTools::build($provider, $request))->toBe([]);
-})->with(array_values(array_diff(ReplayPreflight::MESSAGES_ONLY, RequestTools::SENT_WITH_A_SCHEMA)));
+    expect($request->asStructured()->text)->toBe('{"a":"done"}')
+        ->and($bodies)->toHaveCount(1)
+        ->and($bodies[0])->toContain('"go"')
+        ->and($bodies[0])->not->toContain('tool_choice')
+        ->and($bodies[0])->not->toContain('"tools"')
+        ->and($bodies[0])->not->toContain('find');
+})->with([
+    ['azure', AzureStructured::class], ['deepseek', DeepSeekStructured::class], ['groq', GroqStructured::class], ['ollama', OllamaStructured::class],
+    ['qwen', QwenStructured::class], ['xai', XAIStructured::class], ['z', ZStructured::class],
+]);
 
 it('runs no approved tool beside a strict tool with an optional parameter where every one must be required', function (string $provider, string $way): void {
     $find = Tool::as('find')->for('f')->withStringParameter('q', 'q', required: false)->withProviderOptions(['strict' => true])->using(fn (): string => 'found');
@@ -348,12 +386,15 @@ it('runs no approved tool beside a parameter whose schema cannot be turned into 
     $find = Tool::as('find')->for('f')->withParameter(new RefusedOwnSchema)->using(fn (): string => 'found');
     $seen = refusedPlay($provider, $way, [fn (): null => null, fn (): null => null], [$find]);
 
-    refusedIsRefused($seen[0], TypeError::class);
-    refusedIsRefused($seen[1], TypeError::class);
+    refusedIsOfTheSchema($seen[0]);
+    refusedIsOfTheSchema($seen[1]);
 })->with(fn (): iterable => refusedWays(['gemini', 'vertex']));
 
-it('runs no approved tool for a response schema that Vertex cannot be sent, and runs it once on Gemini, which takes it as it is', function (): void {
-    refusedIsRefused(refusedPlay('vertex', 'structured', [fn (): null => null], schema: new RefusedOwnSchema)[0], TypeError::class);
+it('runs no approved tool for a response schema that Vertex cannot be sent', function (): void {
+    refusedIsOfTheSchema(refusedPlay('vertex', 'structured', [fn (): null => null], schema: new RefusedOwnSchema)[0]);
+});
+
+it('runs an approved tool once for the same response schema on Gemini, which is sent it as it is', function (): void {
     refusedIsSent(refusedPlay('gemini', 'structured', [fn (): null => null], schema: new RefusedOwnSchema)[0], 'gemini', 'structured');
 });
 
@@ -398,6 +439,14 @@ it('runs no approved tool in a stream of Azure v1 that allows no step', function
 it('runs an approved tool once in a stream that allows no step where the handler does not count the first one', function (string $provider): void {
     refusedIsSent(refusedPlay($provider, 'stream', [fn ($request) => $request->withMaxSteps(0)])[0], $provider, 'stream');
 })->with(REFUSED_NOT_COUNTED);
+
+it('runs an approved tool once in a request that allows no step and is not streamed', function (string $provider, string $way): void {
+    refusedIsSent(refusedPlay($provider, $way, [fn ($request) => $request->withMaxSteps(0)])[0], $provider, $way);
+})->with(fn (): iterable => [
+    ...array_filter(iterator_to_array(refusedWays()), fn (array $case): bool => $case[1] !== 'stream'),
+    'anthropic, text' => ['anthropic', 'text'], 'anthropic, structured' => ['anthropic', 'structured'],
+    'openai, text' => ['openai', 'text'], 'openai, structured' => ['openai', 'structured'], 'openai chat, text' => ['openai chat', 'text'],
+]);
 
 it('sends a stream that allows no step, and fails as it always has, where no approved tool runs', function (string $provider): void {
     $seen = refusedPlay($provider, 'stream', [fn ($request) => $request->withMaxSteps(0)], approved: false)[0];
