@@ -11,25 +11,37 @@ use Prism\Prism\Exceptions\PrismProviderUnresolved;
 use Prism\Prism\Exceptions\PrismUnwritableRequest;
 use Prism\Prism\PrismManager;
 use Prism\Prism\Providers\Anthropic\Maps\RequestPayloadMap as AnthropicPayload;
+use Prism\Prism\Providers\Azure\Handlers\Stream as AzureStream;
 use Prism\Prism\Providers\Azure\Maps\MessageMap as AzureMessageMap;
+use Prism\Prism\Providers\DeepSeek\Handlers\Stream as DeepSeekStream;
 use Prism\Prism\Providers\DeepSeek\Maps\MessageMap as DeepSeekMessageMap;
+use Prism\Prism\Providers\Gemini\Handlers\Stream as GeminiStream;
 use Prism\Prism\Providers\Gemini\Maps\MessageMap as GeminiMessageMap;
+use Prism\Prism\Providers\Groq\Handlers\Stream as GroqStream;
 use Prism\Prism\Providers\Groq\Maps\MessageMap as GroqMessageMap;
+use Prism\Prism\Providers\Mistral\Handlers\Stream as MistralStream;
 use Prism\Prism\Providers\Mistral\Maps\MessageMap as MistralMessageMap;
+use Prism\Prism\Providers\Ollama\Handlers\Stream as OllamaStream;
 use Prism\Prism\Providers\Ollama\Maps\MessageMap as OllamaMessageMap;
+use Prism\Prism\Providers\OpenAI\Handlers\ChatCompletions\Stream as OpenAIChatStream;
 use Prism\Prism\Providers\OpenAI\Maps\RequestPayloadMap as OpenAIPayload;
 use Prism\Prism\Providers\OpenAI\OpenAI;
 use Prism\Prism\Providers\OpenRouter\Maps\MessageMap as OpenRouterMessageMap;
 use Prism\Prism\Providers\Provider;
+use Prism\Prism\Providers\Qwen\Handlers\Stream as QwenStream;
 use Prism\Prism\Providers\Qwen\Maps\MessageMap as QwenMessageMap;
 use Prism\Prism\Providers\Requesty\Maps\MessageMap as RequestyMessageMap;
+use Prism\Prism\Providers\Vertex\Handlers\Stream as VertexStream;
+use Prism\Prism\Providers\XAI\Handlers\Stream as XAIStream;
 use Prism\Prism\Providers\XAI\Maps\MessageMap as XAIMessageMap;
+use Prism\Prism\Providers\Z\Handlers\Stream as ZStream;
 use Prism\Prism\Providers\Z\Maps\MessageMap as ZMessageMap;
 use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\ProviderTool;
+use ReflectionMethod;
 use Throwable;
 
 /**
@@ -43,8 +55,8 @@ use Throwable;
  * provider that resolves approvals builds its messages and system prompts with
  * its own message map; the rest of its payload is built only as it is sent.
  * Before an approved tool runs, its tools and tool choice are built here too
- * (RequestTools), and what a stream refuses before it is opened is refused
- * here (refuseUnopenableStream()), each with the error the send would throw.
+ * (RequestTools), and a stream that can only end with an error is refused here
+ * (refuseUnopenableStream()), each with the error the send would throw.
  *
  * Before an approved tool runs, what was built from the real texts is also
  * written as JSON, as the send will write it. What cannot be written is
@@ -66,6 +78,19 @@ use Throwable;
  */
 class ReplayPreflight
 {
+    /**
+     * The stream handlers that count the first request as a step, so that one
+     * with no step left ends with an error after it was sent. The others end
+     * such a stream as any other.
+     */
+    public const COUNT_THE_FIRST_STEP = [
+        AzureStream::class, DeepSeekStream::class, GeminiStream::class, GroqStream::class, MistralStream::class, OllamaStream::class,
+        OpenAIChatStream::class, QwenStream::class, VertexStream::class, XAIStream::class, ZStream::class,
+    ];
+
+    /** A handler of this package: its provider, its format and its name. */
+    protected const HANDLER = '/\APrism\\\\Prism\\\\Providers\\\\(\w+)\\\\Handlers\\\\(ChatCompletions\\\\)?(\w+)\z/';
+
     /**
      * The providers whose whole payload is built here.
      */
@@ -105,11 +130,16 @@ class ReplayPreflight
      */
     public static function check(string $handler, TextRequest|StructuredRequest $request, bool $approvedCallRuns = true, ?array $clientOptions = null): void
     {
-        if (preg_match('/\APrism\\\\Prism\\\\Providers\\\\(\w+)\\\\Handlers\\\\(ChatCompletions\\\\)?(\w+)\z/', $handler, $match) !== 1) {
+        if (preg_match(self::HANDLER, $handler, $match) !== 1) {
             $coreHandler = self::coreHandlerFor($request);
 
             if ($coreHandler !== null) {
                 self::check($coreHandler, $request, $approvedCallRuns);
+            }
+
+            // A handler of an application that extends one of ours.
+            if ($approvedCallRuns) {
+                self::refuseUnopenableStream($handler, $request, $clientOptions);
             }
 
             return;
@@ -174,33 +204,7 @@ class ReplayPreflight
         // Where no tool runs, the send refuses these itself, as it always has.
         if ($approvedCallRuns) {
             RequestTools::build($provider, $request);
-            self::refuseUnopenableStream($provider, $request, $mode === 'stream', $clientOptions);
-        }
-    }
-
-    /**
-     * What a stream refuses before anything is sent: on Azure a request that
-     * allows no step, and everywhere a total deadline that is no number of
-     * seconds. The deadline is read from the client the handler sends with,
-     * and only from one Prism built: another one may never read it.
-     *
-     * @param  array<array-key, mixed>|null  $clientOptions
-     *
-     * @throws PrismException
-     */
-    protected static function refuseUnopenableStream(string $provider, TextRequest|StructuredRequest $request, bool $streams, ?array $clientOptions): void
-    {
-        if ($streams && $provider === 'Azure' && $request->maxSteps() < 1) {
-            throw new PrismException('Maximum tool call chain depth exceeded');
-        }
-
-        if ($clientOptions === null || ! array_key_exists(StreamDeadline::DEFAULT_TIMEOUT_OPTION, $clientOptions)) {
-            return;
-        }
-
-        // A caller can ask for a streamed body on any request.
-        if ($streams || ! empty($clientOptions['stream'])) {
-            StreamDeadline::secondsFrom($clientOptions);
+            self::refuseUnopenableStream($handler, $request, $clientOptions);
         }
     }
 
@@ -230,6 +234,45 @@ class ReplayPreflight
         $chatCompletions = $provider instanceof OpenAI && $provider->apiFormat === 'chat_completions' ? 'ChatCompletions\\' : '';
 
         return sprintf('Prism\\Prism\\Providers\\%s\\Handlers\\%s%s', $core, $chatCompletions, $request instanceof StructuredRequest ? 'Structured' : 'Text');
+    }
+
+    /**
+     * What ends every stream with an error whatever the provider answers: a
+     * request that allows no step, where the handler counts the first one, and
+     * a total deadline that is no number of seconds. The handler is one of
+     * this package or extends one: an own processStream() counts as it likes.
+     * The deadline is read from the client the handler sends with, and only
+     * from one Prism built: another one may never read it.
+     *
+     * @param  array<array-key, mixed>|null  $clientOptions
+     *
+     * @throws PrismException
+     */
+    protected static function refuseUnopenableStream(string $handler, TextRequest|StructuredRequest $request, ?array $clientOptions): void
+    {
+        $ours = array_filter(
+            [$handler, ...(class_exists($handler) ? class_parents($handler) : [])],
+            fn (string $class): bool => preg_match(self::HANDLER, $class) === 1,
+        );
+
+        if ($ours === []) {
+            return;
+        }
+
+        $streams = method_exists($handler, 'processStream');
+
+        if ($streams && $request->maxSteps() < 1 && in_array((new ReflectionMethod($handler, 'processStream'))->class, self::COUNT_THE_FIRST_STEP, true)) {
+            throw new PrismException('Maximum tool call chain depth exceeded');
+        }
+
+        if ($clientOptions === null || ! array_key_exists(StreamDeadline::DEFAULT_TIMEOUT_OPTION, $clientOptions)) {
+            return;
+        }
+
+        // A caller can ask for a streamed body on any request.
+        if ($streams || ! empty($clientOptions['stream'])) {
+            StreamDeadline::secondsFrom($clientOptions);
+        }
     }
 
     /**
