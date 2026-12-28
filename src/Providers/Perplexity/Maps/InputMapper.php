@@ -5,9 +5,13 @@ declare(strict_types=1);
 namespace Prism\Prism\Providers\Perplexity\Maps;
 
 use Prism\Prism\Contracts\Message;
+use Prism\Prism\Exceptions\PrismUnknownMessageType;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
+use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
+use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\ToolResult;
 
 /**
  * Maps Prism messages onto the Agent API's `input`.
@@ -28,6 +32,8 @@ class InputMapper
     /**
      * @param  array<int, Message>  $messages
      * @return string|array<int, array<string, string>>
+     *
+     * @throws PrismUnknownMessageType
      */
     public static function map(array $messages): string|array
     {
@@ -44,13 +50,22 @@ class InputMapper
                 continue;
             }
 
+            // Tool calls and tool results have no Agent API equivalent: its
+            // tools run server-side. Sent without them, the conversation would
+            // tell the model a different history from the one the caller
+            // passed, so it is refused, as withTools() is. An entry of the
+            // list that is no call or no result counts for nothing.
             if ($message instanceof AssistantMessage) {
+                if (array_filter($message->toolCalls, fn (mixed $call): bool => $call instanceof ToolCall) !== []) {
+                    throw PrismUnknownMessageType::toolHistory('Perplexity');
+                }
+
                 $items[] = ['role' => 'assistant', 'content' => $message->content];
             }
 
-            // Tool result messages have no Agent API equivalent: its tools run
-            // server-side, so there is no client-side result to hand back.
-            // Dropping them here is correct rather than lossy.
+            if ($message instanceof ToolResultMessage && array_filter($message->toolResults, fn (mixed $result): bool => $result instanceof ToolResult) !== []) {
+                throw PrismUnknownMessageType::toolHistory('Perplexity');
+            }
         }
 
         if ($items === []) {
