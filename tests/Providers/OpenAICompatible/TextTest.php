@@ -144,6 +144,100 @@ it('calls tools and sends their results back', function (string $finishReason, ?
     'no id' => ['tool_calls', null],
 ]);
 
+it('joins the text of a list of parts', function (): void {
+    Http::fake(['*' => Http::response(completion(['content' => [
+        ['type' => 'thinking', 'thinking' => [['type' => 'text', 'text' => 'Hm.']]],
+        ['type' => 'text', 'text' => 'Hello'],
+        ['type' => 'text', 'text' => ' there!'],
+    ]]))]);
+
+    expect(Prism::text()->using('my-service', 'my-model')->withPrompt('Hi')->asText()->text)->toBe('Hello there!');
+});
+
+it('sends the text of a list of parts back as a string', function (): void {
+    Http::fakeSequence('https://example.com/v1/chat/completions')
+        ->push(completion(['content' => [['type' => 'text', 'text' => 'Let me look.']], 'tool_calls' => [
+            ['id' => 'call_1', 'type' => 'function', 'function' => ['name' => 'time', 'arguments' => '{}']],
+        ]], 'tool_calls'))
+        ->push(completion(['content' => 'It is 15:00.']));
+
+    Prism::text()
+        ->using('my-service', 'my-model')
+        ->withTools([Tool::as('time')->for('Get the time')->using(fn (): string => '15:00')])
+        ->withMaxSteps(2)
+        ->withPrompt('What time is it?')
+        ->asText();
+
+    expect(Http::recorded()[1][0]->data()['messages'][1]['content'])->toBe('Let me look.');
+});
+
+it('lets the model try again when the arguments of a tool call are not a JSON object', function (mixed $arguments, string $raw): void {
+    Http::fakeSequence('https://example.com/v1/chat/completions')
+        ->push(completion(['content' => null, 'tool_calls' => [
+            ['id' => 'call_1', 'type' => 'function', 'function' => ['name' => 'weather', 'arguments' => $arguments]],
+        ]], 'tool_calls'))
+        ->push(completion(['content' => 'Which city?']));
+
+    $calls = 0;
+    $response = Prism::text()
+        ->using('my-service', 'my-model')
+        ->withTools([Tool::as('weather')->for('Get the weather')->withStringParameter('city', 'The city')
+            ->using(function (string $city) use (&$calls): string {
+                $calls++;
+
+                return 'Sunny';
+            })])
+        ->withMaxSteps(2)
+        ->withPrompt('Do I need a coat?')
+        ->asText();
+
+    expect($response->text)->toBe('Which city?')
+        ->and($calls)->toBe(0);
+
+    [, $assistant, $result] = Http::recorded()[1][0]->data()['messages'];
+
+    expect($assistant['tool_calls'][0]['function']['arguments'])->toBe(json_encode(['raw' => $raw]))
+        ->and($result['tool_call_id'])->toBe('call_1')
+        ->and($result['content'])->toContain('Parameter validation error');
+})->with([
+    'cut off' => ['{"city":', '{"city":'],
+    'plain text' => ['Detroit', 'Detroit'],
+    'a string' => ['"Detroit"', '"Detroit"'],
+    'a list' => ['["Detroit"]', '["Detroit"]'],
+    'a decoded list' => [['Detroit'], '["Detroit"]'],
+]);
+
+it('reads the arguments of a tool call in every form', function (mixed $arguments, array $expected, string $sent): void {
+    Http::fakeSequence('https://example.com/v1/chat/completions')
+        ->push(completion(['content' => null, 'tool_calls' => [
+            ['id' => 'call_1', 'type' => 'function', 'function' => ['name' => 'weather', 'arguments' => $arguments]],
+        ]], 'tool_calls'))
+        ->push(completion(['content' => 'Sunny.']));
+
+    $received = null;
+    Prism::text()
+        ->using('my-service', 'my-model')
+        ->withTools([Tool::as('weather')->for('Get the weather')
+            ->using(function (...$arguments) use (&$received): string {
+                $received = $arguments;
+
+                return 'Sunny';
+            })])
+        ->withMaxSteps(2)
+        ->withPrompt('Do I need a coat?')
+        ->asText();
+
+    expect($received)->toBe($expected)
+        ->and(Http::recorded()[1][0]->data()['messages'][1]['tool_calls'][0]['function']['arguments'])->toBe($sent);
+})->with([
+    'a decoded object' => [['city' => 'Detroit'], ['city' => 'Detroit'], '{"city":"Detroit"}'],
+    'encoded twice' => ['"{\"city\":\"Detroit\"}"', ['city' => 'Detroit'], '{"city":"Detroit"}'],
+    'a line break in a string' => ["{\"city\":\"De\ntroit\"}", ['city' => "De\ntroit"], '{"city":"De\ntroit"}'],
+    'null' => [null, [], '{}'],
+    'empty' => ['', [], '{}'],
+    'an empty list' => ['[]', [], '{}'],
+]);
+
 it('does not run a tool call that was cut off', function (): void {
     Http::fake(['*' => Http::response(completion(['content' => null, 'tool_calls' => [
         ['id' => 'call_1', 'type' => 'function', 'function' => ['name' => 'weather', 'arguments' => '{"city":"Det']],

@@ -41,7 +41,7 @@ class Text
     {
         $data = $this->sendRequest($request);
 
-        $text = data_get($data, 'choices.0.message.content') ?? '';
+        $text = $this->extractText(data_get($data, 'choices.0.message.content'));
         $finishReason = FinishReasonMap::map(data_get($data, 'choices.0.finish_reason'));
         $toolCalls = ToolCallMap::map(data_get($data, 'choices.0.message.tool_calls') ?? []);
 
@@ -82,6 +82,21 @@ class Text
         return $this->responseBuilder->steps->count() < $request->maxSteps()
             ? $this->handle($request)
             : $this->responseBuilder->toResponse();
+    }
+
+    /**
+     * Most services send a string, some a list of parts.
+     */
+    protected function extractText(mixed $content): string
+    {
+        if (! is_array($content)) {
+            return (string) $content;
+        }
+
+        return implode('', array_map(
+            fn (mixed $part): string => data_get($part, 'type') === 'text' ? (string) data_get($part, 'text') : '',
+            $content
+        ));
     }
 
     /**
