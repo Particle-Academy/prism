@@ -261,7 +261,7 @@ describe('Image support with Gemini', function (): void {
                 new UserMessage(
                     'What is this image',
                     additionalContent: [
-                        Image::fromUrl($image),
+                        Image::fromUrl($image)->fetchUrlContent(),
                     ],
                 ),
             ])

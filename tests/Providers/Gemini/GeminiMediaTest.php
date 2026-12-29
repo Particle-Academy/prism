@@ -8,8 +8,12 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use InvalidArgumentException;
 use Prism\Prism\Enums\Provider;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\ValueObjects\Media\Audio;
+use Prism\Prism\ValueObjects\Media\Document;
+use Prism\Prism\ValueObjects\Media\Image;
+use Prism\Prism\ValueObjects\Media\Media;
 use Prism\Prism\ValueObjects\Media\Video;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
 use Tests\Fixtures\FixtureResponse;
@@ -19,6 +23,34 @@ beforeEach(function (): void {
 });
 
 describe('Media support with Gemini', function (): void {
+    it('refuses a url it cannot pass on, without fetching it', function (Media $media): void {
+        Http::fake();
+
+        expect(fn () => Prism::text()
+            ->using(Provider::Gemini, 'gemini-1.5-flash')
+            ->withMessages([new UserMessage('What is this?', additionalContent: [$media])])
+            ->asText())
+            ->toThrow(PrismException::class, 'fetchUrlContent()');
+
+        Http::assertNothingSent();
+    })->with([
+        'image' => fn (): Image => Image::fromUrl('https://example.com/image.png'),
+        'document' => fn (): Document => Document::fromUrl('https://example.com/document.pdf'),
+        'audio' => fn (): Audio => Audio::fromUrl('https://example.com/audio.mp3'),
+        'video' => fn (): Video => Video::fromUrl('https://example.com/video.mp4'),
+    ]);
+
+    it('refuses a url as the input of an image generation, without fetching it', function (): void {
+        Http::fake();
+
+        expect(fn () => Prism::image()
+            ->using(Provider::Gemini, 'gemini-2.5-flash-image')
+            ->withPrompt('Make it blue', [Image::fromUrl('https://example.com/image.png')])
+            ->generate())
+            ->toThrow(PrismException::class, 'fetchUrlContent()');
+
+        Http::assertNothingSent();
+    });
 
     it('can send media from url for video files', function (): void {
         FixtureResponse::fakeResponseSequence('generateContent', 'gemini/media-detection');
@@ -39,7 +71,7 @@ describe('Media support with Gemini', function (): void {
                 new UserMessage(
                     'What is in this video',
                     additionalContent: [
-                        Video::fromUrl($videoUrl),
+                        Video::fromUrl($videoUrl)->fetchUrlContent(),
                     ],
                 ),
             ])
@@ -181,7 +213,7 @@ describe('Media support with Gemini', function (): void {
                 new UserMessage(
                     'What is in this audio',
                     additionalContent: [
-                        Audio::fromUrl($audioUrl),
+                        Audio::fromUrl($audioUrl)->fetchUrlContent(),
                     ],
                 ),
             ])
