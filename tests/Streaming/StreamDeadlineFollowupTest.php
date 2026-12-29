@@ -320,7 +320,7 @@ class LoopbackImage extends Image
 {
     public function requestOnce(string $url, float $startedAt, int $maxBytes): mixed
     {
-        return $this->guardedRequest($url, $startedAt, $maxBytes);
+        return $this->guardedRequest($url, ['127.0.0.1'], $startedAt, $maxBytes);
     }
 
     public static function totalTimeoutFor(?float $remaining, ?float $clientTimeout): float

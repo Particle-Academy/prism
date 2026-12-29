@@ -27,11 +27,10 @@ use Prism\Prism\Exceptions\PrismUrlRefused;
  * And a redirect is a fourth: see Media::fetchPublicUrlContent(), which
  * re-checks every hop rather than letting the client follow one for it.
  *
- * NOT A SANDBOX. A resolution can change between this check and the request
- * (DNS rebinding), which is only closed by pinning the connection to the
- * address that was checked -- something the HTTP client, not this class, would
- * have to do. This raises the cost of the attack from trivial to awkward; it
- * does not make an untrusted URL safe to fetch.
+ * A name can resolve to something else a moment later (DNS rebinding), so the
+ * request has to go to the addresses that were checked: assert() returns them,
+ * and curlResolve() tells curl to use them. A proxy looks the name up itself,
+ * so neither reaches that far.
  */
 class PublicUrl
 {
@@ -58,9 +57,11 @@ class PublicUrl
     ];
 
     /**
+     * @return array<int, string> the addresses that were checked
+     *
      * @throws PrismUrlRefused when the URL is not one a public client could reach
      */
-    public static function assert(string $url, HostResolver $resolver): void
+    public static function assert(string $url, HostResolver $resolver): array
     {
         $parts = parse_url($url);
 
@@ -96,7 +97,7 @@ class PublicUrl
         if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
             self::assertPublicAddress($host, $host);
 
-            return;
+            return [$host];
         }
 
         // The client reads every IPv4 spelling a resolver accepts (hex, octal,
@@ -114,7 +115,7 @@ class PublicUrl
 
             self::assertPublicAddress($address, $address);
 
-            return;
+            return [$address];
         }
 
         $addresses = $resolver->resolve($host);
@@ -128,6 +129,40 @@ class PublicUrl
         foreach ($addresses as $address) {
             self::assertPublicAddress($address, $host);
         }
+
+        return $addresses;
+    }
+
+    /**
+     * The value of CURLOPT_RESOLVE that makes curl connect to these addresses,
+     * instead of looking up the host of the URL itself. curl ignores the case
+     * of the name, but whether it keeps a trailing dot depends on its version,
+     * so the name is given with and without one. A literal address needs none.
+     *
+     * @see https://curl.se/libcurl/c/CURLOPT_RESOLVE.html
+     *
+     * @param  array<int, string>  $addresses
+     * @return array<int, string>
+     */
+    public static function curlResolve(string $url, array $addresses): array
+    {
+        $parts = parse_url($url) ?: [];
+        $host = strtolower($parts['host'] ?? '');
+
+        if (filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) !== false) {
+            return [];
+        }
+
+        $port = $parts['port'] ?? (strtolower($parts['scheme'] ?? '') === 'https' ? 443 : 80);
+        $list = implode(',', array_map(
+            fn (string $address): string => str_contains($address, ':') ? "[{$address}]" : $address,
+            $addresses
+        ));
+
+        return array_map(
+            fn (string $name): string => "{$name}:{$port}:{$list}",
+            array_values(array_unique([$host, rtrim($host, '.'), rtrim($host, '.').'.']))
+        );
     }
 
     /**

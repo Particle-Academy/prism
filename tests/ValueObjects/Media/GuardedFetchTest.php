@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\ValueObjects\Media;
 
+use Illuminate\Http\Client\Request;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismUrlRefused;
+use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Support\HostResolver;
 use Prism\Prism\ValueObjects\Media\Image;
 
@@ -527,4 +530,81 @@ it('refuses a redirect to a HOSTNAME that resolves to an internal address', func
     'the metadata endpoint' => ['169.254.169.254'],
     'IPv6 loopback' => ['::1'],
     'IPv4-mapped loopback' => ['::ffff:127.0.0.1'],
+]);
+
+/*
+|--------------------------------------------------------------------------
+| The request goes to the address that was checked
+|--------------------------------------------------------------------------
+*/
+
+it('connects to the checked address and not to what the name resolves to', function (string $host): void {
+    // The name resolves to the second server. The suite's proxy would look it up itself.
+    Http::globalOptions(['proxy' => '']);
+    $server = proc_open([PHP_BINARY, __DIR__.'/../../Fixtures/two-address-server.php'], [1 => ['pipe', 'w']], $pipes);
+
+    try {
+        $port = trim((string) fgets($pipes[1]));
+        $response = (new class extends Image
+        {
+            public function request(string $url): Response
+            {
+                return $this->guardedRequest($url, ['127.0.0.2'], StreamDeadline::now(), 1024);
+            }
+        })->request("http://{$host}:{$port}/a.png");
+
+        expect($response->body())->toBe('127.0.0.2');
+    } finally {
+        proc_terminate($server);
+        proc_close($server);
+    }
+})->with(['localhost', 'LocalHost', 'localhost.']);
+
+it('gives curl the checked addresses of every host it requests', function (): void {
+    resolvesTo([
+        'public.test' => ['93.184.216.34', '2606:4700:4700::1111'],
+        'other.test' => ['93.184.216.35'],
+    ]);
+    $sent = [];
+    Http::fake(function (Request $request, array $options) use (&$sent) {
+        $sent[$request->url()] = $options['curl'][CURLOPT_RESOLVE] ?? null;
+
+        return match ($request->url()) {
+            'https://public.test/a.png' => Http::response('', 302, ['Location' => 'http://other.test/b.png']),
+            'http://other.test/b.png' => Http::response('', 302, ['Location' => 'http://other.test:8080/c.png']),
+            'http://other.test:8080/c.png' => Http::response('', 302, ['Location' => 'http://93.184.216.36/d.png']),
+            default => Http::response(file_get_contents(__DIR__.'/../../Fixtures/diamond.png')),
+        };
+    });
+
+    Image::fromUrl('https://public.test/a.png')->fetchPublicUrlContent();
+
+    expect($sent)->toBe([
+        'https://public.test/a.png' => [
+            'public.test:443:93.184.216.34,[2606:4700:4700::1111]',
+            'public.test.:443:93.184.216.34,[2606:4700:4700::1111]',
+        ],
+        'http://other.test/b.png' => ['other.test:80:93.184.216.35', 'other.test.:80:93.184.216.35'],
+        'http://other.test:8080/c.png' => ['other.test:8080:93.184.216.35', 'other.test.:8080:93.184.216.35'],
+        'http://93.184.216.36/d.png' => [],
+    ]);
+});
+
+it('refuses a host without an address of the ip version the application asks for', function (string $version, ?string $code): void {
+    resolvesTo(['public.test' => ['93.184.216.34']]);
+    Http::globalOptions(['force_ip_resolve' => $version]);
+    Http::fake(['*' => Http::response(file_get_contents(__DIR__.'/../../Fixtures/diamond.png'))]);
+
+    $refused = null;
+    try {
+        Image::fromUrl('https://public.test/a.png')->fetchPublicUrlContent();
+    } catch (PrismUrlRefused $refusal) {
+        $refused = $refusal->code();
+    }
+
+    expect($refused)->toBe($code);
+    Http::assertSentCount($code === null ? 1 : 0);
+})->with([
+    'v4' => ['v4', null],
+    'v6' => ['v6', 'host_did_not_resolve'],
 ]);
