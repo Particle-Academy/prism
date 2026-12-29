@@ -204,6 +204,10 @@ export default defineConfig({
                 link: "/providers/ollama",
               },
               {
+                text: "OpenAI-compatible APIs",
+                link: "/providers/openai-compatible",
+              },
+              {
                 text: "OpenAI",
                 link: "/providers/openai",
               },
