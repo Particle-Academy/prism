@@ -656,6 +656,22 @@ describe('Anthropic provider tool calls mapping', function (): void {
         ]);
     });
 
+    it('sends an empty provider tool input as an object', function (?string $input): void {
+        $mapped = MessageMap::map([
+            new AssistantMessage(
+                content: '',
+                additionalContent: [
+                    'provider_tool_calls' => [
+                        ['type' => 'server_tool_use', 'id' => 'srvtoolu_xyz789', 'name' => 'web_search', 'input' => $input],
+                    ],
+                ]
+            ),
+        ]);
+
+        expect(json_encode($mapped[0]['content'][0]))
+            ->toBe('{"type":"server_tool_use","id":"srvtoolu_xyz789","name":"web_search","input":{}}');
+    })->with(['{}', '[]', '', null]);
+
     it('maps assistant message with web search tool results', function (): void {
         expect(MessageMap::map([
             new AssistantMessage(
