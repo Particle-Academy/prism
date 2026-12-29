@@ -67,6 +67,7 @@ it('refuses a url before requesting it', function (string $url, string $code): v
     'an unknown host' => ['http://unknown.example.com/a.png', 'host_did_not_resolve'],
     'an escaped host' => ['http://example%2ecom/a.png', 'private_address_refused'],
     'a host with a backslash' => ['http://example.com'.chr(92).'a/a.png', 'private_address_refused'],
+    'a backslash before the host' => ['http://user'.chr(92).'@example.com/a.png', 'private_address_refused'],
     'a host that is not ASCII' => ['http://exämple.com/a.png', 'private_address_refused'],
 ]);
 
