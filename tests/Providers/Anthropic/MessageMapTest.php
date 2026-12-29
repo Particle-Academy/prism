@@ -425,16 +425,15 @@ describe('Anthropic cache mapping', function (): void {
                 [
                     'type' => 'text',
                     'text' => 'Who are you?',
-                    'cache_control' => ['type' => 'ephemeral'],
                 ],
                 [
                     'type' => 'image',
-                    'cache_control' => ['type' => 'ephemeral'],
                     'source' => [
                         'type' => 'base64',
                         'media_type' => 'image/png',
                         'data' => base64_encode(file_get_contents('tests/Fixtures/diamond.png')),
                     ],
+                    'cache_control' => ['type' => 'ephemeral'],
                 ],
             ],
         ]]);
@@ -452,19 +451,32 @@ describe('Anthropic cache mapping', function (): void {
                 [
                     'type' => 'text',
                     'text' => 'Who are you?',
-                    'cache_control' => ['type' => 'ephemeral'],
                 ],
                 [
                     'type' => 'document',
-                    'cache_control' => ['type' => 'ephemeral'],
                     'source' => [
                         'type' => 'base64',
                         'media_type' => 'application/pdf',
                         'data' => base64_encode(file_get_contents('tests/Fixtures/test-pdf.pdf')),
                     ],
+                    'cache_control' => ['type' => 'ephemeral'],
                 ],
             ],
         ]]);
+    });
+
+    it('sets one cache breakpoint on a UserMessage with several attachments', function (): void {
+        $mapped = MessageMap::map([
+            (new UserMessage('Compare these', [
+                Image::fromLocalPath('tests/Fixtures/diamond.png'),
+                Image::fromLocalPath('tests/Fixtures/diamond.png'),
+                Document::fromText('First'),
+                Document::fromText('Second'),
+            ]))->withProviderOptions(['cacheType' => 'ephemeral']),
+        ]);
+
+        expect($mapped[0]['content'])->toHaveCount(5)
+            ->and(array_keys(array_filter($mapped[0]['content'], fn (array $block): bool => isset($block['cache_control']))))->toBe([4]);
     });
 
     it('sets the cache type on an AssistantMessage if cacheType providerOptions is set on message', function (mixed $cacheType): void {
