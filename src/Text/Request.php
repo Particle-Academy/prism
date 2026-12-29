@@ -82,7 +82,7 @@ class Request implements PrismRequest
         protected int|float|null $topP = null,
         protected ?int $topK = null,
         protected array $tools = [],
-        protected array $clientOptions = [],
+        #[\SensitiveParameter] protected array $clientOptions = [],
         protected array $clientRetry = [0],
         protected string|ToolChoice|null $toolChoice = null,
         array $providerOptions = [],

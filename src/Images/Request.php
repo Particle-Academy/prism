@@ -27,7 +27,7 @@ class Request implements PrismRequest
         protected string $providerKey,
         protected array $systemPrompts,
         protected ?string $prompt,
-        protected array $clientOptions,
+        #[\SensitiveParameter] protected array $clientOptions,
         protected array $clientRetry,
         protected array $additionalContent,
         array $providerOptions = [],

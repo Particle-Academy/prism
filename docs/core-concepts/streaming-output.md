@@ -454,7 +454,12 @@ try {
 }
 ```
 
-`asDataStreamResponse()` already catches these for you and sends the client an error before it closes the stream.
+`asDataStreamResponse()` already catches these for you. The client gets an `error` part with a fixed, general text before the stream closes, and the original exception goes to your application's exception handler. The callback you pass to `asDataStreamResponse()` still gets an `ErrorEvent` with the full message, so do not send that message on to a client.
+
+Only `asDataStreamResponse()` catches exceptions. With `asEventStreamResponse()` and `asBroadcast()` the exception goes on to your application: the client gets no `error` event for it, and your callback is not called.
+
+> [!WARNING]
+> An `error` event carries the provider's own message, and all three outputs (`asEventStreamResponse()`, `asDataStreamResponse()` and `asBroadcast()`) send it to the client as it came. The fixed text is only for exceptions. If your clients should not read the provider's messages, go through `asStream()` yourself and send your own text for an `ErrorEvent`.
 
 ## Handling Artifact Events
 
@@ -830,8 +835,8 @@ A few details worth knowing:
 | Stream and step boundaries | `start`, `finish`, `start-step`, `finish-step` |
 | Text boundaries and deltas | `text-start`, `text-delta`, `text-end` |
 | Thinking boundaries and deltas | `reasoning-start`, `reasoning-delta`, `reasoning-end` |
-| Custom tool call | `tool-input-available` with `toolCallId`, `toolName`, `input` |
-| Custom tool result | `tool-output-available`, or `tool-output-error` when unsuccessful |
+| Custom tool call | `tool-input-available` with `toolCallId`, `toolName`, `input`; or `tool-input-error` when the arguments cannot be read, with an `errorText` of Prism's own that names the tool |
+| Custom tool result | `tool-output-available`, also when the tool failed; `output` then holds the text the model reads |
 | Artifact | `data-artifact`; artifact fields use `mimeType` in this protocol |
 | Citation, pending approval, tool-call delta | `data-citation`, `data-tool_approval_request`, `data-tool_call_delta`; `data` holds the event's serialized payload |
 | Error | `error` with `errorText` |

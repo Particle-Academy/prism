@@ -102,6 +102,10 @@ A trailing slash, or a difference in the case of the scheme or host, is the same
 
 Whitespace around an `api_key` is removed. A key with a line break inside is refused with an `InvalidArgumentException` before any request is made. A custom provider registered with `extend()` gets its key as configured.
 
+### Redirects
+
+Prism follows a redirect from a provider only when it stays on the same scheme, host and port. Any other redirect is refused with `PrismUrlRefused` (code `redirect_refused`), and no request with your key or prompt goes to the other address. If your gateway redirects, set `url` to its final address.
+
 ### Per-call urls may not choose a private address
 
 A `url` in `config/prism.php` may point anywhere, including a model server on `localhost` or the local network. A `url` passed for one call may not. Before any request is made, a per-call `url` is refused with `PrismUrlRefused` (code `private_address_refused`) when its host is:

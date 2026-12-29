@@ -53,7 +53,7 @@ class Prism extends Facade
                 private readonly PrismFake $fake
             ) {}
 
-            public function resolve(ProviderEnum|string $name, array $providerConfig = []): PrismFake
+            public function resolve(ProviderEnum|string $name, #[\SensitiveParameter] array $providerConfig = []): PrismFake
             {
                 $this->fake->setProviderConfig($providerConfig);
 
@@ -67,7 +67,7 @@ class Prism extends Facade
     /**
      * @param  array<string,mixed>  $providerConfig
      */
-    public static function provider(ProviderEnum|string $name, array $providerConfig = []): Provider
+    public static function provider(ProviderEnum|string $name, #[\SensitiveParameter] array $providerConfig = []): Provider
     {
         return app(PrismManager::class)->resolve($name, $providerConfig);
     }

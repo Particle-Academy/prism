@@ -5,8 +5,11 @@ namespace Prism\Prism\Http\Controllers;
 use Illuminate\Support\ItemNotFoundException;
 use Illuminate\Support\Str;
 use JsonException;
+use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismServerException;
 use Prism\Prism\Facades\PrismServer;
+use Prism\Prism\Streaming\Events\ErrorEvent;
+use Prism\Prism\Streaming\Events\StreamEndEvent;
 use Prism\Prism\Streaming\Events\TextDeltaEvent;
 use Prism\Prism\Text\PendingRequest;
 use Prism\Prism\Text\Response as TextResponse;
@@ -75,8 +78,22 @@ class PrismChatController
         $created = now()->timestamp;
 
         return response()->stream(function () use ($generator, $id, $created, $model): void {
+            $failure = null;
+            $reason = null;
+
             try {
                 foreach ($generator->asStream() as $chunk) {
+                    if ($chunk instanceof ErrorEvent && ! $chunk->recoverable) {
+                        $failure ??= sprintf('[%s] %s', $chunk->errorType, $chunk->message);
+                    } elseif ($chunk instanceof StreamEndEvent) {
+                        $reason = $chunk->finishReason;
+                    }
+
+                    // A failed reply gets no more text. The rest is still read, so the stream ends as usual.
+                    if ($failure !== null) {
+                        continue;
+                    }
+
                     if (! $chunk instanceof TextDeltaEvent) {
                         continue;
                     }
@@ -94,6 +111,22 @@ class PrismChatController
                         ]],
                     ]);
                 }
+
+                // A stream that never says why it ended may be cut short, so it is not given as complete.
+                if ($failure !== null || ! $reason instanceof FinishReason || $reason === FinishReason::Error) {
+                    throw new PrismServerException(sprintf('The reply of "%s" ended with an error: %s', $model, $failure ?? 'no reason given'));
+                }
+
+                $this->sendEvent([
+                    'id' => $id,
+                    'object' => 'chat.completion.chunk',
+                    'created' => $created,
+                    'model' => $model,
+                    'choices' => [[
+                        'delta' => new stdClass,
+                        'finish_reason' => $this->finishReason($reason),
+                    ]],
+                ]);
             } catch (Throwable $e) {
                 // The status line is already sent, so a failure goes out as an OpenAI-style error event. It
                 // must not escape: the exception page would be written into the stream, provider body and all.
@@ -243,7 +276,16 @@ class PrismChatController
     {
         $response = $generator->asText();
 
+        if ($response->finishReason === FinishReason::Error) {
+            throw new PrismServerException(sprintf('The reply of "%s" ended with an error.', $model));
+        }
+
         $toolCalls = $this->returnedToolCalls($response, $returnedTools);
+
+        // After any other reason a call can be incomplete. Leaving it out would not tell the caller.
+        if ($toolCalls !== [] && ! in_array($response->finishReason, [FinishReason::ToolCalls, FinishReason::Stop], true)) {
+            throw new PrismServerException(sprintf('The reply of "%s" called a returned tool but ended as "%s".', $model, $response->finishReason->value));
+        }
 
         if ($toolCalls !== []) {
             $text = $this->textFromResponse($response);
@@ -281,7 +323,7 @@ class PrismChatController
                         'content' => $this->textFromResponse($response),
                         'role' => 'assistant',
                     ],
-                    'finish_reason' => 'stop',
+                    'finish_reason' => $this->finishReason($response->finishReason),
                 ],
             ],
         ];
@@ -290,14 +332,16 @@ class PrismChatController
     }
 
     /**
-     * The final step's calls to returned tools. Calls to tools the server runs are never listed.
+     * The final step's calls to returned tools. Calls to tools the server runs are never listed. A reply
+     * that was cut off, filtered or refused gives none: such a call can be incomplete.
      *
      * @param  array<int, string>  $returnedTools
      * @return array<int, ToolCall>
      */
     protected function returnedToolCalls(TextResponse $response, array $returnedTools): array
     {
-        if ($returnedTools === []) {
+        if ($returnedTools === []
+            || in_array($response->finishReason, [FinishReason::Length, FinishReason::ContentFilter, FinishReason::Refusal], true)) {
             return [];
         }
 
@@ -403,6 +447,19 @@ class PrismChatController
                 ? null
                 : ['reasoning_tokens' => $usage->thoughtTokens],
         ], fn (mixed $value): bool => $value !== null);
+    }
+
+    /**
+     * OpenAI's word for why the reply ended, so one that was cut off or withheld is not read as complete.
+     * OpenAI has no word for a refusal; `content_filter` is the nearest.
+     */
+    protected function finishReason(FinishReason $reason): string
+    {
+        return match ($reason) {
+            FinishReason::Length => 'length',
+            FinishReason::ContentFilter, FinishReason::Refusal => 'content_filter',
+            default => 'stop',
+        };
     }
 
     protected function textFromResponse(TextResponse $response): string

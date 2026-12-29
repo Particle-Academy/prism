@@ -301,6 +301,8 @@ try {
 }
 ```
 
+A reply that does not say whether your content was flagged is an error too, never "not flagged". Prism throws a `PrismException` when the results are missing or empty, when a result has no `flagged` of true or false, or when a request with texts alone does not get one result for each text. If your app checks content before it is shown, treat the exception as "not checked".
+
 ## Usage Notes
 
 **Thresholds**: Use category scores to implement custom thresholds. Different applications may need different sensitivity levels.

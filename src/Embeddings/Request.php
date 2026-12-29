@@ -24,7 +24,7 @@ class Request implements PrismRequest
     public function __construct(
         protected string $model,
         protected string $providerKey,
-        protected array $clientOptions,
+        #[\SensitiveParameter] protected array $clientOptions,
         protected array $clientRetry,
         array $providerOptions = [],
         protected array $contents = [],

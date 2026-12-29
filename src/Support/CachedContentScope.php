@@ -239,7 +239,7 @@ class CachedContentScope
             return [$create(), false, false];
         }
 
-        $sends->watch(fn (RequestInterface $request, array $options): bool => $scope() === $key && static::sentAsHeld($client, $request, $options));
+        $sends->watch(fn (RequestInterface $request, #[\SensitiveParameter] array $options): bool => $scope() === $key && static::sentAsHeld($client, $request, $options));
 
         try {
             $name = $create();
@@ -368,7 +368,7 @@ class CachedContentScope
      *
      * @param  array<array-key, mixed>  $options  the options it was sent with
      */
-    protected static function sentAsHeld(PendingRequest $client, RequestInterface $request, array $options): bool
+    protected static function sentAsHeld(PendingRequest $client, RequestInterface $request, #[\SensitiveParameter] array $options): bool
     {
         $held = $client->getOptions();
 
