@@ -321,7 +321,7 @@ class Stream
         $deltaToolCalls = data_get($data, 'choices.0.delta.tool_calls', []);
 
         foreach ($deltaToolCalls as $deltaToolCall) {
-            $key = StreamedToolCalls::locate($toolCalls, $deltaToolCall['index'], $deltaToolCall['id'] ?? null);
+            $key = StreamedToolCalls::locate($toolCalls, $deltaToolCall['index'] ?? 0, $deltaToolCall['id'] ?? null);
 
             if (isset($deltaToolCall['type'])) {
                 $toolCalls[$key]['type'] = $deltaToolCall['type'];

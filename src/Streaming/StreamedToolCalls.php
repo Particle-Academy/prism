@@ -18,9 +18,10 @@ class StreamedToolCalls
      * @param  (Closure(): string)|null  $generateId
      * @return int The key of the call in the list
      */
-    public static function locate(array &$toolCalls, int $index, ?string $id, ?Closure $generateId = null): int
+    public static function locate(array &$toolCalls, mixed $index, mixed $id, ?Closure $generateId = null): int
     {
-        $id = $id === '' ? null : $id;
+        $index = self::normalizeIndex($index);
+        $id = self::normalizeId($id);
         $latest = null;
 
         foreach ($toolCalls as $key => $toolCall) {
@@ -53,9 +54,10 @@ class StreamedToolCalls
      * @param  (Closure(): string)|null  $generateId
      * @return int The key of the call in the list
      */
-    public static function start(array &$toolCalls, int $index, ?string $id, ?Closure $generateId = null): int
+    public static function start(array &$toolCalls, mixed $index, mixed $id, ?Closure $generateId = null): int
     {
-        $id = $id === '' ? null : $id;
+        $index = self::normalizeIndex($index);
+        $id = self::normalizeId($id);
         $key = count($toolCalls);
 
         $toolCalls[$key] = [
@@ -65,5 +67,15 @@ class StreamedToolCalls
         ];
 
         return $key;
+    }
+
+    protected static function normalizeIndex(mixed $index): int
+    {
+        return is_numeric($index) ? (int) $index : 0;
+    }
+
+    protected static function normalizeId(mixed $id): ?string
+    {
+        return is_scalar($id) && (string) $id !== '' ? (string) $id : null;
     }
 }
