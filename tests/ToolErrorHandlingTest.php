@@ -194,8 +194,7 @@ it('differentiates between validation errors and runtime errors', function (): v
     $result2 = $tool->handle('/nonexistent/file.txt');
     expect($result2)->toBeInstanceOf(ToolError::class)
         ->and($result2->message)
-        ->toContain('Tool execution error: File not found: /nonexistent/file.txt')
-        ->toContain('This error occurred during tool execution, not due to invalid parameters');
+        ->toBe('Tool execution error: the tool failed and gave no result. It may already have done part of its work. Trying again with the same input may not help.');
 });
 
 // Note: Schema validation for complex types (objects, arrays with specific item types, enums)
@@ -238,8 +237,7 @@ it('handles array parameters that cause runtime errors', function (): void {
     $result = $tool->handle([10, 0]);
     expect($result)->toBeInstanceOf(ToolError::class)
         ->and($result->message)
-        ->toContain('Tool execution error')
-        ->toContain('Cannot divide by zero');
+        ->toBe('Tool execution error: the tool failed and gave no result. It may already have done part of its work. Trying again with the same input may not help.');
 });
 
 it('demonstrates enum parameters without validation', function (): void {

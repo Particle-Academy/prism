@@ -105,7 +105,13 @@ $tool = Tool::as('calculate')
 
 An argument has to fit the type your handler declares. Numeric text is accepted for `int` and `float` when the type can hold the number, so `"1.9"` and `"abc"` are not accepted for `int`. `true` and `false` are not accepted for `string`, `int` or `float`. For `bool`, `1`, `0`, `"yes"`, `"no"`, `"on"`, `"off"` and an empty text are accepted too. When a value does not fit, the handler does not run and the model reads the validation error. Declare `mixed` to take any value.
 
-Use `failed()` to replace the message sent to the model:
+When the tool itself throws, the model does not read what the exception says, because that can hold secrets or personal data. It reads one fixed text:
+
+> Tool execution error: the tool failed and gave no result. It may already have done part of its work. Trying again with the same input may not help.
+
+Prism passes the exception to Laravel's `report()`, so you find it in your log. The same holds for a handler that returns something other than a string or a `ToolOutput`.
+
+Use `failed()` when the model should read something more helpful, such as what it can try instead:
 
 ```php
 use Prism\Prism\ValueObjects\ToolError;
@@ -118,7 +124,27 @@ if ($result instanceof ToolError) {
 }
 ```
 
-`withErrorHandling($callback)` also sets a failure callback; `withErrorHandling()` without a callback restores the application default, or the built-in handler when no application handler is registered. Built-in failure messages can contain exception details and supplied arguments. Use a redacted callback when these can include secrets or personal data.
+`withErrorHandling($callback)` also sets a failure callback; `withErrorHandling()` without a callback restores the application default, or the built-in handler when no application handler is registered. The validation message repeats the arguments the model gave. An exception that a `failed()` callback or the application handler answers is not reported by Prism; call `report()` there if you want it.
+
+### Exceptions written for the model
+
+A package or an application can have exceptions whose message is meant for the model, such as "This order is already closed." Let them implement `Prism\Prism\Contracts\HasMessageForModel`:
+
+```php
+use Prism\Prism\Contracts\HasMessageForModel;
+
+class OrderIsClosed extends RuntimeException implements HasMessageForModel
+{
+    public function __construct()
+    {
+        parent::__construct('This order is already closed. Ask which other order is meant.');
+    }
+}
+```
+
+When a tool throws it, the model and a streaming client read the message, and the exception is not reported. `failed()` and the application handler still come first. Only the exception the tool threw counts, not a previous one. One with an empty message is treated like any other exception: the model reads the fixed text, and it is reported.
+
+Write the whole message yourself. Never put the message of another exception in it: a database or HTTP error can hold keys, addresses and personal data.
 
 ### Application-wide failure handler
 
@@ -140,9 +166,11 @@ public function boot(): void
 
 The callback receives the original exception, tool and supplied parameters. Return only text suitable for the model and the person using your application. A tool's `failed()` callback takes precedence, followed by the application handler, then the built-in handler. A tool configured with `withoutErrorHandling()` asks none of them, and its `handle()` throws. When Prism runs such a tool in a request, the exception ends the request, unless it is a `PrismException`: then its message becomes the tool result, which the model reads and a streaming client receives. Invalid parameters are a `PrismException`.
 
-If the application callback throws or returns anything other than a string, Prism returns `The tool failed.` without falling back to exception details. Returned tool results are unchanged; use [result classification](/advanced/telemetry#tool-failures) for tools that return their own failure values. `ToolInvoked.failed` and `failure` retain their existing meanings; handled exceptions remain `tool_error`.
+If the application callback throws or returns anything other than a string, Prism returns `The tool failed.` When it throws, Prism reports both exceptions, the callback's and the tool's. Returned tool results are unchanged; use [result classification](/advanced/telemetry#tool-failures) for tools that return their own failure values. `ToolInvoked.failed` and `failure` retain their existing meanings; handled exceptions remain `tool_error`.
 
-The registration belongs to the current PHP process and lasts until replaced or cleared with `Prism::handleToolErrorsUsing(null)`. Register it in a service provider's `boot()` so every HTTP, queue and Laravel process-concurrency worker installs the policy. A handler registered only at runtime in one process does not exist in process-concurrency children; tools there use the next handler in precedence order, which can include the built-in message with exception details. Request-specific handlers must be cleared after use in long-lived workers. Prism does not serialize this application callback with tools.
+The registration belongs to the current PHP process and lasts until replaced or cleared with `Prism::handleToolErrorsUsing(null)`. Register it in a service provider's `boot()` so every HTTP, queue and Laravel process-concurrency worker installs the policy. A handler registered only at runtime in one process does not exist in process-concurrency children; tools there use the next handler in precedence order, which can be the built-in one with its fixed text. Request-specific handlers must be cleared after use in long-lived workers. Prism does not serialize this application callback with tools.
+
+To send the message of every exception to the model, as earlier versions did, register `Prism::handleToolErrorsUsing(fn (\Throwable $error): string => $error->getMessage())`. Do this only when no exception of your tools can hold a secret or personal data.
 
 ### Opting Out
 

@@ -78,6 +78,5 @@ it('handles errors in concurrent tools gracefully', function (): void {
 
     expect($result)->toBeInstanceOf(ToolError::class)
         ->and($result->message)
-        ->toContain('Tool execution error')
-        ->toContain('Tool execution failed');
+        ->toBe('Tool execution error: the tool failed and gave no result. It may already have done part of its work. Trying again with the same input may not help.');
 });

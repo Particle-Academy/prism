@@ -30,15 +30,27 @@ it('applies application boot error policy in actual process children and exposes
             expect($result)->toMatch('/\ASafe app failure from process [0-9]+\.\z/D')
                 ->not->toBe('Safe app failure from process '.$report['parent'].'.');
         } elseif ($policy === 'runtime-only') {
-            // This is the documented process-local limit, not a redaction success.
-            expect($result)->toBe('Tool execution error: synthetic-provider-billing-secret. This error occurred during tool execution, not due to invalid parameters.');
+            // The handler of the parent process does not exist in the child.
+            expect($result)->toBe('Tool execution error: the tool failed and gave no result. It may already have done part of its work. Trying again with the same input may not help.');
+        } elseif ($policy === 'type-error') {
+            expect($result)->toBe('Tool execution error: the tool failed and gave no result. It may already have done part of its work. Trying again with the same input may not help.');
+        } elseif ($policy === 'for-the-model') {
+            expect($result)->toBe('Tool execution error: Written for the model. This error occurred during tool execution, not due to invalid parameters.');
+        } elseif ($policy === 'argument') {
+            expect($result)->toStartWith('Parameter validation error: Type mismatch.');
         } else {
             expect($result)->toBe('The tool failed.');
         }
         expect($report['stream'][0]['result'])->toBe($result)->and($report['stream'][0]['error'])->toBe($result);
-        if ($policy !== 'runtime-only') {
-            expect($process->getOutput())->not->toContain('synthetic-provider-billing-secret')->not->toContain('synthetic-callback-secret');
-        }
+        expect($process->getOutput())->not->toContain('synthetic-provider-billing-secret')->not->toContain('synthetic-callback-secret');
+
+        // Reported once, in the process where the tool ran.
+        $reported = is_file($directory.'/storage/logs/reported.txt') ? file($directory.'/storage/logs/reported.txt', FILE_IGNORE_NEW_LINES) : [];
+        expect(array_map(fn (string $line): string => explode(' ', $line, 2)[1], $reported))->toBe(match ($policy) {
+            'throws' => ['synthetic-callback-secret', 'synthetic-provider-billing-secret'],
+            'runtime-only', 'type-error' => ['synthetic-provider-billing-secret'],
+            default => [],
+        })->and(array_filter($reported, fn (string $line): bool => str_starts_with($line, $report['parent'].' ')))->toBe([]);
     } finally {
         $target = str_replace('\\', '/', realpath($directory));
         $parent = str_replace('\\', '/', realpath($root.'/build/app-tool-error-process')).'/';
@@ -47,4 +59,4 @@ it('applies application boot error policy in actual process children and exposes
         }
         (new Filesystem)->deleteDirectory($target);
     }
-})->with(['valid', 'throws', 'non-string', 'runtime-only']);
+})->with(['valid', 'throws', 'non-string', 'runtime-only', 'type-error', 'for-the-model', 'argument']);

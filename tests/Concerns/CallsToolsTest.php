@@ -272,8 +272,8 @@ it('yields failed ToolResultEvent when default error handler catches runtime err
     expect($events)->toHaveCount(1)
         ->and($events[0])->toBeInstanceOf(ToolResultEvent::class)
         ->and($events[0]->success)->toBeFalse()
-        ->and($events[0]->error)->toContain('Tool execution error')
-        ->and($events[0]->toolResult->result)->toContain('Something went wrong')
+        ->and($events[0]->error)->toBe('Tool execution error: the tool failed and gave no result. It may already have done part of its work. Trying again with the same input may not help.')
+        ->and($events[0]->toolResult->result)->toBe('Tool execution error: the tool failed and gave no result. It may already have done part of its work. Trying again with the same input may not help.')
         ->and($toolResults)->toHaveCount(1);
 });
 

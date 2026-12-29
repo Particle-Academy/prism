@@ -12,6 +12,7 @@ use Illuminate\Support\Arr;
 use InvalidArgumentException;
 use Prism\Prism\Concerns\CopiesWithProviderOptions;
 use Prism\Prism\Concerns\HasProviderOptions;
+use Prism\Prism\Contracts\HasMessageForModel;
 use Prism\Prism\Contracts\Schema;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Schema\ArraySchema;
@@ -23,6 +24,7 @@ use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\Support\JsonMap;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Support\ToolErrorHandler;
+use Prism\Prism\Support\ToolFailureReport;
 use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Tools\LaravelMcpTool;
 use Prism\Prism\ValueObjects\ToolError;
@@ -35,6 +37,9 @@ class Tool
 {
     use CopiesWithProviderOptions;
     use HasProviderOptions;
+
+    /** What the model and a client read when a tool throws and the app has set no text. */
+    private const FAILURE_TEXT = 'Tool execution error: the tool failed and gave no result. It may already have done part of its work. Trying again with the same input may not help.';
 
     protected string $name = '';
 
@@ -733,17 +738,73 @@ class Tool
 
         return match ($errorType) {
             'validation' => $this->formatValidationError($e, $providedParams),
-            'runtime' => $this->formatRuntimeError($e),
             default => $this->formatRuntimeError($e),
         };
     }
 
     protected function classifyToolError(Throwable $e): string
     {
-        $isValidationError = $e instanceof TypeError
-            || ($e instanceof Error && str_contains($e->getMessage(), 'Unknown named parameter'));
+        $calls = debug_backtrace(DEBUG_BACKTRACE_PROVIDE_OBJECT | DEBUG_BACKTRACE_IGNORE_ARGS);
 
-        return $isValidationError ? 'validation' : 'runtime';
+        foreach ($calls as $at => $call) {
+            // The innermost handle() of this tool is the one that failed.
+            if ($call['function'] === 'handle' && ($call['object'] ?? null) === $this) {
+                $outer = count($calls) - $at;
+
+                break;
+            }
+        }
+
+        return isset($outer) && self::refusesArguments($e, count($e->getTrace()) - $outer) ? 'validation' : 'runtime';
+    }
+
+    /**
+     * Whether the arguments of the model did not fit, so that the handler never
+     * ran. An error of the same class from inside the handler is a failure of
+     * the tool: the model could do nothing about it.
+     *
+     * @param  int  $calls  how many calls stand between handle() and the error
+     */
+    protected static function refusesArguments(Throwable $e, int $calls): bool
+    {
+        $trace = $e->getTrace();
+
+        if ($calls === 1) {
+            return $e::class === Error::class
+                && $trace[0]['function'] === 'call_user_func'
+                && str_starts_with($e->getMessage(), 'Unknown named parameter ');
+        }
+
+        if ($calls !== 2 || ! $e instanceof TypeError) {
+            return false;
+        }
+
+        if ($trace[1]['function'] === 'coerceArguments') {
+            return true;
+        }
+
+        if ($trace[1]['function'] !== 'call_user_func') {
+            return false;
+        }
+
+        // PHP's own words about the call of the handler. The name of an
+        // anonymous class ends at a zero byte in them.
+        $class = explode("\0", $trace[0]['class'] ?? '');
+        $names = [($class[0] === '' ? '' : $class[0].'::').$trace[0]['function'].'()'];
+
+        if (isset($class[1])) {
+            $names[] = $class[0].'()';
+        }
+
+        foreach ($names as $name) {
+            if (str_starts_with($e->getMessage(), "{$name}: Argument #")
+                || str_starts_with($e->getMessage(), "{$name} expects ")
+                || str_starts_with($e->getMessage(), "Too few arguments to function {$name}, ")) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -765,9 +826,17 @@ class Tool
 
     protected function formatRuntimeError(Throwable $e): string
     {
+        $message = $e instanceof HasMessageForModel ? trim($e->getMessage()) : '';
+
+        if ($message === '') {
+            ToolFailureReport::send($e);
+
+            return self::FAILURE_TEXT;
+        }
+
         return sprintf(
-            'Tool execution error: %s. This error occurred during tool execution, not due to invalid parameters.',
-            $e->getMessage()
+            'Tool execution error: %s This error occurred during tool execution, not due to invalid parameters.',
+            in_array(substr($message, -1), ['.', '!', '?'], true) ? $message : "{$message}."
         );
     }
 
