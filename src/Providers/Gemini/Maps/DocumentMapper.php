@@ -50,7 +50,7 @@ class DocumentMapper extends ProviderMediaMapper
 
     protected function validateMedia(): bool
     {
-        if ($this->media->isUrl()) {
+        if ($this->media->isUrl() && MediaUrlDetector::shouldPassAsFileUri((string) $this->media->url())) {
             return true;
         }
 

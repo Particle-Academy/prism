@@ -180,6 +180,10 @@ class Media implements Arrayable
         return $this->mimeType !== null;
     }
 
+    /**
+     * Whether the bytes can be read without a network request. A URL alone does
+     * not count: call fetchUrlContent() first to download it.
+     */
     public function hasRawContent(): bool
     {
         if ($this->base64 !== null) {
@@ -188,11 +192,8 @@ class Media implements Arrayable
         if ($this->rawContent !== null) {
             return true;
         }
-        if ($this->isFile()) {
-            return true;
-        }
 
-        return $this->isUrl();
+        return $this->isFile();
     }
 
     public function hasUrl(): bool
@@ -220,6 +221,10 @@ class Media implements Arrayable
         return $this->url;
     }
 
+    /**
+     * The bytes, or null when there are none to read. Never makes a network
+     * request: call fetchUrlContent() first for media built from a URL.
+     */
     public function rawContent(): ?string
     {
         if ($this->rawContent) {
@@ -229,8 +234,6 @@ class Media implements Arrayable
             $this->rawContent = file_get_contents($this->localPath) ?: null;
         } elseif ($this->storagePath) {
             $this->rawContent = Storage::get($this->storagePath);
-        } elseif ($this->isUrl()) {
-            $this->fetchUrlContent();
         } elseif ($this->hasBase64()) {
             $this->rawContent = base64_decode((string) $this->base64);
         }
@@ -244,7 +247,13 @@ class Media implements Arrayable
             return $this->base64;
         }
 
-        return $this->base64 = base64_encode((string) $this->rawContent());
+        $content = $this->rawContent();
+
+        if ($content === null) {
+            return null;
+        }
+
+        return $this->base64 = base64_encode($content);
     }
 
     public function mimeType(): ?string
@@ -275,23 +284,25 @@ class Media implements Arrayable
             return $resource;
         }
 
-        if ($this->url) {
-            $this->fetchUrlContent();
-
+        if ($this->rawContent || $this->base64) {
             return $this->createStreamFromContent($this->rawContent());
         }
 
-        if ($this->rawContent || $this->base64) {
-            return $this->createStreamFromContent($this->rawContent());
+        if ($this->isUrl()) {
+            throw new InvalidArgumentException('This media was built from a URL and has not been downloaded. Call fetchUrlContent() on it first.');
         }
 
         throw new InvalidArgumentException('Cannot create resource from media');
     }
 
-    public function fetchUrlContent(): void
+    /**
+     * Download the URL, so the bytes can be read. The URL is requested as it
+     * is, without any checks: only call this for a URL you trust.
+     */
+    public function fetchUrlContent(): static
     {
         if (! $this->url) {
-            return;
+            return $this;
         }
 
         /** @var Response */
@@ -309,6 +320,8 @@ class Media implements Arrayable
         }
 
         $this->rawContent = $content;
+
+        return $this;
     }
 
     /**

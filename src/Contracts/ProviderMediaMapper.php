@@ -24,6 +24,10 @@ abstract class ProviderMediaMapper
         if ($this->validateMedia() === false) {
             $providerName = $this->provider() instanceof Provider ? $this->provider()->value : $this->provider();
 
+            if ($this->media->isUrl() && ! $this->media->hasRawContent()) {
+                throw new PrismException("The $providerName provider cannot take this media by URL. Call fetchUrlContent() on it first to send its content.");
+            }
+
             $calledClass = static::class;
 
             throw new PrismException("The $providerName provider does not support the mediums available in the provided `$calledClass`. Please consult the Prism documentation for more information on which mediums the $providerName provider supports.");
