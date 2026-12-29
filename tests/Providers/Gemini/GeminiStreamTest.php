@@ -9,6 +9,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
+use Prism\Prism\Exceptions\PrismStreamDecodeException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
 use Prism\Prism\Streaming\Events\ErrorEvent;
@@ -669,8 +670,22 @@ describe('tool execution gating', function (): void {
         'MAX_TOKENS on the function call chunk' => [[geminiGatingFunctionCallChunk('MAX_TOKENS')], FinishReason::Length],
         'SAFETY after the function call' => [[geminiGatingFunctionCallChunk(), geminiGatingChunk([['text' => '']], 'SAFETY')], FinishReason::ContentFilter],
         'MALFORMED_FUNCTION_CALL on the function call chunk' => [[geminiGatingFunctionCallChunk('MALFORMED_FUNCTION_CALL')], FinishReason::ContentFilter],
-        'stream ends without a finish reason' => [[geminiGatingFunctionCallChunk()], FinishReason::Stop],
     ]);
+
+    it('never runs function calls when the stream ends without a finish reason', function (): void {
+        Http::fake([
+            '*' => Http::response(geminiGatingSse(geminiGatingFunctionCallChunk()), 200, ['Content-Type' => 'text/event-stream']),
+        ])->preventStrayRequests();
+
+        $calls = 0;
+
+        expect(function () use (&$calls): void {
+            geminiGatingStream($calls);
+        })->toThrow(PrismStreamDecodeException::class, 'the reply holds a function call but gives no finish reason, so none of its calls ran')
+            ->and($calls)->toBe(0);
+
+        Http::assertSentCount(1);
+    });
 
     it('runs function calls once when the turn completes normally', function (array $chunks): void {
         Http::fake([
