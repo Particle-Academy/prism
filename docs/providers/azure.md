@@ -69,6 +69,10 @@ echo $response->structured['text'];
 
 Azure structured requests use `response_format: json_object` with schema instructions in a system message. This integration does not send a native JSON Schema constraint or execute tools on the structured path. Validate application-specific constraints after decoding.
 
+## Refusals
+
+Text, structured and streaming requests throw `Prism\Prism\Exceptions\PrismRefusalException` when the model returns a non-empty refusal, as [OpenAI Chat Completions](/providers/openai#chat-completions-refusals) does. No tool of that reply runs, and text you already received from its stream was provisional. `refusal()` returns the refusal text, which can be sensitive and isn't part of the exception's message.
+
 ## Streaming
 
 Call `asStream()`, `asEventStreamResponse()` or `asDataStreamResponse()` on a text request. Approval-required tools emit a `ToolApprovalRequestEvent` and pause without executing; resume using the decisions described in [Human-in-the-Loop](/core-concepts/human-in-the-loop).

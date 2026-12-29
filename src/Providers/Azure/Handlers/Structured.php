@@ -44,6 +44,7 @@ class Structured
         $data = $this->sendRequest($request);
 
         $this->validateResponse($data);
+        $this->throwOnRefusal($data);
 
         return $this->createResponse($request, $data);
     }

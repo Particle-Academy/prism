@@ -53,6 +53,7 @@ class Text
         $data = $this->sendRequest($request);
 
         $this->validateResponse($data);
+        $this->throwOnRefusal($data);
 
         $finishReason = $this->mapFinishReason($data);
 

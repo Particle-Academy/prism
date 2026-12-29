@@ -29,7 +29,7 @@ The following classes live under `Prism\Prism\Exceptions`. All extend `PrismExce
 | `PrismBatchRequestLimitExceededException` | A local batch exceeds the integration's request count limit |
 | `PrismBatchPayloadSizeExceededException` | A local batch exceeds its configured payload limit |
 | `PrismRunException` | A Perplexity run is incomplete, failed or cancelled, even with HTTP 200 |
-| `PrismRefusalException` | OpenAI Chat Completions supplies a nonempty refusal |
+| `PrismRefusalException` | OpenAI Chat Completions or Azure supplies a nonempty refusal |
 | `PrismServerException` | Server model resolution or message mapping fails, or a reply ended with an error |
 
 A refusal can also be represented by a response's `FinishReason::Refusal`; it does not always throw. Inspect [finish reasons](/core-concepts/text-generation#why-generation-stopped) before treating returned text as a completed result. Streamed deltas are provisional until the stream completes successfully.

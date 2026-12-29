@@ -15,6 +15,7 @@ use Prism\Prism\Concerns\ReportsStreamErrors;
 use Prism\Prism\Concerns\TracksStreamFailureUsage;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Exceptions\PrismRefusalException;
 use Prism\Prism\Exceptions\PrismStreamDecodeException;
 use Prism\Prism\Providers\Azure\Azure;
 use Prism\Prism\Providers\Azure\Concerns\MapsFinishReason;
@@ -177,6 +178,7 @@ class Stream
         stream_set_blocking($stream, true);
 
         $text = '';
+        $refusal = '';
         $toolCalls = [];
         $stepFinishReason = null;
         $failed = false;
@@ -272,7 +274,18 @@ class Stream
                 continue;
             }
 
+            // Earlier text was provisional: a refusal ends the reply before its text is completed or a tool runs.
+            if (is_string($refusalDelta = data_get($data, 'choices.0.delta.refusal'))) {
+                $refusal .= $refusalDelta;
+            }
+
             if (is_string($reason = data_get($data, 'choices.0.finish_reason')) && $reason !== '') {
+                if ($refusal !== '') {
+                    fclose($stream);
+
+                    throw (new PrismRefusalException($refusal, 'Azure'))->withStreamFailureUsage($this->streamFailureUsage());
+                }
+
                 $stepFinishReason = $this->mapFinishReason($data);
             }
 
@@ -336,6 +349,10 @@ class Stream
 
         fclose($stream);
 
+        if ($refusal !== '') {
+            throw (new PrismRefusalException($refusal, 'Azure'))->withStreamFailureUsage($this->streamFailureUsage());
+        }
+
         // Only a reply the server finished is acted on.
         if (! $failed && ! $stepFinishReason instanceof FinishReason && $dataChunkCount > 0) {
             yield $this->incompleteStreamEvent('Azure');
@@ -394,6 +411,7 @@ class Stream
         }
 
         $text = '';
+        $refusal = '';
         $toolCalls = [];
         $stepFinishReason = null;
         $failed = false;
@@ -446,7 +464,16 @@ class Stream
                 continue;
             }
 
+            // Earlier text was provisional: a refusal ends the reply before its text is completed or a tool runs.
+            if (is_string($refusalDelta = data_get($data, 'choices.0.delta.refusal'))) {
+                $refusal .= $refusalDelta;
+            }
+
             if (is_string($reason = data_get($data, 'choices.0.finish_reason')) && $reason !== '') {
+                if ($refusal !== '') {
+                    throw (new PrismRefusalException($refusal, 'Azure'))->withStreamFailureUsage($this->streamFailureUsage());
+                }
+
                 $stepFinishReason = $this->mapFinishReason($data);
             }
 
@@ -525,6 +552,10 @@ class Stream
                     $this->state->addUsage($usage);
                 }
             }
+        }
+
+        if ($refusal !== '') {
+            throw (new PrismRefusalException($refusal, 'Azure'))->withStreamFailureUsage($this->streamFailureUsage());
         }
 
         // Only a reply the server finished is acted on.
@@ -838,6 +869,8 @@ class Stream
 
             return;
         }
+
+        $this->throwOnRefusal($payload);
 
         if ($this->state->shouldEmitStreamStart()) {
             $this->state->withMessageId(EventID::generate())->markStreamStarted();
