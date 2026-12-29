@@ -122,7 +122,7 @@ The controller reads `model`, `messages` and `stream`. Always include a message 
 
 Message roles are limited to `user`, `assistant` and `system`; a `tool` role is refused. An `assistant` message that carries `tool_calls` (or a legacy `function_call`) is refused the same way, with `422 invalid_messages`; its error message names the position in your `messages` array, for example `messages[3]: an assistant message carrying tool calls cannot be replayed; a returned tool call ends the conversation.` Other unreadable messages get the generic message. Unknown top-level fields are ignored. User content can carry supported OpenAI-style text/image parts, while assistant and system content are mapped as text. Use Prism directly for client-tool continuation and approvals.
 
-The non-streaming endpoint serializes `finish_reason` as `tool_calls` when it [returns tool calls](#returning-tool-calls-to-the-caller), and as `stop` otherwise; it does not preserve Prism's refusal, truncation or other finish reasons. Use Prism directly when your workflow needs those distinctions.
+The non-streaming endpoint serializes `finish_reason` as `tool_calls` when it [returns tool calls](#returning-tool-calls-to-the-caller), as `length` when the reply was cut off by a token limit, as `content_filter` when it was filtered or the model refused, and as `stop` otherwise. A reply that ended with an error is a 500, like any other failure. Use Prism directly when your workflow needs to tell a refusal from a filtered reply, or needs the other finish reasons.
 
 ## Returning tool calls to the caller
 
@@ -222,7 +222,7 @@ PrismServer::renderErrorsUsing(function (Throwable $e) {
 
 Whatever your renderer returns is sent as it is, so do not put exception messages in it unless your callers may see them. If the renderer throws, Prism uses the default response and reports both exceptions.
 
-A streaming failure happens after the `200` status has been sent, so the renderer is not used. The failure is reported through your exception handler, and the stream ends with one fixed error event followed by `data: [DONE]`:
+A streaming failure happens after the `200` status has been sent, so the renderer is not used. The failure is reported through your exception handler, and the stream ends with one fixed error event followed by `data: [DONE]`. That is also how it ends when the provider reports an error after the reply has begun; any text already sent is then incomplete. The stream carries no `finish_reason`:
 
 ```text
 data: {"error":{"message":"The server could not complete the request.","type":"server_error","code":null}}
