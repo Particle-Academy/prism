@@ -88,7 +88,9 @@ class Text
                 ], $request->providerOptions())),
             ]);
 
-        return $response->json();
+        $data = $response->json();
+
+        return is_array($data) ? $data : [];
     }
 
     /**

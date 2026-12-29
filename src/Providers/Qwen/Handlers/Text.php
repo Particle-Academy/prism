@@ -140,7 +140,9 @@ class Text
         /** @var Response $response */
         $response = $this->client->post($endpoint, $payload);
 
-        return $response->json();
+        $data = $response->json();
+
+        return is_array($data) ? $data : [];
     }
 
     /**
