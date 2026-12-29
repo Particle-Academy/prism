@@ -8,11 +8,14 @@ use Exception;
 use Throwable;
 
 /**
- * A Prism Server failure that is the caller's to fix, answered with a fixed public message.
+ * A failure Prism Server finds itself, answered with a fixed public message.
  *
- * The exception's own message is for logs. What a caller sees is `publicMessage`, `status`, `type` and
- * `errorCode`, all fixed per case, so nothing internal (provider bodies, upstream URLs, paths, SQL) can
- * reach an API caller through it.
+ * Below status 500 it is the caller's to fix. With the default status of 500 it is a reply that failed,
+ * which is reported to the app and answered like any other server error.
+ *
+ * The exception's own message is for logs and can hold a provider's text. What a caller sees is
+ * `publicMessage`, `status`, `type` and `errorCode`, all fixed per case, so nothing internal (provider
+ * bodies, upstream URLs, paths, SQL) can reach an API caller through it.
  */
 class PrismServerException extends Exception
 {

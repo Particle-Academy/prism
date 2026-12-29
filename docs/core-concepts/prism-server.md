@@ -209,7 +209,7 @@ Errors use the OpenAI shape, `{"error":{"message":"...","type":"...","code":...}
 
 For a 500, the exception is reported through your application's exception handler, so it reaches your logs with its full detail. Requests that fail validation keep Laravel's validation response (422).
 
-To decide the response yourself, register a renderer. Return a response to use it, or `null` to keep the default:
+To decide the response yourself, register a renderer. Return a response to use it, or `null` to keep the default. Without streaming, the renderer also gets a reply that the provider ended with an error, as a `PrismServerException`:
 
 ```php
 use Prism\Prism\Facades\PrismServer;
