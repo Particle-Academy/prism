@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\Http;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\OpenRouter\Maps\MessageMap;
 use Prism\Prism\ValueObjects\Media\Audio;
 use Prism\Prism\ValueObjects\Media\Document;
@@ -489,4 +491,17 @@ describe('content that is exactly "0"', function (): void {
             ]],
         ]]);
     });
+});
+
+it('refuses an audio url, without fetching it', function (): void {
+    Http::fake();
+
+    $messageMap = new MessageMap(
+        messages: [new UserMessage('What is this?', [Audio::fromUrl('https://example.com/audio.mp3')])],
+        systemPrompts: []
+    );
+
+    expect(fn (): array => $messageMap())->toThrow(PrismException::class, 'fetchUrlContent()');
+
+    Http::assertNothingSent();
 });
