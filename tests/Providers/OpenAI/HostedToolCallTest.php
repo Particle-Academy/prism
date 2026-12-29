@@ -6,6 +6,7 @@ namespace Tests\Providers\OpenAI;
 
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
+use Prism\Prism\Exceptions\PrismStructuredDecodingException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
 use Prism\Prism\Schema\ObjectSchema;
@@ -42,12 +43,37 @@ function openAIMessage(string $text): array
     ];
 }
 
+/**
+ * @param  array<string, mixed>  $item
+ */
+function openAIStream(array $item): string
+{
+    return implode('', array_map(
+        fn (array $event): string => 'data: '.json_encode($event)."\n\n",
+        [
+            ['type' => 'response.created', 'response' => ['id' => 'resp_1', 'model' => 'gpt-5.2']],
+            ['type' => 'response.output_item.done', 'output_index' => 0, 'item' => $item],
+            ['type' => 'response.completed', 'response' => openAIAnswer([$item])],
+        ],
+    ));
+}
+
 dataset('hosted tool calls', [
     'image_generation_call',
     'web_search_call',
     'file_search_call',
     'code_interpreter_call',
     'mcp_call',
+]);
+
+dataset('other tool calls', [
+    'computer_call',
+    'local_shell_call',
+    'shell_call',
+    'apply_patch_call',
+    'custom_tool_call',
+    'tool_search_call',
+    'some_new_call',
 ]);
 
 beforeEach(function (): void {
@@ -94,16 +120,11 @@ it('ends a structured request when the answer ends with a hosted tool call', fun
 })->with('hosted tool calls');
 
 it('ends a stream when the answer ends with a hosted tool call', function (string $type): void {
-    $item = ['id' => 'call_1', 'type' => $type, 'status' => 'completed'];
-
-    Http::fake(['*' => Http::response(implode('', array_map(
-        fn (array $event): string => 'data: '.json_encode($event)."\n\n",
-        [
-            ['type' => 'response.created', 'response' => ['id' => 'resp_1', 'model' => 'gpt-5.2']],
-            ['type' => 'response.output_item.done', 'output_index' => 0, 'item' => $item],
-            ['type' => 'response.completed', 'response' => openAIAnswer([$item])],
-        ],
-    )), 200, ['Content-Type' => 'text/event-stream'])]);
+    Http::fake(['*' => Http::response(
+        openAIStream(['id' => 'call_1', 'type' => $type, 'status' => 'completed']),
+        200,
+        ['Content-Type' => 'text/event-stream'],
+    )]);
 
     $events = collect(iterator_to_array(Prism::text()
         ->using('openai', 'gpt-5.2')
@@ -140,3 +161,75 @@ it('still continues after a function call that comes with a hosted tool call', f
         ->and($response->steps[0]->finishReason)->toBe(FinishReason::ToolCalls)
         ->and($response->steps[0]->toolResults[0]->result)->toBe('Detroit');
 });
+
+it('sends no text request without a result after a call that Prism cannot answer', function (string $type): void {
+    Http::fake(['*' => Http::response(openAIAnswer([
+        ['id' => 'call_1', 'call_id' => 'call_1', 'type' => $type, 'status' => 'completed'],
+    ]))]);
+
+    $response = Prism::text()
+        ->using('openai', 'gpt-5.2')
+        ->withPrompt('List the files')
+        ->withProviderTools([new ProviderTool('shell')])
+        ->withMaxSteps(2)
+        ->asText();
+
+    Http::assertSentCount(1);
+
+    expect($response->finishReason)->toBe(FinishReason::ToolCalls)
+        ->and($response->steps)->toHaveCount(1)
+        ->and($response->toolCalls)->toBe([]);
+})->with('other tool calls');
+
+it('sends no structured request without a result after a call that Prism cannot answer', function (string $type): void {
+    Http::fake(['*' => Http::response(openAIAnswer([
+        openAIMessage('{"city":"Detroit"}'),
+        ['id' => 'call_1', 'call_id' => 'call_1', 'type' => $type, 'status' => 'completed'],
+    ]))]);
+
+    $response = Prism::structured()
+        ->using('openai', 'gpt-5.2')
+        ->withSchema(new ObjectSchema('answer', 'The answer', [new StringSchema('city', 'The city')], ['city']))
+        ->withPrompt('Which city?')
+        ->withProviderTools([new ProviderTool('shell')])
+        ->withMaxSteps(2)
+        ->asStructured();
+
+    Http::assertSentCount(1);
+
+    expect($response->finishReason)->toBe(FinishReason::ToolCalls)
+        ->and($response->steps)->toHaveCount(1)
+        ->and($response->structured)->toBe(['city' => 'Detroit']);
+})->with('other tool calls');
+
+it('sends no stream request without a result after a call that Prism cannot answer', function (string $type): void {
+    Http::fake(['*' => Http::response(
+        openAIStream(['id' => 'call_1', 'call_id' => 'call_1', 'type' => $type, 'status' => 'completed']),
+        200,
+        ['Content-Type' => 'text/event-stream'],
+    )]);
+
+    $events = collect(iterator_to_array(Prism::text()
+        ->using('openai', 'gpt-5.2')
+        ->withPrompt('List the files')
+        ->withProviderTools([new ProviderTool('shell')])
+        ->withMaxSteps(2)
+        ->asStream(), false));
+
+    Http::assertSentCount(1);
+
+    expect($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::ToolCalls);
+})->with('other tool calls');
+
+it('rejects a structured answer that holds only a hosted tool call', function (): void {
+    Http::fake(['*' => Http::response(openAIAnswer([
+        ['id' => 'call_1', 'type' => 'web_search_call', 'status' => 'completed'],
+    ]))]);
+
+    Prism::structured()
+        ->using('openai', 'gpt-5.2')
+        ->withSchema(new ObjectSchema('answer', 'The answer', [new StringSchema('city', 'The city')], ['city']))
+        ->withPrompt('Which city?')
+        ->withProviderTools([new ProviderTool('web_search')])
+        ->asStructured();
+})->throws(PrismStructuredDecodingException::class);
