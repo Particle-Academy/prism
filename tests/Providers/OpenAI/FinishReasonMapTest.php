@@ -27,7 +27,7 @@ it('maps completed status with function_call type to ToolCalls', function (): vo
     expect(FinishReasonMap::map('completed', 'function_call'))->toBe(FinishReason::ToolCalls);
 });
 
-it('maps completed status with any _call suffix to ToolCalls', function (): void {
+it('maps completed status with any other _call type to Stop', function (): void {
     expect(FinishReasonMap::map('completed', 'web_search_call'))->toBe(FinishReason::Stop);
 });
 
