@@ -101,6 +101,32 @@ $response = Prism::image()
 
 Without custom filenames, images are automatically named using a default pattern. The `as()` method lets you provide meaningful names that make your code more self-documenting.
 
+## Fetching a URL you did not choose
+
+`fetchUrlContent()` requests any URL it is given. When the URL comes from a user or from a model, use `fetchPublicUrlContent()` instead:
+
+```php
+use Prism\Prism\Exceptions\PrismUrlRefused;
+use Prism\Prism\ValueObjects\Media\Image;
+
+try {
+    $image = Image::fromUrl($request->input('image_url'))->fetchPublicUrlContent();
+} catch (PrismUrlRefused $e) {
+    return back()->withErrors(['image_url' => $e->code()]);
+}
+```
+
+It works on every media type, and only downloads when:
+
+- the URL, and every redirect, is `http` or `https` and points to a public address. A host name is refused when any of its addresses is private, local or reserved
+- there are at most 5 redirects (`maxRedirects`)
+- the content is at most 32 MiB (`maxBytes`)
+- the whole download fits in `prism.request_timeout`
+
+Otherwise it throws a `PrismUrlRefused` with one of these codes: `scheme_not_allowed`, `private_address_refused`, `host_did_not_resolve`, `redirect_refused`, `too_many_redirects` or `media_too_large`. A failed or late download, or an error response, throws a `PrismException`.
+
+This call needs the `curl` PHP extension. The host name is looked up again when the request is made, so keep using network rules on a server that must not reach internal hosts. To look names up in another way, bind your own `Prism\Prism\Support\HostResolver` in the container.
+
 ## Transfer mediums
 
 Providers are not consistent in their support of sending raw contents, base64 and/or URLs (as noted above).

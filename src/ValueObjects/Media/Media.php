@@ -3,14 +3,25 @@
 namespace Prism\Prism\ValueObjects\Media;
 
 use finfo;
+use GuzzleHttp\Exception\GuzzleException;
+use GuzzleHttp\Psr7\DroppingStream;
+use GuzzleHttp\Psr7\StreamWrapper;
+use GuzzleHttp\Psr7\Uri;
+use GuzzleHttp\Psr7\UriResolver;
+use GuzzleHttp\Psr7\Utils;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Filesystem\FilesystemAdapter;
+use Illuminate\Http\Client\HttpClientException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
 use Prism\Prism\Concerns\HasProviderOptions;
+use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Exceptions\PrismUrlRefused;
+use Prism\Prism\Support\HostResolver;
+use Prism\Prism\Support\PublicUrl;
 
 /**
  * @implements Arrayable<string, mixed>
@@ -297,7 +308,8 @@ class Media implements Arrayable
 
     /**
      * Download the URL, so the bytes can be read. The URL is requested as it
-     * is, without any checks: only call this for a URL you trust.
+     * is, without any checks: only call this for a URL you trust, and
+     * fetchPublicUrlContent() for any other.
      */
     public function fetchUrlContent(): static
     {
@@ -325,6 +337,62 @@ class Media implements Arrayable
     }
 
     /**
+     * Download a URL you did not choose yourself, such as one from user input
+     * or from a model. The URL, and every redirect, must be http or https and
+     * must point to a public address. The download is limited in size, and
+     * `prism.request_timeout` limits the time of the whole call.
+     *
+     * @throws PrismUrlRefused
+     */
+    public function fetchPublicUrlContent(int $maxRedirects = 5, int $maxBytes = 32 * 1024 * 1024): static
+    {
+        if (! $this->url) {
+            return $this;
+        }
+
+        $url = $this->url;
+        $deadline = microtime(true) + max(1, (int) config('prism.request_timeout', 30));
+
+        for ($redirects = 0; ; $redirects++) {
+            try {
+                PublicUrl::assert($url, resolve(HostResolver::class));
+            } catch (PrismUrlRefused $refused) {
+                throw $redirects === 0
+                    ? $refused
+                    : new PrismUrlRefused('redirect_refused', 'The media URL redirected to a URL that cannot be fetched.');
+            }
+
+            $response = $this->requestBounded($url, $maxBytes, $deadline - microtime(true));
+
+            if (! $response->redirect() || $response->header('Location') === '') {
+                break;
+            }
+
+            if ($redirects >= $maxRedirects) {
+                throw new PrismUrlRefused('too_many_redirects', "The media URL redirected more than {$maxRedirects} times.");
+            }
+
+            try {
+                $url = (string) UriResolver::resolve(new Uri($url), new Uri($response->header('Location')));
+            } catch (InvalidArgumentException) {
+                throw new PrismUrlRefused('redirect_refused', 'The media URL redirected to a URL that cannot be fetched.');
+            }
+        }
+
+        if (! $response->successful()) {
+            throw new PrismException("The media URL could not be fetched: the server responded with status {$response->status()}.");
+        }
+
+        if ($response->body() === '') {
+            throw new PrismException('The media URL returned no content.');
+        }
+
+        $this->rawContent = $response->body();
+
+        return $this;
+    }
+
+    /**
      * @return array<string, mixed>
      */
     #[\Override]
@@ -339,6 +407,43 @@ class Media implements Arrayable
             'storage_path' => $this->storagePath,
             'filename' => $this->filename,
         ];
+    }
+
+    /**
+     * One GET request that is stopped once the response is over the limit, or
+     * when the time is up.
+     */
+    protected function requestBounded(string $url, int $maxBytes, float $seconds): Response
+    {
+        // Only cURL limits the time of a whole request.
+        if (! function_exists('curl_exec')) {
+            throw new PrismException('fetchPublicUrlContent() needs the curl PHP extension.');
+        }
+
+        if ($seconds <= 0) {
+            throw new PrismException('The media URL could not be fetched in time.');
+        }
+
+        $body = Utils::streamFor(Utils::tryFopen('php://temp', 'w+'));
+
+        try {
+            /** @var Response $response */
+            $response = Http::withoutRedirecting()
+                ->withOptions([
+                    'sink' => StreamWrapper::getResource(new DroppingStream($body, $maxBytes + 1)),
+                    'timeout' => $seconds,
+                ])
+                ->get($url);
+        } catch (HttpClientException|GuzzleException) {
+            // No previous exception: its message can contain the full URL.
+            $response = null;
+        }
+
+        if ($body->getSize() > $maxBytes) {
+            throw new PrismUrlRefused('media_too_large', "The media is larger than {$maxBytes} bytes.");
+        }
+
+        return $response ?? throw new PrismException('The media URL could not be fetched.');
     }
 
     /**

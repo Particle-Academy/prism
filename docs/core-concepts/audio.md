@@ -98,7 +98,7 @@ echo $response->text;
 ```
 
 > [!IMPORTANT]
-> Prism does not download a URL by itself. Speech-to-text needs the content of the file, so call `fetchUrlContent()` on audio made with `Audio::fromUrl()`. It requests the URL from your server without any checks, so only use it with a URL you trust.
+> Prism does not download a URL by itself. Speech-to-text needs the content of the file, so call `fetchUrlContent()` on audio made with `Audio::fromUrl()`. It requests the URL from your server without any checks, so only use it with a URL you trust. For any other URL, see [Fetching a URL you did not choose](/input-modalities/images#fetching-a-url-you-did-not-choose).
 
 ## Working with Audio Files
 
