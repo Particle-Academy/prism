@@ -3,4 +3,4 @@ If you believe you have found a security vulnerability in Prism, we encourage yo
 
 We will investigate all legitimate reports and do our best to quickly fix the problem.
 
-Email `security@echolabs.dev` to disclose any security vulnerabilities.
+Please do not open a public issue. [Report it privately on GitHub](https://github.com/Particle-Academy/prism/security/advisories/new) instead.
