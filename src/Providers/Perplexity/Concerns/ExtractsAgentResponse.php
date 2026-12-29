@@ -101,7 +101,9 @@ trait ExtractsAgentResponse
         $results = [];
 
         foreach ($this->outputItemsOfType($data, 'search_results') as $item) {
-            foreach (data_get($item, 'results') ?? [] as $result) {
+            $found = data_get($item, 'results');
+
+            foreach (is_array($found) ? $found : [] as $result) {
                 $results[] = $result;
             }
         }

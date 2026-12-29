@@ -8,6 +8,7 @@ use Generator;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Prism\Prism\Concerns\TracksStreamFailureUsage;
+use Prism\Prism\Enums\Citations\CitationSourceType;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider as ProviderEnum;
 use Prism\Prism\Exceptions\PrismException;
@@ -20,6 +21,7 @@ use Prism\Prism\Providers\Perplexity\Concerns\ExtractsMeta;
 use Prism\Prism\Providers\Perplexity\Concerns\ExtractsUsage;
 use Prism\Prism\Providers\Perplexity\Concerns\HandlesHttpRequests;
 use Prism\Prism\Streaming\EventID;
+use Prism\Prism\Streaming\Events\CitationEvent;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
 use Prism\Prism\Streaming\Events\StepStartEvent;
@@ -32,6 +34,8 @@ use Prism\Prism\Streaming\Events\TextStartEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Text\Request;
+use Prism\Prism\ValueObjects\Citation;
+use Prism\Prism\ValueObjects\MessagePartWithCitations;
 use Prism\Prism\ValueObjects\Usage;
 use Psr\Http\Message\StreamInterface;
 use Throwable;
@@ -80,6 +84,8 @@ class Stream
         $text = '';
         $finishReason = null;
         $stepUsage = null;
+        $citationUrls = [];
+        $searchResults = [];
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
             $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($response->getBody()));
@@ -115,8 +121,15 @@ class Stream
             // chunks carry the running usage on every chunk. The latest one wins.
             $stepUsage = $this->extractStepUsage($terminal ? $run : $data) ?? $stepUsage;
 
+            // The sources of the answer: the Agent API puts them on the terminal run
+            // snapshot, Sonar-shaped chunks repeat them. The latest list wins.
+            $citationUrls = $this->nonEmptyList($data['citations'] ?? null) ?? $citationUrls;
+            $searchResults = $this->nonEmptyList($this->extractsSearchResults($run))
+                ?? $this->nonEmptyList($data['search_results'] ?? null)
+                ?? $searchResults;
+
             // Once the run has ended (an unrecoverable error or its first terminal),
-            // later chunks only update usage: content after the ending is not part
+            // later chunks only update usage and sources: content after the ending is not part
             // of the run, and a repeated terminal must not end the stream twice.
             if ($finishReason instanceof FinishReason) {
                 continue;
@@ -191,6 +204,21 @@ class Stream
             );
         }
 
+        $citations = $finishReason === FinishReason::Error ? [] : $this->mapCitations($citationUrls, $searchResults);
+
+        if ($citations !== []) {
+            $this->state->addCitation(new MessagePartWithCitations(outputText: $text, citations: $citations));
+
+            foreach ($citations as $citation) {
+                yield new CitationEvent(
+                    id: EventID::generate(),
+                    timestamp: time(),
+                    citation: $citation,
+                    messageId: $this->state->messageId(),
+                );
+            }
+        }
+
         if ($stepUsage instanceof Usage) {
             $this->state->addUsage($stepUsage);
         }
@@ -210,7 +238,77 @@ class Stream
             timestamp: time(),
             finishReason: $this->state->finishReason() ?? FinishReason::Stop,
             usage: $this->state->usage() ?? new Usage(0, 0),
+            citations: $this->state->citations() ?: null,
         );
+    }
+
+    /**
+     * @return non-empty-list<mixed>|null
+     */
+    protected function nonEmptyList(mixed $value): ?array
+    {
+        return is_array($value) && $value !== [] && array_is_list($value) ? $value : null;
+    }
+
+    /**
+     * One citation for each source. `citationIndex` is the number a marker such
+     * as `[1]` in the answer uses: the search result's own id, or its position.
+     *
+     * @param  list<mixed>  $citationUrls
+     * @param  list<mixed>  $searchResults
+     * @return list<Citation>
+     */
+    protected function mapCitations(array $citationUrls, array $searchResults): array
+    {
+        $sources = [];
+        $resultsByUrl = [];
+
+        foreach ($searchResults as $position => $result) {
+            if (! is_array($result)) {
+                continue;
+            }
+
+            $url = $result['url'] ?? null;
+
+            if (! is_string($url)) {
+                continue;
+            }
+
+            $id = $result['id'] ?? null;
+            $resultsByUrl[$url] = $result;
+            $sources[] = [$url, $result, is_int($id) ? $id : $position + 1];
+        }
+
+        if ($citationUrls !== []) {
+            $sources = [];
+
+            foreach ($citationUrls as $position => $url) {
+                if (is_string($url)) {
+                    $sources[] = [$url, $resultsByUrl[$url] ?? [], $position + 1];
+                }
+            }
+        }
+
+        $citations = [];
+
+        foreach ($sources as [$url, $result, $number]) {
+            if ($url === '') {
+                continue;
+            }
+
+            $title = $result['title'] ?? null;
+            $snippet = $result['snippet'] ?? null;
+
+            $citations[] = new Citation(
+                sourceType: CitationSourceType::Url,
+                source: $url,
+                sourceText: is_string($snippet) ? $snippet : null,
+                sourceTitle: is_string($title) ? $title : null,
+                additionalContent: ['citationIndex' => $number],
+            );
+        }
+
+        return $citations;
     }
 
     /**

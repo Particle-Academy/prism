@@ -195,6 +195,8 @@ Use `withSystemPrompt()` for Agent API instructions. User and assistant messages
 ### Additional fields
 Read provider-specific fields from `$response->additionalContent`. Available keys include `search_results`, `fetch_url_results`, `resolved_model`, `response_id`, `response_status`, `annotations`, `usage` and `reasoning`. Citation annotations are in `annotations`; there is no top-level `citations` key. Check whether a key is present before reading it.
 
+With `asStream()`, Prism emits a `CitationEvent` for each search result after the text completes. The same sources are in `StreamEndEvent::$citations`. Each citation's `additionalContent['citationIndex']` is the number used by markers such as `[1]` in the answer. Titles and snippets are included when Perplexity sends them. A stream that ends with an error has no citations.
+
 ### Token Usage
 
 `usage.input_tokens` maps to `promptTokens` and `usage.output_tokens` maps to `completionTokens`, with the older `prompt_tokens`/`completion_tokens` keys used as fallbacks. Cache and thought token fields remain `null`. `usage.cost.total_cost` maps to `Usage::$cost`, including a reported zero; absence leaves `cost` null. Read the full ledger from `additionalContent['usage']` rather than deriving a bill from token counts alone.
