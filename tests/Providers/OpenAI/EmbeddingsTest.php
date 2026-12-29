@@ -6,6 +6,7 @@ namespace Tests\Providers\OpenAI;
 
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\Provider;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\ValueObjects\Embedding;
 use Tests\Fixtures\FixtureResponse;
@@ -118,3 +119,43 @@ it('allows setting provider options like dimensions', function (): void {
     expect($response->embeddings[0]->embedding)->toBe($embedding->embedding);
     expect($response->usage->tokens)->toBeNumeric();
 });
+
+it('decodes base64 embeddings', function (): void {
+    // 1.0, -2.0 and 0.5 as little endian 32 bit floats
+    Http::fake([
+        'v1/embeddings' => Http::response([
+            'data' => [['object' => 'embedding', 'index' => 0, 'embedding' => 'AACAPwAAAMAAAAA/']],
+            'model' => 'text-embedding-3-small',
+            'usage' => ['prompt_tokens' => 2, 'total_tokens' => 2],
+        ]),
+    ])->preventStrayRequests();
+
+    $response = Prism::embeddings()
+        ->using(Provider::OpenAI, 'text-embedding-3-small')
+        ->withProviderOptions(['encoding_format' => 'base64'])
+        ->fromInput('Hello')
+        ->asEmbeddings();
+
+    Http::assertSent(fn ($request): bool => $request['encoding_format'] === 'base64');
+
+    expect($response->embeddings[0]->embedding)->toBe([1.0, -2.0, 0.5]);
+});
+
+it('throws a PrismException for a base64 embedding it can not decode', function (string $embedding): void {
+    Http::fake([
+        'v1/embeddings' => Http::response([
+            'data' => [['object' => 'embedding', 'index' => 0, 'embedding' => $embedding]],
+            'model' => 'text-embedding-3-small',
+        ]),
+    ])->preventStrayRequests();
+
+    Prism::embeddings()
+        ->using(Provider::OpenAI, 'text-embedding-3-small')
+        ->withProviderOptions(['encoding_format' => 'base64'])
+        ->fromInput('Hello')
+        ->asEmbeddings();
+})->with([
+    'not base64' => ['%%%'],
+    'an incomplete float' => ['AACA'],
+    'empty' => [''],
+])->throws(PrismException::class);
