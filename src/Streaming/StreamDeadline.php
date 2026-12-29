@@ -224,7 +224,7 @@ class StreamDeadline
      *
      * @param  array<array-key, mixed>  $options
      */
-    public static function fromOptions(array $options, ?float $startedAt = null): ?self
+    public static function fromOptions(#[\SensitiveParameter] array $options, ?float $startedAt = null): ?self
     {
         $seconds = self::secondsFrom($options);
 
@@ -243,7 +243,7 @@ class StreamDeadline
      *
      * @param  array<array-key, mixed>  $options
      */
-    public static function secondsFrom(array $options): ?float
+    public static function secondsFrom(#[\SensitiveParameter] array $options): ?float
     {
         if (array_key_exists(self::OPTION, $options) && $options[self::OPTION] !== null) {
             return self::validSeconds($options[self::OPTION], 'The stream_deadline client option');

@@ -588,7 +588,8 @@ trait CallsTools
 
                 try {
                     $client = get_object_vars($this)['client'] ?? null;
-                    ReplayPreflight::check(static::class, $future, $runs instanceof ToolCall, $client instanceof PendingRequest ? $client->getOptions() : null);
+                    $clientOptions = $client instanceof PendingRequest ? array_intersect_key($client->getOptions(), array_flip(ReplayPreflight::CLIENT_OPTIONS_READ)) : null;
+                    ReplayPreflight::check(static::class, $future, $runs instanceof ToolCall, $clientOptions);
                 } catch (PrismDuplicateToolCallId|PrismUnresolvedToolResult $refusal) {
                     throw $runs instanceof ToolCall && self::canBeSent($withoutARun) ? $refusal->forWaitingCall($runs) : $refusal;
                 }

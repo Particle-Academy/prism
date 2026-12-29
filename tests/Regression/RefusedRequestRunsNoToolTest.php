@@ -2,13 +2,16 @@
 
 declare(strict_types=1);
 
+use Illuminate\Http\Client\Request as SentRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Concerns\InitializesClient;
 use Prism\Prism\Contracts\Schema;
 use Prism\Prism\Enums\ToolChoice;
+use Prism\Prism\Exceptions\PrismDuplicateToolCallId;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismInvalidStreamDeadlineException;
+use Prism\Prism\Exceptions\PrismUnwritableRequest;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
 use Prism\Prism\PrismManager;
@@ -37,6 +40,7 @@ use Prism\Prism\Providers\Z\Handlers\Stream as ZStream;
 use Prism\Prism\Providers\Z\Handlers\Structured as ZStructured;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
+use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Support\ReplayPreflight;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -45,6 +49,7 @@ use Prism\Prism\ValueObjects\Messages\UserMessage;
 use Prism\Prism\ValueObjects\ToolApprovalRequest;
 use Prism\Prism\ValueObjects\ToolApprovalResponse;
 use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\ToolResult;
 
 // A request that its own building refuses is refused before an approved tool
 // runs, with the same error, however often the conversation is sent. A request
@@ -86,6 +91,9 @@ const REFUSED_STREAMS = [
 const REFUSED_NOT_COUNTED = ['anthropic', 'openai', 'openrouter', 'requesty'];
 
 const REFUSED_NO_STEP = 'Maximum tool call chain depth exceeded';
+
+/** A key that is found wherever it stands. */
+const REFUSED_KEY = 'REFUSED-MARKED-KEY';
 
 /** A stream handler of an application that changes nothing. */
 class RefusedOwnStream extends GroqStream {}
@@ -195,7 +203,7 @@ function refusedReply(string $provider, bool $stream): string
 function refusedServer(string $provider, string $way): ArrayObject
 {
     foreach ([...array_keys(REFUSED_WAYS), 'openai', 'anthropic'] as $name) {
-        config()->set("prism.providers.{$name}.api_key", 'k');
+        config()->set("prism.providers.{$name}.api_key", config('refused.key', 'k'));
     }
 
     config()->set('prism.providers.azure.url', config('refused.azure_url', 'https://example.openai.azure.com/openai/deployments/m'));
@@ -479,4 +487,182 @@ it('leaves the steps to a stream handler of an application that reads the reply 
     app(PrismManager::class)->extend('own', fn (): Provider => new RefusedOwnProvider(RefusedOwnReading::class));
 
     refusedIsSent(refusedPlay('own', 'stream', [fn ($request) => $request->withMaxSteps(0)])[0], 'own', 'stream');
+});
+
+/** Whether a value holds the marked key, in its arrays and objects too. */
+function refusedHolds(mixed $value, SplObjectStorage $seen = new SplObjectStorage): bool
+{
+    if (is_string($value)) {
+        return str_contains($value, REFUSED_KEY);
+    }
+
+    if (is_object($value)) {
+        // What a closure or a hidden argument holds is in no trace.
+        if ($value instanceof Closure || $value instanceof SensitiveParameterValue || isset($seen[$value])) {
+            return false;
+        }
+
+        $seen[$value] = true;
+        $value = (array) $value;
+    }
+
+    foreach (is_array($value) ? $value : [] as $name => $one) {
+        if (refusedHolds($name, $seen) || refusedHolds($one, $seen)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
+ * The methods in the traces of an error, and of every error before it, that
+ * have the marked key in an argument. What called the test is left out: it
+ * holds the test itself and with it the configuration.
+ *
+ * @param  int  $outer  how many calls stand above what the test called
+ * @return list<string>
+ */
+function refusedTraceHolds(?Throwable $error, int $outer): array
+{
+    $holds = [];
+
+    for ($each = $error; $each instanceof Throwable; $each = $each->getPrevious()) {
+        foreach (array_slice($each->getTrace(), 0, max(0, count($each->getTrace()) - $outer)) as $frame) {
+            if (refusedHolds($frame['args'] ?? [])) {
+                $holds[] = $frame['function'];
+            }
+        }
+    }
+
+    return $holds;
+}
+
+/** What the closure throws. */
+function refusedThrown(Closure $do): ?Throwable
+{
+    try {
+        $do();
+    } catch (Throwable $error) {
+        return $error;
+    }
+
+    return null;
+}
+
+function refusedUnmarked(mixed $value): never
+{
+    throw new RuntimeException('unmarked');
+}
+
+function refusedMarked(#[SensitiveParameter] mixed $value): never
+{
+    throw new RuntimeException('marked');
+}
+
+/** Changes a request so that it is refused in one of five ways. */
+function refusedMadeWrong(object $request, string $provider, string $how): void
+{
+    if ($how === 'a deadline') {
+        $request->withClientOptions(['stream_deadline' => -1]);
+    } elseif ($how === 'no step') {
+        $request->withMaxSteps(0);
+    } elseif ($how === 'a tool choice') {
+        $request->withToolChoice(ToolChoice::None);
+    } else {
+        // One id names two calls, and the first of them has two results; or a text is no UTF-8.
+        [$id, $callId] = $provider === 'openai' ? ['fc_1', 'call_1'] : ['call_1', null];
+        $look = fn (string $text): ToolResultMessage => new ToolResultMessage([new ToolResult($id, 'look', ['to' => 'Al'], $text, $callId)]);
+        $request->withMessages([
+            new UserMessage($how === 'a text' ? "caf\xE9" : 'go'),
+            ...($how === 'a text' ? [] : [new AssistantMessage('', [new ToolCall($id, 'look', ['to' => 'Al'], $callId)]), $look('seen'), $look('seen again')]),
+            new AssistantMessage('', [new ToolCall($id, 'pay', ['to' => 'Bob'], $callId)], [], [new ToolApprovalRequest('apr_1', $id)]),
+            new ToolResultMessage([], [new ToolApprovalResponse('apr_1', true)]),
+        ]);
+    }
+}
+
+const REFUSED_WRONG = [
+    'a deadline' => PrismInvalidStreamDeadlineException::class, 'no step' => PrismException::class,
+    'a tool choice' => PrismException::class, 'a repeated id' => PrismDuplicateToolCallId::class,
+    'a text' => PrismUnwritableRequest::class,
+];
+
+describe('the key of the client', function (): void {
+    beforeEach(function (): void {
+        // On, an error holds no arguments at all.
+        $this->ignoresArguments = ini_set('zend.exception_ignore_args', '0');
+        config()->set('refused.key', REFUSED_KEY);
+    });
+
+    afterEach(function (): void {
+        ini_set('zend.exception_ignore_args', (string) $this->ignoresArguments);
+    });
+
+    it('is in no argument of the trace when a request is refused before a tool runs', function (string $provider, string $header, string $sent, string $how): void {
+        $outer = count(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS));
+        $seen = refusedPlay($provider, 'stream', [fn (object $request) => refusedMadeWrong($request, $provider, $how), fn (): null => null]);
+
+        refusedIsRefused($seen[0], REFUSED_WRONG[$how]);
+        refusedIsSent($seen[1], $provider, 'stream');
+
+        // The client had the key, and the check was asked. A repeated id is told in an error made after it.
+        expect(Http::recorded(fn (SentRequest $request): bool => $request->hasHeader($header, $sent)))->toHaveCount(1)
+            ->and(array_column($seen[0]['error']->getTrace(), 'function'))->toContain($how === 'a repeated id' ? 'forWaitingCall' : 'check')
+            ->and(refusedTraceHolds($seen[0]['error'], $outer))->toBe([]);
+    })->with([
+        'openai, a deadline' => ['openai', 'Authorization', 'Bearer '.REFUSED_KEY, 'a deadline'],
+        'openai, a repeated id' => ['openai', 'Authorization', 'Bearer '.REFUSED_KEY, 'a repeated id'],
+        'openai, a text' => ['openai', 'Authorization', 'Bearer '.REFUSED_KEY, 'a text'],
+        'openai chat, a deadline' => ['openai chat', 'Authorization', 'Bearer '.REFUSED_KEY, 'a deadline'],
+        'openai chat, no step' => ['openai chat', 'Authorization', 'Bearer '.REFUSED_KEY, 'no step'],
+        'anthropic, a deadline' => ['anthropic', 'x-api-key', REFUSED_KEY, 'a deadline'],
+        'anthropic, a repeated id' => ['anthropic', 'x-api-key', REFUSED_KEY, 'a repeated id'],
+        'anthropic, a text' => ['anthropic', 'x-api-key', REFUSED_KEY, 'a text'],
+        'groq, a tool choice' => ['groq', 'Authorization', 'Bearer '.REFUSED_KEY, 'a tool choice'],
+    ]);
+
+    // Azure v1 opens its stream without the HTTP client, so nothing is sent here.
+    it('is in no argument of the trace when a stream of Azure v1 is refused', function (string $how, bool $approved, string $asked): void {
+        config()->set('refused.azure_url', 'https://example.openai.azure.com/openai/v1');
+        $outer = count(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS));
+        $seen = refusedPlay('azure', 'stream', [fn (object $request) => refusedMadeWrong($request, 'azure', $how)], approved: $approved)[0];
+
+        expect([$seen['ran'], $seen['sent']])->toBe([0, 0])
+            ->and($seen['error'] instanceof Throwable ? $seen['error']::class : null)->toBe(REFUSED_WRONG[$how])
+            ->and(array_column($seen['error']->getTrace(), 'function'))->toContain($asked)
+            ->and(refusedTraceHolds($seen['error'], $outer))->toBe([]);
+    })->with([
+        'a deadline' => ['a deadline', true, 'check'],
+        'no step' => ['no step', true, 'check'],
+        'a repeated id' => ['a repeated id', true, 'forWaitingCall'],
+        'a text' => ['a text', true, 'check'],
+        'a deadline where no approved tool runs' => ['a deadline', false, 'fromOptions'],
+    ]);
+
+    it('is in no argument of the trace when the whole options are given', function (Closure $call): void {
+        $options = ['headers' => ['Authorization' => 'Bearer '.REFUSED_KEY], StreamDeadline::DEFAULT_TIMEOUT_OPTION => 30, StreamDeadline::OPTION => -1];
+        $outer = count(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS));
+        $error = refusedThrown(fn () => $call($options));
+
+        // The closure of this test takes the options too, and is no part of the package.
+        expect($error)->toBeInstanceOf(PrismInvalidStreamDeadlineException::class)
+            ->and(array_filter(refusedTraceHolds($error, $outer), fn (string $name): bool => ! str_contains($name, '{closure')))->toBe([]);
+    })->with([
+        'the check' => [fn (array $options) => ReplayPreflight::check(GroqStream::class, Prism::text()->using('groq', 'm')->withPrompt('go')->toRequest(), true, $options)],
+        'the deadline' => [fn (array $options): ?StreamDeadline => StreamDeadline::fromOptions($options)],
+        'its seconds' => [fn (array $options): ?float => StreamDeadline::secondsFrom($options)],
+    ]);
+
+    it('would be found in an argument without the attribute, in an error before it too', function (): void {
+        $outer = count(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS));
+        $nested = ['headers' => ['Authorization' => 'Bearer '.REFUSED_KEY]];
+        $unmarked = refusedThrown(fn () => refusedUnmarked($nested));
+
+        expect(ini_get('zend.exception_ignore_args'))->toBe('0')
+            ->and(refusedTraceHolds($unmarked, $outer))->toBe(['refusedUnmarked'])
+            ->and(refusedTraceHolds(refusedThrown(fn () => refusedUnmarked([(object) ['client' => $nested]])), $outer))->toBe(['refusedUnmarked'])
+            ->and(refusedTraceHolds(new RuntimeException('later', 0, $unmarked), $outer))->toBe(['refusedUnmarked'])
+            ->and(refusedTraceHolds(refusedThrown(fn () => refusedMarked($nested)), $outer))->toBe([]);
+    });
 });

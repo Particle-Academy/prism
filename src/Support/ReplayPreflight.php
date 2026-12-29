@@ -89,6 +89,12 @@ class ReplayPreflight
         OpenAIChatStream::class, QwenStream::class, VertexStream::class, XAIStream::class, ZStream::class,
     ];
 
+    /**
+     * The options of the HTTP client that the check reads. The others, such as
+     * the headers, stay with the client.
+     */
+    public const CLIENT_OPTIONS_READ = [StreamDeadline::OPTION, StreamDeadline::DEFAULT_TIMEOUT_OPTION, 'timeout', 'stream'];
+
     /** A handler of this package: its provider, its format and its name. */
     protected const HANDLER = '/\APrism\\\\Prism\\\\Providers\\\\(\w+)\\\\Handlers\\\\(ChatCompletions\\\\)?(\w+)\z/';
 
@@ -125,11 +131,11 @@ class ReplayPreflight
     /**
      * @param  class-string|string  $handler  the handler that will send the request
      * @param  bool  $approvedCallRuns  whether a tool runs in this send before the request goes out
-     * @param  array<array-key, mixed>|null  $clientOptions  the options of the HTTP client the handler sends with, null when not known
+     * @param  array<array-key, mixed>|null  $clientOptions  CLIENT_OPTIONS_READ of the HTTP client the handler sends with, null when not known
      *
      * @throws PrismException
      */
-    public static function check(string $handler, TextRequest|StructuredRequest $request, bool $approvedCallRuns = true, ?array $clientOptions = null): void
+    public static function check(string $handler, TextRequest|StructuredRequest $request, bool $approvedCallRuns = true, #[\SensitiveParameter] ?array $clientOptions = null): void
     {
         if (preg_match(self::HANDLER, $handler, $match) !== 1) {
             $coreHandler = self::coreHandlerFor($request);
@@ -249,7 +255,7 @@ class ReplayPreflight
      *
      * @throws PrismException
      */
-    protected static function refuseUnopenableStream(string $handler, TextRequest|StructuredRequest $request, ?array $clientOptions): void
+    protected static function refuseUnopenableStream(string $handler, TextRequest|StructuredRequest $request, #[\SensitiveParameter] ?array $clientOptions): void
     {
         $ours = array_filter(
             [$handler, ...(class_exists($handler) ? class_parents($handler) : [])],
