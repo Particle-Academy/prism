@@ -148,17 +148,19 @@ class MessageMap
     {
         $cacheControl = self::normalizeCacheControl($message);
 
+        $content = [
+            self::withoutEmptyValues([
+                'type' => 'text',
+                'text' => $message->text(),
+            ]),
+            ...self::mapImageParts($message->images()),
+            ...self::mapDocumentParts($message->documents(), requestProviderOptions: $requestProviderOptions),
+        ];
+
         return [
             'role' => 'user',
-            'content' => [
-                self::withoutEmptyValues([
-                    'type' => 'text',
-                    'text' => $message->text(),
-                    'cache_control' => $cacheControl,
-                ]),
-                ...self::mapImageParts($message->images(), $cacheControl),
-                ...self::mapDocumentParts($message->documents(), $cacheControl, $requestProviderOptions),
-            ],
+            // A breakpoint caches everything before it, and a request can only have 4
+            'content' => $cacheControl === null ? $content : ContentBlocks::withCacheControl($content, $cacheControl),
         ];
     }
 
