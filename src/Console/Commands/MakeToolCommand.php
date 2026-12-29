@@ -251,7 +251,7 @@ class MakeToolCommand extends GeneratorCommand
             return new InvalidArgumentException(sprintf(
                 'The parameter [%s] uses type [%s], which needs a Schema this flag cannot express. '
                 .'Generate the tool without it and add ->withParameter(new %sSchema(...)) by hand — '
-                .'see https://prism.echolabs.dev/core-concepts/schemas',
+                .'see https://ai.particle.academy/docs/core-concepts/schemas',
                 $spec,
                 $type,
                 ucfirst($type),

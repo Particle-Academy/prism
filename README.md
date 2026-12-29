@@ -3,14 +3,14 @@
 </p>
 
 <p align="center">
-    <a href="https://packagist.org/packages/prism-php/prism">
-        <img src="https://poser.pugx.org/prism-php/prism/d/total.svg" alt="Total Downloads">
+    <a href="https://packagist.org/packages/particle-academy/prism">
+        <img src="https://poser.pugx.org/particle-academy/prism/d/total.svg" alt="Total Downloads">
     </a>
-    <a href="https://packagist.org/packages/prism-php/prism">
-        <img src="https://poser.pugx.org/prism-php/prism/v/stable.svg" alt="Latest Stable Version">
+    <a href="https://packagist.org/packages/particle-academy/prism">
+        <img src="https://poser.pugx.org/particle-academy/prism/v/stable.svg" alt="Latest Stable Version">
     </a>
-    <a href="https://packagist.org/packages/prism-php/prism">
-        <img src="https://poser.pugx.org/prism-php/prism/license.svg" alt="License">
+    <a href="https://packagist.org/packages/particle-academy/prism">
+        <img src="https://poser.pugx.org/particle-academy/prism/license.svg" alt="License">
     </a>
 </p>
 
@@ -25,7 +25,7 @@ Prism is a powerful Laravel package for integrating Large Language Models (LLMs)
 
 ## Official Documentation
 
-Official documentation can be found on the [Prism website](https://prismphp.com).
+Official documentation can be found on the [Prism website](https://ai.particle.academy/docs).
 
 ## Known limits
 

@@ -13,10 +13,15 @@
     },
     "authors": [
         {
-            "name": "TJ Miller",
-            "email": "hello@echolabs.dev"
+            "name": "TJ Miller"
         }
     ],
+    "support": {
+        "docs": "https://ai.particle.academy/docs",
+        "issues": "https://github.com/Particle-Academy/prism/issues",
+        "security": "https://github.com/Particle-Academy/prism/security/advisories/new",
+        "source": "https://github.com/Particle-Academy/prism"
+    },
     "require": {
         "php": "^8.2",
         "ext-fileinfo": "*",
