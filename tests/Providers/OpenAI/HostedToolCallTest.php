@@ -233,3 +233,22 @@ it('rejects a structured answer that holds only a hosted tool call', function ()
         ->withProviderTools([new ProviderTool('web_search')])
         ->asStructured();
 })->throws(PrismStructuredDecodingException::class);
+
+it('returns a structured answer that holds only a call that Prism cannot answer', function (): void {
+    Http::fake(['*' => Http::response(openAIAnswer([
+        ['id' => 'call_1', 'call_id' => 'call_1', 'type' => 'computer_call', 'status' => 'completed'],
+    ]))]);
+
+    $response = Prism::structured()
+        ->using('openai', 'gpt-5.2')
+        ->withSchema(new ObjectSchema('answer', 'The answer', [new StringSchema('city', 'The city')], ['city']))
+        ->withPrompt('Which city?')
+        ->withProviderTools([new ProviderTool('computer')])
+        ->withMaxSteps(2)
+        ->asStructured();
+
+    Http::assertSentCount(1);
+
+    expect($response->finishReason)->toBe(FinishReason::ToolCalls)
+        ->and($response->structured)->toBe([]);
+});
