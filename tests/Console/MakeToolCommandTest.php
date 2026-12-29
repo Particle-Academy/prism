@@ -81,11 +81,26 @@ it('generates a tool that Prism can call', function (): void {
         ->and($tool->handle(left: 2, right: 3))->toBe('5');
 });
 
-it('refuses a parameter it cannot generate', function (string $parameter): void {
-    $this->artisan('make:prism-tool', ['name' => 'SearchTool', '--parameter' => [$parameter]])->assertFailed();
+it('refuses parameters it cannot generate', function (string ...$parameters): void {
+    $this->artisan('make:prism-tool', ['name' => 'SearchTool', '--parameter' => $parameters])->assertFailed();
 
     expect(File::exists(app_path('Tools/SearchTool.php')))->toBeFalse();
-})->with(['tags:array', 'when:datetime', 'scope:enum', 'scope:enum()', ':string', 'my-param:string']);
+})->with([
+    ['tags:array'],
+    ['when:datetime'],
+    ['scope:enum'],
+    ['scope:enum()'],
+    [':string'],
+    ['my-param:string'],
+    ['this:string'],
+    ['userId:integer', 'user_id:string'],
+]);
+
+it('refuses a class name that leaves no name for the tool', function (string $class): void {
+    $this->artisan('make:prism-tool', ['name' => $class])->assertFailed();
+
+    expect(File::exists(app_path("Tools/{$class}.php")))->toBeFalse();
+})->with(['Tool', 'tool', 'Search/Tool']);
 
 it('uses the published stub', function (): void {
     File::ensureDirectoryExists(base_path('stubs'));
