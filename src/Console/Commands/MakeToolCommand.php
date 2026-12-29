@@ -134,6 +134,6 @@ class MakeToolCommand extends GeneratorCommand
 
     protected function quote(string $value): string
     {
-        return var_export($value, true);
+        return "'".addcslashes($value, "'\\")."'";
     }
 }

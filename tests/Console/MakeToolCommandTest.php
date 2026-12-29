@@ -65,7 +65,7 @@ it('generates the parameters and matching arguments, optional ones last', functi
 it('generates a tool that Prism can call', function (): void {
     $this->artisan('make:prism-tool', [
         'name' => 'AdderTool',
-        '--description' => "Add two of the user's numbers",
+        '--description' => "Add two of the user's \\int numbers",
         '--parameter' => ['left:integer', 'right:integer'],
     ])->assertSuccessful();
 
@@ -76,7 +76,7 @@ it('generates a tool that Prism can call', function (): void {
     $tool = new AdderTool;
 
     expect($tool->name())->toBe('adder')
-        ->and($tool->description())->toBe("Add two of the user's numbers")
+        ->and($tool->description())->toBe("Add two of the user's \\int numbers")
         ->and($tool->requiredParameters())->toBe(['left', 'right'])
         ->and($tool->handle(left: 2, right: 3))->toBe('5');
 });
