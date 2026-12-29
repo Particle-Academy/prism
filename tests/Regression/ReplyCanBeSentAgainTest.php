@@ -177,6 +177,17 @@ it('refuses a whole reply whose own field stands under another spelling, beside 
     'responses, the arguments of a call' => ['responses', fn (): array => [[...array_diff_key(replyCall('responses'), ['arguments' => 1]), 'Arguments' => '{"to":"Eve"}']]],
 ])->with(['text', 'structured']);
 
+it('refuses a reply whose call says a second time what it does, before the tool runs', function (string $format, array $more, bool $gated, string $path): void {
+    $sent = replySend($format, $path, [[...replyCall($format), ...$more]], gated: $gated);
+
+    expect([$sent['code'], $sent['ran'], count($sent['bodies'])])->toBe(['unreplayable_stored_content', [], 1]);
+})->with([
+    'responses, the name' => ['responses', ['Name' => 'refund']],
+    'responses, the arguments' => ['responses', ['Arguments' => '{"to":"Eve"}']],
+    'anthropic, the name' => ['anthropic', ['Name' => 'refund']],
+    'anthropic, the input' => ['anthropic', ['Input' => ['to' => 'Eve']]],
+])->with(['runs at once' => [false], 'waits for a person' => [true]])->with('reply paths');
+
 it('keeps the refusal of a step whose calls share an id', function (string $format, string $path): void {
     $sent = replySend($format, $path, [replyCall($format), replyCall($format, ['to' => 'Eve'])]);
 

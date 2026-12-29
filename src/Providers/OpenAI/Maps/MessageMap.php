@@ -398,9 +398,10 @@ class MessageMap
             }
 
             /** @var array<string, mixed> $item */
-            // An item says what it is, whose it is and which call it is once:
-            // a second spelling could be read in place of the first.
-            if (MessageFields::respells($item, [...MessageFields::RESERVED, 'call_id']) || ! ResponsesEvent::isItem($item)) {
+            // An item says what it is, whose it is, which call it is and what
+            // that call does once: a second spelling could be read in place of
+            // the first.
+            if (MessageFields::respells($item, [...MessageFields::RESERVED, 'call_id', ...MessageFields::WHAT_A_CALL_DOES]) || ! ResponsesEvent::isItem($item)) {
                 throw new PrismStoredContentRefused;
             }
 

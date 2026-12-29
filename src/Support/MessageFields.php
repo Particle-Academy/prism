@@ -24,6 +24,11 @@ class MessageFields
     public const OF_A_CALL = ['call_id', 'tool_use_id', 'function', 'arguments', 'input', 'output'];
 
     /**
+     * The keys that say which tool a stored call is for and what it is given.
+     */
+    public const WHAT_A_CALL_DOES = ['name', 'arguments', 'input'];
+
+    /**
      * The C0 and C1 controls and DEL, the characters that change the direction
      * text is shown in, and the line and paragraph separators.
      */

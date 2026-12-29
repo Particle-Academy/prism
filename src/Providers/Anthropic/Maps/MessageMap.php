@@ -33,8 +33,8 @@ use Prism\Prism\ValueObjects\ToolResult;
 
 class MessageMap
 {
-    /** The keys that say what a stored block is, and which call it is. */
-    protected const BLOCK_KEYS = ['type', 'id', 'tool_use_id'];
+    /** The keys that say what a stored block is, which call it is and what that call does. */
+    protected const BLOCK_KEYS = ['type', 'id', 'tool_use_id', ...MessageFields::WHAT_A_CALL_DOES];
 
     /** A stored block's position, carried through replay; no stored key can be it. */
     protected const REPLAY_SOURCE = "\0replay_source";
@@ -429,8 +429,8 @@ class MessageMap
         $contentBlocks = array_values($contentBlocks);
 
         foreach ($contentBlocks as $key => $block) {
-            // A block says what it is, and which call it is, once: a second
-            // spelling could be read in place of the first.
+            // A block says what it is, which call it is and what that call
+            // does once: a second spelling could be read in place of the first.
             if (! is_array($block) || ! is_string($block['type'] ?? null) || array_key_exists(self::REPLAY_SOURCE, $block)
                 || MessageFields::respells($block, self::BLOCK_KEYS) || ! ContentBlocks::isReadable($block)) {
                 throw new PrismStoredContentRefused;
