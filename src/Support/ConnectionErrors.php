@@ -34,7 +34,7 @@ class ConnectionErrors
     /** HTTP client middleware: remembers which failures are this client's. */
     public static function middleware(): callable
     {
-        return static fn (callable $handler): callable => static function (RequestInterface $request, array $options) use ($handler) {
+        return static fn (callable $handler): callable => static function (RequestInterface $request, #[SensitiveParameter] array $options) use ($handler) {
             try {
                 $promise = $handler($request, $options);
             } catch (Throwable $failure) {

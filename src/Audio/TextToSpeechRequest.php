@@ -23,7 +23,7 @@ class TextToSpeechRequest implements PrismRequest
         protected string $providerKey,
         protected string $input,
         protected string $voice,
-        protected array $clientOptions,
+        #[\SensitiveParameter] protected array $clientOptions,
         protected array $clientRetry,
         array $providerOptions = [],
     ) {

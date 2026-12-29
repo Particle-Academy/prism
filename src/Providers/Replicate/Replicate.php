@@ -172,7 +172,7 @@ class Replicate extends Provider
      * @param  array<string, mixed>  $options
      * @param  array<mixed>  $retry
      */
-    protected function client(array $options = [], array $retry = [], ?string $baseUrl = null): PendingRequest
+    protected function client(#[\SensitiveParameter] array $options = [], array $retry = [], ?string $baseUrl = null): PendingRequest
     {
         return $this->baseClient()
             ->withToken(ProviderKey::clean($this->apiKey))

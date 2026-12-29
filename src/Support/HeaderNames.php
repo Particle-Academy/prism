@@ -50,7 +50,7 @@ class HeaderNames
      * @param  array<string, TValue>  $headers
      * @return array<string, TValue>
      */
-    public static function folded(array $headers): array
+    public static function folded(#[\SensitiveParameter] array $headers): array
     {
         $folded = [];
 

@@ -44,7 +44,7 @@ class CachedContentSends
      */
     public function middleware(): Closure
     {
-        return fn (callable $handler): Closure => function (RequestInterface $request, array $options) use ($handler): mixed {
+        return fn (callable $handler): Closure => function (RequestInterface $request, #[\SensitiveParameter] array $options) use ($handler): mixed {
             if ($this->refuses($request)) {
                 throw new PrismCachedContentRefusedException('A cached-content resource Prism derived was not sent: the client no longer has the credential or endpoint it was resolved for.');
             }
@@ -58,7 +58,7 @@ class CachedContentSends
     /**
      * @param  array<array-key, mixed>  $options
      */
-    public function saw(RequestInterface $request, array $options): void
+    public function saw(RequestInterface $request, #[\SensitiveParameter] array $options): void
     {
         if (! $this->check instanceof Closure) {
             return;

@@ -29,7 +29,7 @@ class SameOriginRedirects
 {
     public static function middleware(): callable
     {
-        return static fn (callable $handler): callable => static fn (RequestInterface $request, array $options) => $handler($request, $options)->then(
+        return static fn (callable $handler): callable => static fn (RequestInterface $request, #[\SensitiveParameter] array $options) => $handler($request, $options)->then(
             static function (ResponseInterface $response) use ($request, $options): ResponseInterface {
                 // The same conditions under which Guzzle follows a redirect.
                 if (empty($options['allow_redirects'])

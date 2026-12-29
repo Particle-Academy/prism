@@ -22,7 +22,7 @@ class SpeechToTextAsyncRequest implements PrismRequest
         protected string $model,
         protected string $providerKey,
         protected string|int $input,
-        protected array $clientOptions,
+        #[\SensitiveParameter] protected array $clientOptions,
         protected array $clientRetry,
         array $providerOptions = [],
     ) {

@@ -27,7 +27,7 @@ class Request implements PrismRequest
         protected int|float|null $temperature,
         protected int|float|null $topP,
         protected array $stop,
-        protected array $clientOptions,
+        #[\SensitiveParameter] protected array $clientOptions,
         protected array $clientRetry,
         array $providerOptions = [],
     ) {

@@ -109,7 +109,7 @@ class StreamDeadline
      */
     public static function middleware(): callable
     {
-        return static fn (callable $handler): callable => static function (RequestInterface $request, array $options) use ($handler) {
+        return static fn (callable $handler): callable => static function (RequestInterface $request, #[\SensitiveParameter] array $options) use ($handler) {
             // Started before the request is sent, so the time to the response
             // headers, and any earlier redirect hops, count towards it.
             $deadline = empty($options['stream']) ? null : self::fromOptions($options, self::transferStart($options));
@@ -326,7 +326,7 @@ class StreamDeadline
      *
      * @param  array<array-key, mixed>  $options
      */
-    public static function followsRedirect(int $status, bool $hasLocation, array $options, int $guzzleMajor): bool
+    public static function followsRedirect(int $status, bool $hasLocation, #[\SensitiveParameter] array $options, int $guzzleMajor): bool
     {
         $redirects = $options['allow_redirects'] ?? false;
 
@@ -354,7 +354,7 @@ class StreamDeadline
      *
      * @param  array<array-key, mixed>  $options
      */
-    public static function callerTimeout(array $options): ?float
+    public static function callerTimeout(#[\SensitiveParameter] array $options): ?float
     {
         if (! array_key_exists(self::DEFAULT_TIMEOUT_OPTION, $options)) {
             return null;
@@ -372,7 +372,7 @@ class StreamDeadline
      *
      * @param  array<array-key, mixed>  $options
      */
-    protected static function transferStart(array $options): ?float
+    protected static function transferStart(#[\SensitiveParameter] array $options): ?float
     {
         $given = $options[self::STARTED_AT_OPTION] ?? null;
 
@@ -427,7 +427,7 @@ class StreamDeadline
      * @param  array<array-key, mixed>  $options
      * @return array<array-key, mixed>
      */
-    protected static function boundReadTimeouts(array $options, float $seconds): array
+    protected static function boundReadTimeouts(#[\SensitiveParameter] array $options, float $seconds): array
     {
         $timeout = self::positive($options['timeout'] ?? null);
         $readTimeout = self::positive($options['read_timeout'] ?? null);
