@@ -106,6 +106,22 @@ function openAiText(string $text): array
     ];
 }
 
+/** @return array<string, mixed> a Chat Completions reply that ended inside a tool call */
+function cutOffChatReply(): array
+{
+    return [
+        'id' => 'chat_1', 'object' => 'chat.completion', 'created' => 1, 'model' => 'some-model',
+        'choices' => [[
+            'index' => 0,
+            'message' => ['role' => 'assistant', 'content' => 'Thanks', 'tool_calls' => [
+                ['id' => 'call00001', 'type' => 'function', 'function' => ['name' => 'business_case_report', 'arguments' => '{"problem":"chu']],
+            ]],
+            'finish_reason' => 'length',
+        ]],
+        'usage' => ['prompt_tokens' => 1, 'completion_tokens' => 1, 'total_tokens' => 2],
+    ];
+}
+
 function registerInterview(Tool ...$extra): void
 {
     PrismServer::register('interview', fn (): PendingRequest => Prism::text()
@@ -671,3 +687,67 @@ it('ignores unknown top-level request fields rather than refusing them', functio
         return true;
     });
 });
+
+it('gives no tool call from a reply that ended early', function (FinishReason $reason, string $expected): void {
+    $generator = Mockery::mock(PendingRequest::class);
+    $generator->allows('withMessages')->andReturnSelf();
+    $generator->allows('tools')->andReturn([(new Tool)->as('finish')->for('Finish')->withStringParameter('report', 'The report')->clientExecuted()]);
+    $generator->allows('withTools')->andReturnSelf();
+    $generator->expects('asText')->andReturn(new Response(
+        steps: collect(),
+        text: 'Part of a reply',
+        finishReason: $reason,
+        toolCalls: [new ToolCall(id: 'call_1', name: 'finish', arguments: '{"report":"Pay 10')],
+        toolResults: [],
+        usage: new Usage(1, 1),
+        meta: new Meta('gen_1', 'gemini'),
+        messages: collect(),
+    ));
+
+    PrismServer::register('early', fn (): PendingRequest => $generator);
+
+    $response = $this->postJson('prism/openai/v1/chat/completions', [
+        'model' => 'early',
+        'messages' => [['role' => 'user', 'content' => 'Bye']],
+    ]);
+
+    $response->assertOk();
+    expect($response->json('choices.0.finish_reason'))->toBe($expected)
+        ->and($response->json('choices.0.message'))->toBe(['content' => 'Part of a reply', 'role' => 'assistant']);
+})->with([
+    'length' => [FinishReason::Length, 'length'],
+    'content filter' => [FinishReason::ContentFilter, 'content_filter'],
+    'refusal' => [FinishReason::Refusal, 'content_filter'],
+]);
+
+it('gives no tool call from a provider reply that a token limit cut off', function (string $provider, array $reply): void {
+    config()->set("prism.providers.{$provider}.api_key", 'not-a-key');
+    Http::fake(['*' => Http::response($reply)]);
+    PrismServer::register('early', fn (): PendingRequest => Prism::text()
+        ->using($provider, 'some-model')
+        ->withMaxSteps(5)
+        ->withTools([new RecordingReturnedTool]));
+
+    $response = $this->postJson('prism/openai/v1/chat/completions', [
+        'model' => 'early',
+        'messages' => [['role' => 'user', 'content' => 'Bye']],
+    ]);
+
+    $response->assertOk();
+    expect($response->json('choices.0.finish_reason'))->toBe('length')
+        ->and($response->json('choices.0.message'))->toBe(['content' => 'Thanks', 'role' => 'assistant'])
+        ->and(RecordingReturnedTool::$calls)->toBe(0);
+    Http::assertSentCount(1);
+})->with([
+    'anthropic' => ['anthropic', [
+        'id' => 'msg_1', 'type' => 'message', 'role' => 'assistant', 'model' => 'some-model',
+        'content' => [
+            ['type' => 'text', 'text' => 'Thanks'],
+            ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'business_case_report', 'input' => ['problem' => 'churn']],
+        ],
+        'stop_reason' => 'max_tokens',
+        'usage' => ['input_tokens' => 1, 'output_tokens' => 1],
+    ]],
+    'mistral' => ['mistral', cutOffChatReply()],
+    'openrouter' => ['openrouter', cutOffChatReply()],
+]);

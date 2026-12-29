@@ -323,14 +323,16 @@ class PrismChatController
     }
 
     /**
-     * The final step's calls to returned tools. Calls to tools the server runs are never listed.
+     * The final step's calls to returned tools. Calls to tools the server runs are never listed. A reply
+     * that was cut off, filtered or refused gives none: such a call can be incomplete.
      *
      * @param  array<int, string>  $returnedTools
      * @return array<int, ToolCall>
      */
     protected function returnedToolCalls(TextResponse $response, array $returnedTools): array
     {
-        if ($returnedTools === []) {
+        if ($returnedTools === []
+            || in_array($response->finishReason, [FinishReason::Length, FinishReason::ContentFilter, FinishReason::Refusal], true)) {
             return [];
         }
 
