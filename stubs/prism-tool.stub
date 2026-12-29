@@ -1,0 +1,22 @@
+<?php
+
+namespace {{ namespace }};
+
+use Prism\Prism\Tool;
+
+class {{ class }} extends Tool
+{
+    public function __construct()
+    {
+        $this
+            ->as('{{ toolName }}')
+            ->for({{ description }}){{ parameters }};
+    }
+
+    public function __invoke({{ arguments }}): string
+    {
+        //
+
+        return '';
+    }
+}
