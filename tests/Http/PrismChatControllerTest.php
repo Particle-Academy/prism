@@ -646,7 +646,7 @@ it('ends a stream with one error event when the reply failed', function (array $
     expect($output)->toContain('First part')
         ->not->toContain('synthetic provider detail');
     expect($output)->not->toContain('Late part');
-    expect(substr_count($output, 'data: {"error":'))->toBe(1)
+    expect(substr_count((string) $output, 'data: {"error":'))->toBe(1)
         ->and($output)->toEndWith('data: {"error":{"message":"The server could not complete the request.","type":"server_error","code":null}}'."\n\ndata: [DONE]\n");
     Exceptions::assertReportedCount(1);
     Exceptions::assertReported(PrismServerException::class);
@@ -708,7 +708,7 @@ it('ends a stream with a last chunk that says why the reply ended', function (Fi
         'stream' => true,
     ])->streamedContent();
 
-    expect(substr_count($output, '"finish_reason"'))->toBe(1)
+    expect(substr_count((string) $output, '"finish_reason"'))->toBe(1)
         ->and($output)->toContain('Part of a reply')
         ->and($output)->toEndWith('"choices":[{"delta":{},"finish_reason":"'.$expected.'"}]}'."\n\ndata: [DONE]\n");
     Exceptions::assertNothingReported();
