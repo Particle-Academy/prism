@@ -111,7 +111,7 @@ $response = Prism::text()
 echo $response->text;
 ```
 
-When your class extends a provider of this package, such as `OpenAI`, its stored conversations are checked in that provider's format before an approved tool runs. Content of another format is refused with `unreplayable_stored_content`, and no tool runs. The tools and the tool choice are checked in the same way: what that provider's format does not take is refused, and no tool runs. If your class sends its requests in a format of its own, extend `Prism\Prism\Providers\Provider` instead. Its stored content, tools and tool choice are then yours to check.
+When your class extends a provider of this package, such as `OpenAI`, its stored conversations are checked in that provider's format before an approved tool runs. Content of another format is refused with `unreplayable_stored_content`, and no tool runs. The tools and the tool choice are checked in the same way: what Prism cannot write in that provider's format is refused, and no tool runs. If your class sends its requests in a format of its own, extend `Prism\Prism\Providers\Provider` instead. Its stored content, tools and tool choice are then yours to check.
 
 A class that overrides a method of one of our handlers has to declare the parameters and return type of that method.
 
