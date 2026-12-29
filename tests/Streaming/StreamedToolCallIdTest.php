@@ -142,6 +142,33 @@ it('takes the id of a tool call from a later delta', function (string $provider)
         ->and($toolCall->arguments())->toBe(['city' => 'Detroit']);
 })->with('providers that stream tool call deltas');
 
+it('streams an OpenRouter tool call without an index', function (array $indexFields): void {
+    $events = streamToolCallDeltas('openrouter', [
+        [...$indexFields, 'id' => 'D681PevKs', 'type' => 'function', 'function' => ['name' => 'get_weather', 'arguments' => '{"city":']],
+        [...$indexFields, 'function' => ['arguments' => '"Detroit"}']],
+    ]);
+
+    $toolCall = $events->whereInstanceOf(ToolCallEvent::class)->sole()->toolCall;
+
+    expect($toolCall->id)->toBe('D681PevKs')
+        ->and($toolCall->arguments())->toBe(['city' => 'Detroit']);
+})->with([
+    'no index' => [[]],
+    'a null index' => [['index' => null]],
+]);
+
+it('takes a number as id and a numeric string as index', function (string $provider): void {
+    $events = streamToolCallDeltas($provider, [
+        ['index' => '0', 'id' => 12345, 'type' => 'function', 'function' => ['name' => 'get_weather', 'arguments' => '{"city":']],
+        ['index' => 0, 'id' => '12345', 'function' => ['arguments' => '"Detroit"}']],
+    ]);
+
+    $toolCall = $events->whereInstanceOf(ToolCallEvent::class)->sole()->toolCall;
+
+    expect($toolCall->id)->toBe('12345')
+        ->and($toolCall->arguments())->toBe(['city' => 'Detroit']);
+})->with('providers that stream tool call deltas');
+
 it('reads the id "null" from Mistral as no id', function (): void {
     $events = streamToolCallDeltas('mistral', [
         ['index' => 0, 'id' => 'D681PevKs', 'function' => ['name' => 'get_weather', 'arguments' => '{"city":']],
