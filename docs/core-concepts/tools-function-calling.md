@@ -138,7 +138,7 @@ public function boot(): void
 }
 ```
 
-The callback receives the original exception, tool and supplied parameters. Return only text suitable for the model and the person using your application. A tool's `failed()` callback takes precedence, followed by the application handler, then the built-in handler. Tools configured with `withoutErrorHandling()` continue to propagate exceptions instead.
+The callback receives the original exception, tool and supplied parameters. Return only text suitable for the model and the person using your application. A tool's `failed()` callback takes precedence, followed by the application handler, then the built-in handler. A tool configured with `withoutErrorHandling()` asks none of them, and its `handle()` throws. When Prism runs such a tool in a request, the exception ends the request, unless it is a `PrismException`: then its message becomes the tool result, which the model reads and a streaming client receives. Invalid parameters are a `PrismException`.
 
 If the application callback throws or returns anything other than a string, Prism returns `The tool failed.` without falling back to exception details. Returned tool results are unchanged; use [result classification](/advanced/telemetry#tool-failures) for tools that return their own failure values. `ToolInvoked.failed` and `failure` retain their existing meanings; handled exceptions remain `tool_error`.
 
