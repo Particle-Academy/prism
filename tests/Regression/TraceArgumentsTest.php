@@ -140,12 +140,14 @@ it('leaves no argument in the trace of the library error a retry callback gets',
     Http::fake(['*' => Http::failedConnection('cURL error 7: Failed to connect')]);
     $seen = null;
 
-    traceCaught('a note of the app', fn () => Prism::text()->using('openai', 'm')->withPrompt('go')
-        ->withClientRetry(2, 0, function (Throwable $error) use (&$seen): bool {
-            $seen = $error->getPrevious();
+    // Built outside the arrow function, which would keep a copy of $seen.
+    $request = Prism::text()->using('openai', 'm')->withPrompt('go')->withClientRetry(2, 0, function (Throwable $error) use (&$seen): bool {
+        $seen = $error->getPrevious();
 
-            return false;
-        })->asText());
+        return false;
+    });
+
+    traceCaught('a note of the app', fn (): mixed => $request->asText());
 
     traceExpectClean($seen);
 });
