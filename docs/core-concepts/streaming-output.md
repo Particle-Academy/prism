@@ -454,9 +454,12 @@ try {
 }
 ```
 
-`asDataStreamResponse()` already catches these for you. The client gets an `error` part with a fixed, general text before the stream closes, and the original exception goes to your application's exception handler. The callback you pass to `asDataStreamResponse()` still gets an `ErrorEvent` with the full message, so do not send that message on to a client.
+The three outputs answer such an exception for you. The client gets one error with a fixed, general text: an `error` part from `asDataStreamResponse()`, and an `error` event with the `error_type` `stream_failed` from `asEventStreamResponse()` and `asBroadcast()`. It says nothing about the exception itself. What happens to the exception differs:
 
-Only `asDataStreamResponse()` catches exceptions. With `asEventStreamResponse()` and `asBroadcast()` the exception goes on to your application: the client gets no `error` event for it, and your callback is not called.
+- `asDataStreamResponse()` and `asEventStreamResponse()` hand it to your application's exception handler, and the response ends.
+- `asBroadcast()` throws it on, so a queued job fails as usual. If the job is tried again, the client gets one `error` event for each try that fails.
+
+The callback you pass to any of them runs after a failure too, and its last event is an `ErrorEvent`. That event can hold the full message, so do not send it on to a client. See [Streaming Response Callbacks](#streaming-response-callbacks) for what that means when you save a reply.
 
 > [!WARNING]
 > An `error` event carries the provider's own message, and all three outputs (`asEventStreamResponse()`, `asDataStreamResponse()` and `asBroadcast()`) send it to the client as it came. The fixed text is only for exceptions. If your clients should not read the provider's messages, go through `asStream()` yourself and send your own text for an `ErrorEvent`.
@@ -702,6 +705,9 @@ The callback receives:
 - `Collection<StreamEvent>` - All events that occurred during the stream
 
 This works with all streaming methods: `asEventStreamResponse()`, `asDataStreamResponse()`, and `asBroadcast()`.
+
+> [!IMPORTANT]
+> The callback also runs when the stream failed, and then the events hold only the part of the reply that arrived. Look for an `ErrorEvent` before you save a reply as complete: `$events->contains(fn (StreamEvent $event) => $event instanceof ErrorEvent)`.
 
 #### Using Invokable Classes
 
