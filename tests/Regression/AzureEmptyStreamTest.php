@@ -8,6 +8,7 @@ use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StreamEndEvent;
+use Prism\Prism\Streaming\Events\StreamEvent;
 use Prism\Prism\Streaming\Events\TextDeltaEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\Events\ToolResultEvent;
@@ -208,8 +209,8 @@ it('ends in an error when the reply without streaming cannot be read', function 
         ->push($body, 200)]);
 
     $events = iterator_to_array(Prism::text()->using('azure', 'm')->withPrompt('GO')->asStream(), false);
-    $ends = array_values(array_filter($events, fn ($event): bool => $event instanceof StreamEndEvent));
-    $errors = array_values(array_filter($events, fn ($event): bool => $event instanceof ErrorEvent));
+    $ends = array_values(array_filter($events, fn (StreamEvent $event): bool => $event instanceof StreamEndEvent));
+    $errors = array_values(array_filter($events, fn (StreamEvent $event): bool => $event instanceof ErrorEvent));
 
     expect(array_column($errors, 'errorType'))->toBe(['empty_fallback_response'])
         ->and(array_map(fn (StreamEndEvent $event): string => $event->finishReason->name, $ends))->toBe(['Error']);
