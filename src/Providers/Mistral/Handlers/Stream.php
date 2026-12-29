@@ -293,11 +293,24 @@ class Stream
     {
         $parts = data_get($data, 'choices.0.delta.tool_calls', []);
 
-        foreach ($parts as $index => $part) {
+        foreach ($parts as $position => $part) {
             if (isset($part['function'])) {
-                $toolCalls[$index]['id'] = data_get($part, 'id', Str::random(8));
-                $toolCalls[$index]['name'] = data_get($part, 'function.name');
-                $toolCalls[$index]['arguments'] = data_get($part, 'function.arguments', '');
+                // The position in this chunk is not the call's identity: a call can arrive in
+                // its own chunk, or in pieces, and Mistral sends its index with each.
+                $index = data_get($part, 'index') ?? $position;
+
+                // Mistral only accepts ids of 9 letters and digits.
+                $toolCalls[$index]['id'] ??= data_get($part, 'id') ?: Str::random(9);
+
+                if ($name = data_get($part, 'function.name')) {
+                    $toolCalls[$index]['name'] = $name;
+                }
+
+                $arguments = data_get($part, 'function.arguments') ?? '';
+
+                $toolCalls[$index]['arguments'] = is_string($arguments)
+                    ? ($toolCalls[$index]['arguments'] ?? '').$arguments
+                    : $arguments;
             }
         }
 

@@ -294,7 +294,8 @@ class Stream
 
             if (! isset($toolCalls[$index])) {
                 $toolCalls[$index] = [
-                    'id' => '',
+                    // Used when the provider never sends an id: the call and its result share it.
+                    'id' => EventID::generate('call'),
                     'name' => '',
                     'arguments' => '',
                 ];

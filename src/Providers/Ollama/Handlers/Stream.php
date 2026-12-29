@@ -338,7 +338,7 @@ class Stream
             if ($name) {
                 $toolCalls[$index]['name'] = $name;
                 $toolCalls[$index]['arguments'] = '';
-                $toolCalls[$index]['id'] = data_get($toolCall, 'id');
+                $toolCalls[$index]['id'] = data_get($toolCall, 'id') ?: EventID::generate('call');
             }
 
             if ($arguments = data_get($toolCall, 'function.arguments')) {

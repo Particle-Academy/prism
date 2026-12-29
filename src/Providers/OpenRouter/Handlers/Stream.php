@@ -322,7 +322,8 @@ class Stream
         foreach ($deltaToolCalls as $deltaToolCall) {
             $index = $deltaToolCall['index'];
 
-            if (isset($deltaToolCall['id'])) {
+            // A later delta can repeat the id and the name as empty strings.
+            if (! empty($deltaToolCall['id'])) {
                 $toolCalls[$index]['id'] = $deltaToolCall['id'];
             }
 
@@ -331,7 +332,7 @@ class Stream
             }
 
             if (isset($deltaToolCall['function'])) {
-                if (isset($deltaToolCall['function']['name'])) {
+                if (! empty($deltaToolCall['function']['name'])) {
                     $toolCalls[$index]['function']['name'] = $deltaToolCall['function']['name'];
                 }
 
@@ -517,7 +518,7 @@ class Stream
                 }
 
                 return new ToolCall(
-                    data_get($toolCall, 'id'),
+                    data_get($toolCall, 'id') ?? EventID::generate('call'),
                     data_get($toolCall, 'function.name'),
                     $arguments,
                 );
