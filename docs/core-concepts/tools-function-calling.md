@@ -110,7 +110,7 @@ The handler gets every error a tool throws, invalid parameters included. Prism a
 2. Your handler for all tools
 3. Prism's default message
 
-If your handler for all tools throws an exception or returns something other than a string, the model is told `The tool failed.` Pass `null` to `handleToolErrorsUsing()` to remove the handler.
+If your handler for all tools throws an exception or returns something other than a string, the model is told `The tool failed.` When it throws, Prism reports its exception and the tool's error. Pass `null` to `handleToolErrorsUsing()` to remove the handler.
 
 ### Opting Out
 

@@ -36,7 +36,11 @@ class ToolErrorHandler
 
         try {
             $message = (self::$handler)($error, $tool, $params);
-        } catch (Throwable) {
+        } catch (Throwable $handlerError) {
+            // Nobody else sees these two, and a failing report must not replace the answer
+            rescue(fn () => report($handlerError), report: false);
+            rescue(fn () => report($error), report: false);
+
             return self::FALLBACK_MESSAGE;
         }
 
