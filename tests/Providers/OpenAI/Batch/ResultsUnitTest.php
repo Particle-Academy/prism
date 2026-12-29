@@ -229,6 +229,8 @@ it('reports a reply without an answer as errored', function (mixed $body): void 
     'a body that is a text' => ['Hello'],
     'an empty output' => [['id' => 'resp_1', 'status' => 'completed', 'output' => []]],
     'no output' => [['id' => 'resp_1', 'status' => 'completed']],
+    'only reasoning' => [['id' => 'resp_1', 'status' => 'completed', 'output' => [['type' => 'reasoning', 'id' => 'rs_1', 'summary' => []]]]],
+    'only reasoning, no status' => [['id' => 'resp_1', 'output' => [['type' => 'reasoning', 'id' => 'rs_1', 'summary' => []]]]],
     'no choices' => [['id' => 'c', 'choices' => []]],
     'no data' => [['object' => 'list', 'data' => []]],
 ]);
@@ -272,6 +274,7 @@ it('keeps a reply that was cut off as succeeded, with its text', function (array
     expect([$item->status, $item->text])->toBe([BatchResultStatus::Succeeded, $text]);
 })->with([
     'incomplete' => [['status' => 'incomplete', 'incomplete_details' => ['reason' => 'max_output_tokens'], 'output' => [['type' => 'message', 'content' => [['type' => 'output_text', 'text' => 'Hal']]]]], 'Hal'],
+    'incomplete, only reasoning' => [['status' => 'incomplete', 'output' => [['type' => 'reasoning', 'id' => 'rs_1', 'summary' => []]]], ''],
     'incomplete, without output' => [['status' => 'incomplete', 'output' => []], ''],
     'length' => [['choices' => [['message' => ['content' => 'Hal'], 'finish_reason' => 'length']]], 'Hal'],
 ]);

@@ -457,7 +457,7 @@ try {
 The three outputs answer such an exception for you. The client gets one error with a fixed, general text: an `error` part from `asDataStreamResponse()`, and an `error` event with the `error_type` `stream_failed` from `asEventStreamResponse()` and `asBroadcast()`. It says nothing about the exception itself. What happens to the exception differs:
 
 - `asDataStreamResponse()` and `asEventStreamResponse()` hand it to your application's exception handler, and the response ends.
-- `asBroadcast()` throws it on, so a queued job fails as usual. If the job is tried again, the client gets one `error` event for each try that fails.
+- `asBroadcast()` throws it on, so a queued job fails as usual. If the job is tried again, the client gets one `error` event and your callback runs once for each try that fails.
 
 The callback you pass to any of them runs after a failure too, and its last event is an `ErrorEvent`. That event can hold the full message, so do not send it on to a client. See [Streaming Response Callbacks](#streaming-response-callbacks) for what that means when you save a reply.
 

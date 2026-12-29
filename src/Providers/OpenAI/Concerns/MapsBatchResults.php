@@ -89,19 +89,22 @@ trait MapsBatchResults
     /**
      * What an answer stands under: `output` of a response, `choices` of a chat
      * or text completion, `data` of embeddings and images, `results` of a
-     * moderation. A call or a refusal in it is an answer too.
+     * moderation. A call or a refusal in it is an answer too, reasoning alone
+     * is none.
      *
      * @param  array<string, mixed>  $body
      */
     protected static function holdsAnswer(array $body): bool
     {
-        foreach (['output', 'choices', 'data', 'results'] as $key) {
+        foreach (['choices', 'data', 'results'] as $key) {
             if (is_array($body[$key] ?? null) && $body[$key] !== []) {
                 return true;
             }
         }
 
-        return false;
+        $output = is_array($body['output'] ?? null) ? $body['output'] : [];
+
+        return array_filter($output, fn (mixed $item): bool => data_get($item, 'type') !== 'reasoning') !== [];
     }
 
     /**

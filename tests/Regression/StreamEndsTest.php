@@ -281,12 +281,12 @@ it('ends a text before an end mark without a finish reason as a whole reply', fu
     streamEndsExpect(streamEndsPlay($provider, ['text', 'end mark']), ['errors' => [], 'last' => 'StepFinishEvent, StreamEndEvent', 'open' => 0, 'end' => $provider === 'ollama' ? 'Unknown' : 'Stop', 'thrown' => null]);
 })->with([...$marked, 'perplexity']);
 
-it('does not take the end mark of one step for the end of the next', function (string $provider): void {
+it('does not take the end of one step for the end of the next', function (string $provider): void {
     streamEndsExpect(
-        streamEndsPlay($provider, ['text', 'call', 'finish after a call', ...($provider === 'ollama' ? [] : ['end mark'])], false, ['text']),
+        streamEndsPlay($provider, ['text', 'call', 'finish after a call', ...(in_array($provider, ['ollama', 'openai'], true) ? [] : ['end mark'])], false, ['text']),
         ['ran' => 1, 'sent' => 2, 'errors' => ['incomplete_stream'], 'last' => 'StepFinishEvent, StreamEndEvent', 'step' => 'Error', 'end' => 'Error', 'thrown' => null],
     );
-})->with($marked);
+})->with([...$marked, 'openai']);
 
 it('does not report a gemini reply that ends for an unknown reason as incomplete', function (): void {
     streamEndsExpect(streamEndsPlay('gemini', ['text', 'finish for an unknown reason']), ['errors' => [], 'end' => 'Other', 'thrown' => null]);
