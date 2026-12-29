@@ -101,6 +101,91 @@ it('gives each tool call its own id when the provider sends none', function (str
     'a null id' => [['id' => null]],
 ]);
 
+it('starts a new tool call when another id arrives at the same index', function (string $provider): void {
+    $events = streamToolCallDeltas($provider, [
+        ['index' => 0, 'id' => 'D681PevKs', 'type' => 'function', 'function' => ['name' => 'get_weather', 'arguments' => '{"city":"Detroit"}']],
+        ['index' => 0, 'id' => 'a7Bx92LqT', 'type' => 'function', 'function' => ['name' => 'get_weather', 'arguments' => '{"city":"Paris"}']],
+    ]);
+
+    $toolCalls = $events->whereInstanceOf(ToolCallEvent::class)->map->toolCall->values();
+
+    expect($toolCalls->map->id->all())->toBe(['D681PevKs', 'a7Bx92LqT'])
+        ->and($toolCalls->map(fn ($toolCall): array => $toolCall->arguments())->all())->toBe([['city' => 'Detroit'], ['city' => 'Paris']]);
+})->with('providers that stream tool call deltas');
+
+it('adds a later delta to the last tool call at its index', function (string $provider, array $laterFields): void {
+    $events = streamToolCallDeltas($provider, [
+        ['index' => 0, 'id' => 'D681PevKs', 'type' => 'function', 'function' => ['name' => 'get_weather', 'arguments' => '{"city":"Detroit"}']],
+        ['index' => 0, 'id' => 'a7Bx92LqT', 'type' => 'function', 'function' => ['name' => 'get_weather', 'arguments' => '{"city":']],
+        ['index' => 0, ...$laterFields, 'function' => ['arguments' => '"Paris"}']],
+    ]);
+
+    $toolCalls = $events->whereInstanceOf(ToolCallEvent::class)->map->toolCall->values();
+
+    expect($toolCalls->map->id->all())->toBe(['D681PevKs', 'a7Bx92LqT'])
+        ->and($toolCalls->map(fn ($toolCall): array => $toolCall->arguments())->all())->toBe([['city' => 'Detroit'], ['city' => 'Paris']]);
+})->with('providers that stream tool call deltas')->with([
+    'no id' => [[]],
+    'an empty id' => [['id' => '']],
+    'the same id' => [['id' => 'a7Bx92LqT']],
+]);
+
+it('takes the id of a tool call from a later delta', function (string $provider): void {
+    $events = streamToolCallDeltas($provider, [
+        ['index' => 0, 'type' => 'function', 'function' => ['name' => 'get_weather', 'arguments' => '{"city":']],
+        ['index' => 0, 'id' => 'D681PevKs', 'function' => ['arguments' => '"Detroit"}']],
+    ]);
+
+    $toolCall = $events->whereInstanceOf(ToolCallEvent::class)->sole()->toolCall;
+
+    expect($toolCall->id)->toBe('D681PevKs')
+        ->and($toolCall->arguments())->toBe(['city' => 'Detroit']);
+})->with('providers that stream tool call deltas');
+
+it('reads the id "null" from Mistral as no id', function (): void {
+    $events = streamToolCallDeltas('mistral', [
+        ['index' => 0, 'id' => 'D681PevKs', 'function' => ['name' => 'get_weather', 'arguments' => '{"city":']],
+        ['index' => 0, 'id' => 'null', 'function' => ['name' => '', 'arguments' => '"Detroit"}']],
+    ]);
+
+    $toolCall = $events->whereInstanceOf(ToolCallEvent::class)->sole()->toolCall;
+
+    expect($toolCall->id)->toBe('D681PevKs')
+        ->and($toolCall->arguments())->toBe(['city' => 'Detroit']);
+});
+
+it('keeps two Ollama tool calls with the same index apart', function (): void {
+    $chunk = fn (array $toolCalls, bool $done = false): string => json_encode([
+        'model' => 'qwen3:14b',
+        'message' => ['role' => 'assistant', 'content' => '', 'tool_calls' => $toolCalls],
+        'done' => $done,
+        ...$done ? ['done_reason' => 'stop'] : [],
+    ])."\n";
+
+    Http::fakeSequence()->push(
+        $chunk([['id' => 'call_1', 'function' => ['index' => 0, 'name' => 'get_weather', 'arguments' => ['city' => 'Detroit']]]])
+        .$chunk([['id' => 'call_2', 'function' => ['index' => 0, 'name' => 'get_weather', 'arguments' => '{"city":']]])
+        .$chunk([['function' => ['index' => 0, 'arguments' => '"Paris"}']]])
+        .$chunk([], true)
+    );
+
+    $events = collect(iterator_to_array(Prism::text()
+        ->using('ollama', 'qwen3:14b')
+        ->withTools([
+            Tool::as('get_weather')
+                ->for('Get the weather for a city')
+                ->withStringParameter('city', 'The city')
+                ->using(fn (string $city): string => "Sunny in {$city}"),
+        ])
+        ->withPrompt('What is the weather?')
+        ->asStream(), false));
+
+    $toolCalls = $events->whereInstanceOf(ToolCallEvent::class)->map->toolCall->values();
+
+    expect($toolCalls->map->id->all())->toBe(['call_1', 'call_2'])
+        ->and($toolCalls->map(fn ($toolCall): array => $toolCall->arguments())->all())->toBe([['city' => 'Detroit'], ['city' => 'Paris']]);
+});
+
 it('generates ids that Mistral accepts', function (): void {
     $events = streamToolCallDeltas('mistral', [
         ['index' => 0, 'function' => ['name' => 'get_weather', 'arguments' => '{"city":"Detroit"}']],
