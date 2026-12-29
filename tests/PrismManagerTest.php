@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests;
 
 use Illuminate\Contracts\Foundation\Application;
+use InvalidArgumentException;
 use Mockery;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\PrismManager;

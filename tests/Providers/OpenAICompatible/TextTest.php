@@ -129,7 +129,7 @@ it('calls tools and sends their results back', function (string $finishReason, ?
     expect($first['tool_choice'])->toBe('required')
         ->and($first['tools'][0]['function']['parameters']['required'])->toBe(['city'])
         ->and($rawFirst)->toContain('"parameters":{"type":"object","properties":{},"required":[]}')
-        ->and($second)->not->toHaveKey('tool_choice');
+        ->and($second['tool_choice'])->toBe('auto');
 
     [, $assistant, $weather, $time] = $second['messages'];
 
