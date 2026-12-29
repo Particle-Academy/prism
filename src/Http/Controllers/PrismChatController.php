@@ -90,7 +90,11 @@ class PrismChatController
                     }
 
                     // A failed reply gets no more text. The rest is still read, so the stream ends as usual.
-                    if ($failure !== null || ! $chunk instanceof TextDeltaEvent) {
+                    if ($failure !== null) {
+                        continue;
+                    }
+
+                    if (! $chunk instanceof TextDeltaEvent) {
                         continue;
                     }
 
@@ -109,7 +113,7 @@ class PrismChatController
                 }
 
                 // A stream that never says why it ended may be cut short, so it is not given as complete.
-                if ($failure !== null || $reason === null || $reason === FinishReason::Error) {
+                if ($failure !== null || ! $reason instanceof FinishReason || $reason === FinishReason::Error) {
                     throw new PrismServerException(sprintf('The reply of "%s" ended with an error: %s', $model, $failure ?? 'no reason given'));
                 }
 
