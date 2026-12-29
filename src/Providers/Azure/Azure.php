@@ -38,7 +38,7 @@ class Azure extends Provider
     use InitializesClient;
 
     public function __construct(
-        public readonly string $url,
+        #[\SensitiveParameter] public readonly string $url,
         #[\SensitiveParameter] public readonly string $apiKey,
         public readonly string $apiVersion,
         public readonly ?string $deploymentName = null,
@@ -221,7 +221,7 @@ class Azure extends Provider
      * @param  array<string, mixed>  $options
      * @param  array<mixed>  $retry
      */
-    protected function client(#[\SensitiveParameter] array $options = [], array $retry = [], ?string $baseUrl = null): PendingRequest
+    protected function client(#[\SensitiveParameter] array $options = [], array $retry = [], #[\SensitiveParameter] ?string $baseUrl = null): PendingRequest
     {
         $resolvedBaseUrl = $baseUrl ?? $this->url;
         $usesV1 = str_contains($resolvedBaseUrl, '/openai/v1');

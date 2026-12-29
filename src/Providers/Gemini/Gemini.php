@@ -38,6 +38,7 @@ use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Support\ConnectionErrors;
 use Prism\Prism\Support\ProviderKey;
 use Prism\Prism\Support\ToolCallIds;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
@@ -49,7 +50,7 @@ class Gemini extends Provider
 
     public function __construct(
         #[\SensitiveParameter] public readonly string $apiKey,
-        public readonly string $url,
+        #[\SensitiveParameter] public readonly string $url,
     ) {}
 
     /** @return list<Model> */
@@ -188,7 +189,7 @@ class Gemini extends Provider
         try {
             return ConnectionErrors::replaceFrom(class_basename($this), $handler->handle(...));
         } catch (RequestException $e) {
-            $this->handleRequestException($model, $e);
+            TraceArguments::fromThrown(fn (): never => $this->handleRequestException($model, $e));
         }
     }
 
@@ -209,7 +210,7 @@ class Gemini extends Provider
      * @param  array<string, mixed>  $options
      * @param  array<mixed>  $retry
      */
-    protected function client(#[\SensitiveParameter] array $options = [], array $retry = [], ?string $baseUrl = null): PendingRequest
+    protected function client(#[\SensitiveParameter] array $options = [], array $retry = [], #[\SensitiveParameter] ?string $baseUrl = null): PendingRequest
     {
         return $this->baseClient()
             ->withHeaders([

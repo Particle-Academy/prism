@@ -119,7 +119,7 @@ class PerCallUrl
      * @throws PrismUrlRefused `scheme_not_allowed`, `private_address_refused`
      *                         or `non_ascii_host_use_punycode`
      */
-    public static function assert(string $url, bool $allowPrivate = false): void
+    public static function assert(#[\SensitiveParameter] string $url, bool $allowPrivate = false): void
     {
         if (preg_match('#\Ahttps?://#i', $url) !== 1) {
             throw new PrismUrlRefused('scheme_not_allowed', self::SCHEME_MESSAGE);
@@ -278,7 +278,7 @@ class PerCallUrl
     /**
      * The authority as written: from after `//` to the first `/`, `?` or `#`.
      */
-    protected static function authority(string $url): string
+    protected static function authority(#[\SensitiveParameter] string $url): string
     {
         $rest = substr($url, (int) strpos($url, '//') + 2);
 
@@ -290,7 +290,7 @@ class PerCallUrl
      * and ends at the port's `:` (or, when bracketed, at the first `]`). Null
      * when the authority holds a backslash. Nothing is decoded.
      */
-    protected static function writtenHost(string $url): ?string
+    protected static function writtenHost(#[\SensitiveParameter] string $url): ?string
     {
         $authority = self::authority($url);
 

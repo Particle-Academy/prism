@@ -40,6 +40,7 @@ use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Support\ToolCallIdText;
 use Prism\Prism\Support\ToolResultClassifier;
 use Prism\Prism\Support\ToolResultText;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Support\UnclearQuestion;
 use Prism\Prism\Telemetry\Telemetry;
 use Prism\Prism\Telemetry\TelemetryContext;
@@ -1566,7 +1567,7 @@ trait CallsTools
         } catch (Throwable $failure) {
             $durationMs = (microtime(true) - $startedAt) * 1000;
             // Preserve the reporting performed by Laravel's worker before returning its native payload.
-            report($failure);
+            report(TraceArguments::remove($failure));
 
             return ConcurrentToolFailure::capture($failure, $durationMs);
         }

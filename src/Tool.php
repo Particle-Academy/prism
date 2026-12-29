@@ -23,6 +23,7 @@ use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\Support\JsonMap;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Support\ToolErrorHandler;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Tools\LaravelMcpTool;
 use Prism\Prism\ValueObjects\ToolError;
 use Prism\Prism\ValueObjects\ToolOutput;
@@ -467,7 +468,7 @@ class Tool
                 new TypeError('Return value must be of type string or ToolOutput')
             );
         } catch (Throwable $e) {
-            return $this->handleToolException($e, $args);
+            return $this->handleToolException(TraceArguments::remove($e), $args);
         }
     }
 

@@ -40,7 +40,7 @@ class Groq extends Provider
 
     public function __construct(
         #[\SensitiveParameter] public readonly string $apiKey,
-        public readonly string $url,
+        #[\SensitiveParameter] public readonly string $url,
     ) {}
 
     /** @return list<Model> */
@@ -132,7 +132,7 @@ class Groq extends Provider
      * @param  array<string, mixed>  $options
      * @param  array<mixed>  $retry
      */
-    protected function client(#[\SensitiveParameter] array $options = [], array $retry = [], ?string $baseUrl = null): PendingRequest
+    protected function client(#[\SensitiveParameter] array $options = [], array $retry = [], #[\SensitiveParameter] ?string $baseUrl = null): PendingRequest
     {
         return $this->baseClient()
             ->when((bool) $this->apiKey, fn ($client) => $client->withToken(ProviderKey::clean($this->apiKey)))

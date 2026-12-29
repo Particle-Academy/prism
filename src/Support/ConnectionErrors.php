@@ -21,6 +21,9 @@ use WeakMap;
  * with no previous error, so the app's error holds no part of the URL. A retry
  * callback runs earlier and sees the library's.
  *
+ * Every error that leaves this way, of whatever kind, has no arguments in its
+ * stack trace: see {@see TraceArguments}.
+ *
  * Only errors of a client Prism built are replaced: one thrown by a tool, a
  * hook or a listener that made a connection of its own is the app's.
  *
@@ -62,7 +65,7 @@ class ConnectionErrors
      * @param  Closure(): T  $send
      * @return T
      *
-     * @throws ConnectionException
+     * @throws Throwable
      */
     public static function replaceFrom(string $provider, #[SensitiveParameter] Closure $send): mixed
     {
@@ -78,12 +81,14 @@ class ConnectionErrors
 
             // The deadline keeps the failure that ended the wait, as cleaned.
             if ($text !== null) {
-                throw (new PrismStreamDeadlineExceededException($failure->deadlineSeconds, $failure->elapsedSeconds, new ConnectionException($text)))
-                    ->withStreamFailureUsage($failure->streamFailureUsage());
+                throw TraceArguments::remove((new PrismStreamDeadlineExceededException($failure->deadlineSeconds, $failure->elapsedSeconds, new ConnectionException($text)))
+                    ->withStreamFailureUsage($failure->streamFailureUsage()));
             }
+        } catch (Throwable $failure) {
+            $text = null;
         }
 
-        throw $text === null ? $failure : new ConnectionException($text);
+        throw TraceArguments::remove($text === null ? $failure : new ConnectionException($text));
     }
 
     /** The text for a failure of a client Prism built, or null for any other. */
@@ -107,7 +112,7 @@ class ConnectionErrors
     {
         /** @var WeakMap<Throwable, true> $own */
         $own = self::$own ?? new WeakMap;
-        $own[$failure] = true;
+        $own[TraceArguments::remove($failure)] = true;
         self::$own = $own;
     }
 }

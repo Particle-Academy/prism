@@ -10,6 +10,7 @@ use Prism\Prism\Concerns\ConfiguresModels;
 use Prism\Prism\Concerns\ConfiguresProviders;
 use Prism\Prism\Concerns\HasProviderOptions;
 use Prism\Prism\Support\ConnectionErrors;
+use Prism\Prism\Support\TraceArguments;
 
 class PendingRequest
 {
@@ -83,7 +84,7 @@ class PendingRequest
         try {
             return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): Response => $this->provider->fim($request));
         } catch (RequestException $e) {
-            $this->provider->handleRequestException($request->model(), $e);
+            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
         }
     }
 

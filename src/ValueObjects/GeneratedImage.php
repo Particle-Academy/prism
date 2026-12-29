@@ -9,7 +9,7 @@ class GeneratedImage extends Media\Media
     public const KIND = 'image';
 
     public function __construct(
-        ?string $url = null,
+        #[\SensitiveParameter] ?string $url = null,
         ?string $base64 = null,
         public ?string $revisedPrompt = null,
         ?string $mimeType = null

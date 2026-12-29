@@ -21,7 +21,7 @@ class VoyageAI extends Provider
 
     public function __construct(
         #[\SensitiveParameter] protected readonly string $apiKey,
-        protected readonly string $baseUrl
+        #[\SensitiveParameter] protected readonly string $baseUrl
     ) {}
 
     #[\Override]
@@ -61,7 +61,7 @@ class VoyageAI extends Provider
      * @param  array<string, mixed>  $options
      * @param  array<mixed>  $retry
      */
-    protected function client(#[\SensitiveParameter] array $options = [], array $retry = [], ?string $baseUrl = null): PendingRequest
+    protected function client(#[\SensitiveParameter] array $options = [], array $retry = [], #[\SensitiveParameter] ?string $baseUrl = null): PendingRequest
     {
         return $this->baseClient()
             ->when((bool) $this->apiKey, fn ($client) => $client->withToken(ProviderKey::clean($this->apiKey)))

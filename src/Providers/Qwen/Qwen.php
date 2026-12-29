@@ -37,7 +37,7 @@ class Qwen extends Provider
 
     public function __construct(
         #[\SensitiveParameter] public readonly string $apiKey,
-        public readonly string $url,
+        #[\SensitiveParameter] public readonly string $url,
     ) {}
 
     /** @return list<Model> */

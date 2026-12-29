@@ -9,6 +9,7 @@ use Prism\Prism\Concerns\ConfiguresClient;
 use Prism\Prism\Concerns\ConfiguresProviders;
 use Prism\Prism\Concerns\HasProviderOptions;
 use Prism\Prism\Support\ConnectionErrors;
+use Prism\Prism\Support\TraceArguments;
 
 class PendingRequest
 {
@@ -26,7 +27,7 @@ class PendingRequest
         try {
             return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): BatchJob => $this->provider->batch($request));
         } catch (RequestException $e) {
-            $this->provider->handleRequestException('', $e);
+            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
         }
     }
 
@@ -37,7 +38,7 @@ class PendingRequest
         try {
             return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): BatchJob => $this->provider->retrieveBatch($request));
         } catch (RequestException $e) {
-            $this->provider->handleRequestException('', $e);
+            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
         }
     }
 
@@ -48,7 +49,7 @@ class PendingRequest
         try {
             return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): BatchListResult => $this->provider->listBatches($request));
         } catch (RequestException $e) {
-            $this->provider->handleRequestException('', $e);
+            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
         }
     }
 
@@ -62,7 +63,7 @@ class PendingRequest
         try {
             return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): array => $this->provider->getBatchResults($request));
         } catch (RequestException $e) {
-            $this->provider->handleRequestException('', $e);
+            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
         }
     }
 
@@ -73,7 +74,7 @@ class PendingRequest
         try {
             return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): BatchJob => $this->provider->cancelBatch($request));
         } catch (RequestException $e) {
-            $this->provider->handleRequestException('', $e);
+            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
         }
     }
 

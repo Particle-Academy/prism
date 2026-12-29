@@ -27,7 +27,7 @@ class ElevenLabs extends Provider
 
     public function __construct(
         #[\SensitiveParameter] public readonly string $apiKey,
-        public readonly string $url = 'https://api.elevenlabs.io/v1/',
+        #[\SensitiveParameter] public readonly string $url = 'https://api.elevenlabs.io/v1/',
     ) {}
 
     /** @return list<Model> */
@@ -98,7 +98,7 @@ class ElevenLabs extends Provider
      * @param  array<string, mixed>  $options
      * @param  array<mixed>  $retry
      */
-    protected function client(#[\SensitiveParameter] array $options = [], array $retry = [], ?string $baseUrl = null): PendingRequest
+    protected function client(#[\SensitiveParameter] array $options = [], array $retry = [], #[\SensitiveParameter] ?string $baseUrl = null): PendingRequest
     {
         return $this->baseClient()
             ->withHeaders([

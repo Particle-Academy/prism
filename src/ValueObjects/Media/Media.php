@@ -27,6 +27,7 @@ use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Support\BoundedSink;
 use Prism\Prism\Support\HostResolver;
 use Prism\Prism\Support\PublicUrl;
+use Prism\Prism\Support\TraceArguments;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use RuntimeException;
@@ -72,7 +73,7 @@ class Media implements Arrayable
     protected ?string $filename = null;
 
     public function __construct(
-        public ?string $url = null,
+        #[\SensitiveParameter] public ?string $url = null,
         public ?string $base64 = null,
         public ?string $mimeType = null) {}
 
@@ -153,7 +154,7 @@ class Media implements Arrayable
         return $instance;
     }
 
-    public static function fromUrl(string $url, ?string $mimeType = null): static
+    public static function fromUrl(#[\SensitiveParameter] string $url, ?string $mimeType = null): static
     {
         /** @phpstan-ignore-next-line */
         $instance = new static;
@@ -526,6 +527,83 @@ class Media implements Arrayable
      */
     public function fetchPublicUrlContent(int $maxRedirects = 5, int $maxBytes = 32 * 1024 * 1024): static
     {
+        try {
+            return $this->fetchGuarded($maxRedirects, $maxBytes);
+        } catch (Throwable $failure) {
+            throw TraceArguments::remove($failure);
+        }
+    }
+
+    /**
+     * The stored form: what a conversation is persisted as, and rebuilt from.
+     *
+     * The same keys and values as both ports' serialisation, pinned by the
+     * `media-roundtrip` suite in prism-parity. Three things changed to get
+     * there, and each was a defect rather than a style:
+     *
+     * - **The bytes are always here.** This used to write the `base64` FIELD,
+     *   which is filled only when the media was built from base64 or something
+     *   had since called `base64()`. So one object had two stored forms
+     *   depending on what read it earlier, and a message saved before it was
+     *   sent — a `fromRawContent()` image, a `Document::fromText()` — stored no
+     *   content at all and could not be replayed. `base64()` is computed from
+     *   bytes already held; it never makes a network request, so a URL-only
+     *   payload still stores `null`.
+     * - **No file paths.** `local_path` and `storage_path` recorded where the
+     *   file lived on the machine that serialised it. Read back, that names a
+     *   different file, or none, on any other host — and a temp upload path is
+     *   reused. The bytes travel instead.
+     * - **A `kind`.** An Image, an Audio and an untitled Document used to
+     *   serialise identically, so anything rebuilding a message had to record
+     *   the class separately or guess.
+     *
+     * @return array<string, mixed>
+     */
+    #[\Override]
+    public function toArray(): array
+    {
+        return [
+            'kind' => static::KIND,
+            'url' => $this->url,
+            'base64' => $this->base64(),
+            'mime_type' => $this->mimeType,
+            'file_id' => $this->fileId,
+            'filename' => $this->filename,
+        ];
+    }
+
+    /**
+     * Seams for Prism's own loopback tests of the guarded fetch: let
+     * 127.0.0.1 past the address check, set the idle limit, a client
+     * timeout, or report curl missing. Refused outside unit tests; null
+     * clears them. The seams are process-wide and stay set until cleared, so a
+     * test that sets them must clear them with null when it ends (an afterEach),
+     * or a later test of the address check runs with loopback still allowed.
+     *
+     * @internal
+     *
+     * @param  array{allowLoopback?: bool, idleLimitSeconds?: int, clientTimeout?: int, curlAvailable?: bool}|null  $seams
+     */
+    public static function useTestSeams(?array $seams): void
+    {
+        if ($seams !== null && ! (function_exists('app') && app()->runningUnitTests())) {
+            throw new LogicException('Media::useTestSeams() is a test seam and is refused outside unit tests.');
+        }
+
+        self::$testSeams = $seams ?? [];
+    }
+
+    /**
+     * The guarded fetch itself.
+     *
+     * @throws PrismUrlRefused
+     * @throws PrismStreamDeadlineExceededException
+     * @throws PrismException
+     *
+     * @internal Final, so no subclass can weaken the guarded fetch.
+     */
+    final protected function fetchGuarded(int $maxRedirects, int $maxBytes): static
+    {
         if (! $this->url) {
             return $this;
         }
@@ -627,65 +705,6 @@ class Media implements Arrayable
     }
 
     /**
-     * The stored form: what a conversation is persisted as, and rebuilt from.
-     *
-     * The same keys and values as both ports' serialisation, pinned by the
-     * `media-roundtrip` suite in prism-parity. Three things changed to get
-     * there, and each was a defect rather than a style:
-     *
-     * - **The bytes are always here.** This used to write the `base64` FIELD,
-     *   which is filled only when the media was built from base64 or something
-     *   had since called `base64()`. So one object had two stored forms
-     *   depending on what read it earlier, and a message saved before it was
-     *   sent — a `fromRawContent()` image, a `Document::fromText()` — stored no
-     *   content at all and could not be replayed. `base64()` is computed from
-     *   bytes already held; it never makes a network request, so a URL-only
-     *   payload still stores `null`.
-     * - **No file paths.** `local_path` and `storage_path` recorded where the
-     *   file lived on the machine that serialised it. Read back, that names a
-     *   different file, or none, on any other host — and a temp upload path is
-     *   reused. The bytes travel instead.
-     * - **A `kind`.** An Image, an Audio and an untitled Document used to
-     *   serialise identically, so anything rebuilding a message had to record
-     *   the class separately or guess.
-     *
-     * @return array<string, mixed>
-     */
-    #[\Override]
-    public function toArray(): array
-    {
-        return [
-            'kind' => static::KIND,
-            'url' => $this->url,
-            'base64' => $this->base64(),
-            'mime_type' => $this->mimeType,
-            'file_id' => $this->fileId,
-            'filename' => $this->filename,
-        ];
-    }
-
-    /**
-     * Seams for Prism's own loopback tests of the guarded fetch: let
-     * 127.0.0.1 past the address check, set the idle limit, a client
-     * timeout, or report curl missing. Refused outside unit tests; null
-     * clears them. The seams are process-wide and stay set until cleared, so a
-     * test that sets them must clear them with null when it ends (an afterEach),
-     * or a later test of the address check runs with loopback still allowed.
-     *
-     * @internal
-     *
-     * @param  array{allowLoopback?: bool, idleLimitSeconds?: int, clientTimeout?: int, curlAvailable?: bool}|null  $seams
-     */
-    public static function useTestSeams(?array $seams): void
-    {
-        if ($seams !== null && ! (function_exists('app') && app()->runningUnitTests())) {
-            throw new LogicException('Media::useTestSeams() is a test seam and is refused outside unit tests.');
-        }
-
-        self::$testSeams = $seams ?? [];
-    }
-
-    /**
      * One request of a guarded fetch to one of the given addresses, bounded in
      * TOTAL by the stream deadline (G-422) and in size by `$maxBytes`.
      *
@@ -716,7 +735,7 @@ class Media implements Arrayable
      * @throws PrismStreamDeadlineExceededException
      * @throws PrismException
      */
-    final protected function guardedRequest(string $url, array $addresses, float $startedAt, int $maxBytes, int &$spent = 0): Response
+    final protected function guardedRequest(#[\SensitiveParameter] string $url, array $addresses, float $startedAt, int $maxBytes, int &$spent = 0): Response
     {
         $deadline = StreamDeadline::fromOptions([], $startedAt);
         $this->enforceDeadline($deadline);
@@ -933,7 +952,7 @@ class Media implements Arrayable
      *
      * @internal Final, so no subclass can weaken the guarded fetch.
      */
-    final protected function assertPublicUrl(string $url, HostResolver $resolver): array
+    final protected function assertPublicUrl(#[\SensitiveParameter] string $url, HostResolver $resolver): array
     {
         // Prism's own loopback tests only; useTestSeams() refuses outside
         // unit tests.

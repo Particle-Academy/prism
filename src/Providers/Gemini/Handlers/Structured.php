@@ -47,7 +47,7 @@ class Structured
     public function __construct(
         protected PendingRequest $client,
         /** The provider's base URL: the endpoint a cached resource is created on and scoped to. */
-        protected string $baseUrl = '',
+        #[\SensitiveParameter] protected string $baseUrl = '',
     ) {
         $this->responseBuilder = new ResponseBuilder;
     }

@@ -41,7 +41,7 @@ class Document extends Media
         return parent::fromStoragePath($path, $diskName)->setDocumentTitle($title);
     }
 
-    public static function fromUrl(string $url, ?string $title = null): static
+    public static function fromUrl(#[\SensitiveParameter] string $url, ?string $title = null): static
     {
         return parent::fromUrl($url)->setDocumentTitle($title);
     }

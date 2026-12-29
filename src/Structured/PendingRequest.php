@@ -27,6 +27,7 @@ use Prism\Prism\Support\CacheHints;
 use Prism\Prism\Support\ConnectionErrors;
 use Prism\Prism\Support\ReplayPreflight;
 use Prism\Prism\Support\ToolCallIds;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Telemetry\Telemetry;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
 
@@ -71,7 +72,7 @@ class PendingRequest
         } catch (RequestException $e) {
             Telemetry::failed($context, $e);
 
-            $this->provider->handleRequestException($request->model(), $e);
+            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
         } finally {
             Telemetry::end($context);
         }

@@ -61,7 +61,7 @@ class PublicUrl
      *
      * @throws PrismUrlRefused when the URL is not one a public client could reach
      */
-    public static function assert(string $url, HostResolver $resolver): array
+    public static function assert(#[\SensitiveParameter] string $url, HostResolver $resolver): array
     {
         $parts = parse_url($url);
 
@@ -144,7 +144,7 @@ class PublicUrl
      * @param  array<int, string>  $addresses
      * @return array<int, string>
      */
-    public static function curlResolve(string $url, array $addresses): array
+    public static function curlResolve(#[\SensitiveParameter] string $url, array $addresses): array
     {
         $parts = parse_url($url) ?: [];
         $host = strtolower($parts['host'] ?? '');
@@ -185,7 +185,7 @@ class PublicUrl
      * The authority as written, after its last `@`: from after `//` to the
      * first `/`, `?` or `#`. Nothing is decoded.
      */
-    protected static function writtenHostPort(string $url): string
+    protected static function writtenHostPort(#[\SensitiveParameter] string $url): string
     {
         $rest = substr($url, (int) strpos($url, '//') + 2);
         $authority = substr($rest, 0, strcspn($rest, '/?#'));

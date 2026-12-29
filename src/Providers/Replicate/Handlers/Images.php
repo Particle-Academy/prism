@@ -122,7 +122,7 @@ class Images
      * compromised provider path), with an explicit timeout and a size cap.
      * On any rejection or failure the caller falls back to the URL.
      */
-    protected function downloadImageAsBase64(string $url): ?string
+    protected function downloadImageAsBase64(#[\SensitiveParameter] string $url): ?string
     {
         try {
             return base64_encode($this->downloadOutput($url));

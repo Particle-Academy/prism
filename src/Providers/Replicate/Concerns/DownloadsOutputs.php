@@ -19,7 +19,7 @@ trait DownloadsOutputs
      * headers, cookies or options. Redirects are refused rather than allowing a
      * checked host to choose another destination. Read at most the cap + 1 byte.
      */
-    protected function downloadOutput(string $url): string
+    protected function downloadOutput(#[\SensitiveParameter] string $url): string
     {
         if (! $this->isDownloadableUrl($url)) {
             throw new PrismException('Replicate output URL refused by the HTTPS download_hosts policy.');
@@ -89,7 +89,7 @@ trait DownloadsOutputs
             ->withOptions([StreamDeadline::OPTION => StreamDeadline::secondsFrom($this->client->getOptions()) ?? 0]);
     }
 
-    protected function isDownloadableUrl(string $url): bool
+    protected function isDownloadableUrl(#[\SensitiveParameter] string $url): bool
     {
         $allowedHosts = config('prism.providers.replicate.download_hosts', ['replicate.delivery']);
 
@@ -97,7 +97,7 @@ trait DownloadsOutputs
     }
 
     /** @param array<array-key, mixed> $allowedHosts */
-    protected function isAllowedOutputUrl(string $url, array $allowedHosts, bool $allowSubdomains = true): bool
+    protected function isAllowedOutputUrl(#[\SensitiveParameter] string $url, array $allowedHosts, bool $allowSubdomains = true): bool
     {
         $parts = parse_url($url);
 

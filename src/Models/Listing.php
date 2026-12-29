@@ -9,7 +9,10 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;
 use JsonException;
 use Prism\Prism\Exceptions\ModelListingException;
+use Prism\Prism\Support\TraceArguments;
+use SensitiveParameter;
 use stdClass;
+use Throwable;
 
 /** @internal Provider transport mapping; no cache, prices or model selection policy. */
 class Listing
@@ -22,7 +25,7 @@ class Listing
      */
     public function all(
         string $format = 'openai',
-        string $endpoint = 'models',
+        #[SensitiveParameter] string $endpoint = 'models',
         ?string $nameKey = null,
         ?string $createdKey = 'created',
     ): array {
@@ -86,7 +89,7 @@ class Listing
     }
 
     /** @param array<string, int|string> $query */
-    protected function fetch(string $endpoint, array $query): mixed
+    protected function fetch(#[SensitiveParameter] string $endpoint, array $query): mixed
     {
         try {
             $response = (clone $this->client)->withOptions(['allow_redirects' => false])->get($endpoint, $query);
@@ -117,6 +120,8 @@ class Listing
             throw ModelListingException::requestFailed();
         } catch (JsonException) {
             throw ModelListingException::invalidResponse();
+        } catch (Throwable $failure) {
+            throw TraceArguments::remove($failure);
         }
     }
 
@@ -178,7 +183,7 @@ class Listing
      * @param  list<stdClass>  $rows
      * @return array<string, int|string>|null
      */
-    protected function nextQuery(string $format, mixed $data, string $endpoint, array $query, array $rows, int $count): ?array
+    protected function nextQuery(string $format, mixed $data, #[SensitiveParameter] string $endpoint, array $query, array $rows, int $count): ?array
     {
         if ($format === 'openai' && (
             ($data instanceof stdClass && property_exists($data, 'has_more') && $data->has_more !== false) ||
@@ -244,7 +249,7 @@ class Listing
         return null;
     }
 
-    protected function replicateCursor(mixed $next, string $endpoint): string
+    protected function replicateCursor(mixed $next, #[SensitiveParameter] string $endpoint): string
     {
         if (! is_string($next)) {
             throw ModelListingException::invalidResponse();

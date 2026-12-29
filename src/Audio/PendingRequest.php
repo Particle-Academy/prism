@@ -11,6 +11,7 @@ use Prism\Prism\Concerns\ConfiguresModels;
 use Prism\Prism\Concerns\ConfiguresProviders;
 use Prism\Prism\Concerns\HasProviderOptions;
 use Prism\Prism\Support\ConnectionErrors;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\ValueObjects\Media\Audio;
 
 class PendingRequest
@@ -45,7 +46,7 @@ class PendingRequest
         try {
             return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): AudioResponse => $this->provider->textToSpeech($request));
         } catch (RequestException $e) {
-            $this->provider->handleRequestException($request->model(), $e);
+            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
         }
     }
 
@@ -56,7 +57,7 @@ class PendingRequest
         try {
             return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): TextResponse => $this->provider->speechToText($request));
         } catch (RequestException $e) {
-            $this->provider->handleRequestException($request->model(), $e);
+            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
         }
     }
 
@@ -67,7 +68,7 @@ class PendingRequest
         try {
             return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): ProviderIdResponse => $this->provider->speechToTextProviderId($request));
         } catch (RequestException $e) {
-            $this->provider->handleRequestException($request->model(), $e);
+            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
         }
     }
 
@@ -78,7 +79,7 @@ class PendingRequest
         try {
             return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): TextResponse => $this->provider->speechToTextAsync($request));
         } catch (RequestException $e) {
-            $this->provider->handleRequestException($request->model(), $e);
+            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
         }
     }
 

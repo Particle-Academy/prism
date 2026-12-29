@@ -39,7 +39,7 @@ class Text
         protected PendingRequest $client,
         #[\SensitiveParameter] protected string $apiKey,
         /** The provider's base URL: the endpoint a cached resource is created on and scoped to. */
-        protected string $baseUrl = '',
+        #[\SensitiveParameter] protected string $baseUrl = '',
     ) {
         $this->responseBuilder = new ResponseBuilder;
     }
