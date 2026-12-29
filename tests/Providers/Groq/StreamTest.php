@@ -644,7 +644,8 @@ it('fails the stream when a tool call piece names neither an index nor an id', f
     Http::assertSentCount(1);
 });
 
-it('takes a tool call id from a later chunk than the function name', function (): void {
+// An id that comes after a piece without one can belong to another call.
+it('refuses a tool call id that arrives in a later chunk than the function name', function (): void {
     Http::fake([
         '*' => Http::sequence()
             ->push(groqGatingSse(
@@ -656,10 +657,18 @@ it('takes a tool call id from a later chunk than the function name', function ()
     ])->preventStrayRequests();
 
     $calls = 0;
-    $events = groqGatingStream($calls);
+    $code = null;
 
-    expect($calls)->toBe(1)
-        ->and($events->whereInstanceOf(ToolCallEvent::class)->sole()->toolCall->id)->toBe('call_late');
+    try {
+        groqGatingStream($calls);
+    } catch (PrismStreamDecodeException $e) {
+        $code = $e->code();
+    }
+
+    expect($code)->toBe('stream_decode_error')
+        ->and($calls)->toBe(0);
+
+    Http::assertSentCount(1);
 });
 
 it('runs a streamed tool call that never receives an id', function (): void {

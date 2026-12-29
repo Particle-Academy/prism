@@ -48,7 +48,7 @@ $textProviders = [
 it('refuses to send a text request on to another origin', function (Provider $provider) use ($providerConfig): void {
     fakeRedirectTo('https://other.test/v1');
 
-    expect(fn () => Prism::text()->using($provider, 'model', $providerConfig)->withPrompt('Hi')->asText())
+    expect(fn () => Prism::text()->using($provider, $provider === Provider::Perplexity ? 'sonar' : 'model', $providerConfig)->withPrompt('Hi')->asText())
         ->toThrow(PrismException::class, REDIRECT_REFUSED);
 
     assertOnlyProviderOriginWasContacted();
@@ -58,7 +58,7 @@ it('refuses to send a streamed request on to another origin', function (Provider
     fakeRedirectTo('https://other.test/v1');
 
     expect(fn (): array => iterator_to_array(
-        Prism::text()->using($provider, 'model', $providerConfig)->withPrompt('Hi')->asStream(),
+        Prism::text()->using($provider, $provider === Provider::Perplexity ? 'sonar' : 'model', $providerConfig)->withPrompt('Hi')->asStream(),
         false,
     ))->toThrow(PrismException::class, REDIRECT_REFUSED);
 
