@@ -24,6 +24,20 @@ beforeEach(function (): void {
 });
 
 describe('Text generation for Vertex', function (): void {
+    it('reports a blocked prompt and a filtered reply as ContentFilter', function (array $reply, string $text): void {
+        Http::fake(['*' => Http::response([...$reply, 'usageMetadata' => ['promptTokenCount' => 7, 'totalTokenCount' => 7], 'modelVersion' => 'gemini-2.5-flash'])])->preventStrayRequests();
+
+        $response = Prism::text()->using(Provider::Vertex, 'gemini-2.5-flash')->withPrompt('Hello')->asText();
+
+        expect($response->finishReason)->toBe(FinishReason::ContentFilter)
+            ->and($response->text)->toBe($text)
+            ->and($response->usage->promptTokens)->toBe(7);
+    })->with([
+        'the prompt is blocked' => [['promptFeedback' => ['blockReason' => 'PROHIBITED_CONTENT']], ''],
+        'the reply is filtered' => [['candidates' => [['finishReason' => 'SAFETY']]], ''],
+        'the reply is filtered after a text' => [['candidates' => [['content' => ['role' => 'model', 'parts' => [['text' => 'Hello']]], 'finishReason' => 'SAFETY']]], 'Hello'],
+    ]);
+
     it('can generate text with a prompt', function (): void {
         FixtureResponse::fakeResponseSequence('*', 'vertex/generate-text-with-a-prompt');
 

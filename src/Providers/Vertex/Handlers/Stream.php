@@ -150,7 +150,7 @@ class Stream
 
             $this->state->withUsage($this->extractUsage($data));
 
-            if (is_string($reason = data_get($data, 'candidates.0.finishReason')) && $reason !== '') {
+            if (is_string($reason = data_get($data, 'candidates.0.finishReason') ?? data_get($data, 'promptFeedback.blockReason')) && $reason !== '') {
                 $stepFinishReason = $this->mapFinishReason($data);
                 $reasonText = $reason;
             }
@@ -493,7 +493,7 @@ class Stream
      */
     protected function mapFinishReason(array $data): FinishReason
     {
-        $finishReason = data_get($data, 'candidates.0.finishReason');
+        $finishReason = data_get($data, 'candidates.0.finishReason') ?? data_get($data, 'promptFeedback.blockReason');
 
         if (! $finishReason) {
             return FinishReason::Unknown;
@@ -501,7 +501,7 @@ class Stream
 
         $isToolCall = $this->hasToolCalls($data);
 
-        return FinishReasonMap::map($finishReason, $isToolCall);
+        return FinishReasonMap::fromResponse($data, $isToolCall);
     }
 
     protected function sendRequest(Request $request): Response

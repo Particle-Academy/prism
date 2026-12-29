@@ -62,16 +62,13 @@ class Text
 
         $isToolCall = $this->hasToolCalls($data);
 
-        $finishReason = FinishReasonMap::map(
-            data_get($data, 'candidates.0.finishReason'),
-            $isToolCall
-        );
+        $finishReason = FinishReasonMap::fromResponse($data, $isToolCall);
 
         LostToolCall::refuse('Vertex', data_get($data, 'candidates.0.finishReason'), $finishReason, $isToolCall);
 
         return match ($finishReason) {
             FinishReason::ToolCalls => $this->handleToolCalls($data, $request),
-            FinishReason::Stop, FinishReason::Length => $this->handleStop($data, $request, $finishReason),
+            FinishReason::Stop, FinishReason::Length, FinishReason::ContentFilter => $this->handleStop($data, $request, $finishReason),
             default => throw new PrismException('Vertex: unhandled finish reason'),
         };
     }
