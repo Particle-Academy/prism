@@ -26,6 +26,9 @@ const REASON_OWN_TEXTS = ['openai' => 'OpenAI: unhandled finish reason', 'azure'
 
 const REASON_NAMES = ['openai' => 'OpenAI', 'groq' => 'Groq', 'mistral' => 'Mistral', 'deepseek' => 'DeepSeek', 'xai' => 'XAI', 'z' => 'Z', 'openrouter' => 'OpenRouter', 'requesty' => 'Requesty', 'azure' => 'Azure', 'qwen' => 'Qwen', 'ollama' => 'Ollama', 'anthropic' => 'Anthropic'];
 
+/** Stands for a whole reply without the field of the finish reason. */
+const REASON_LEFT_OUT = '~left out~';
+
 /** A reply with this finish reason; `$call` puts a finished call beside its text. */
 function reasonReply(string $provider, bool $stream, mixed $reason, bool $call): string
 {
@@ -85,7 +88,9 @@ function reasonAsk(string $provider, string $way, mixed $reason, bool $call = tr
     Http::fake(function () use (&$sent, $provider, $way, $reason, $call) {
         $sent++;
 
-        return Http::response(reasonReply($provider, $way === 'stream', $reason, $call), 200, ['Content-Type' => $way === 'stream' ? 'text/event-stream' : 'application/json']);
+        $reply = str_replace(array_map(fn (string $field): string => ",\"{$field}\":\"".REASON_LEFT_OUT.'"', ['finish_reason', 'stop_reason', 'done_reason']), '', reasonReply($provider, $way === 'stream', $reason, $call));
+
+        return Http::response($reply, 200, ['Content-Type' => $way === 'stream' ? 'text/event-stream' : 'application/json']);
     });
     $tool = Tool::as('pay')->for('t')->withStringParameter('to', 't')->using(function (string $to) use (&$ran): string {
         $ran++;
@@ -96,7 +101,7 @@ function reasonAsk(string $provider, string $way, mixed $reason, bool $call = tr
 
     try {
         if ($way === 'structured') {
-            $end = Prism::structured()->using($provider, 'm')->withSchema(new ObjectSchema('o', 'o', [new StringSchema('a', 'a')], ['a']))->withPrompt('go')->withTools($tools)->withMaxSteps(2)->asStructured()->finishReason;
+            $end = Prism::structured()->using($provider, 'm')->withSchema(new ObjectSchema('o', 'o', [new StringSchema('a', 'a')], ['a']))->withPrompt('go')->withTools($call ? $tools : [])->withMaxSteps(2)->asStructured()->finishReason;
         } elseif ($way === 'text') {
             $end = Prism::text()->using($provider, 'm')->withPrompt('go')->withTools($tools)->withMaxSteps(2)->asText()->finishReason;
         } else {
@@ -147,6 +152,42 @@ it('is an error when a reply holds a call and ends for a reason nobody knows', f
     'the older word for a call' => ['function_call', 'ended as "function_call"'],
     'a word of another form' => ['<b>new</b>', 'ended for an unknown reason'],
 ])->with(['runs by itself' => [false], 'needs approval' => [true]]);
+
+dataset('no finish reason', ['left out' => [REASON_LEFT_OUT], 'null' => [null], 'empty' => ['']]);
+
+it('is an error when a whole reply holds a call and gives no finish reason', function (string $provider, string $way, mixed $reason): void {
+    reasonExpectError(reasonAsk($provider, $way, $reason), $provider, $way, 'gives no finish reason');
+})->with(function (): iterable {
+    foreach (array_diff(array_keys(REASON_NAMES), ['xai']) as $provider) {
+        yield "{$provider}, text" => [$provider, 'text'];
+    }
+
+    foreach (['mistral', 'openrouter', 'requesty', 'anthropic'] as $provider) {
+        yield "{$provider}, structured" => [$provider, 'structured'];
+    }
+})->with('no finish reason');
+
+it('runs the call of a whole xAI reply that gives no finish reason', function (mixed $reason): void {
+    expect(reasonAsk('xai', 'text', $reason)['ran'])->toBeGreaterThan(0);
+})->with('no finish reason');
+
+it('takes a whole reply without a call that gives no finish reason', function (string $provider, string $way, mixed $reason): void {
+    $asked = reasonAsk($provider, $way, $reason, call: false);
+
+    expect([$asked['end'], $asked['sent']])->toBe([FinishReason::Unknown, 1]);
+})->with([
+    'ollama, text' => ['ollama', 'text'], 'ollama, structured' => ['ollama', 'structured'],
+    'deepseek, text' => ['deepseek', 'text'], 'deepseek, structured' => ['deepseek', 'structured'],
+    'z, text' => ['z', 'text'], 'z, structured' => ['z', 'structured'],
+    'azure, structured' => ['azure', 'structured'], 'qwen, structured' => ['qwen', 'structured'],
+])->with('no finish reason');
+
+it('says of a whole reply without a call that its finish reason is unknown', function (string $provider, mixed $reason): void {
+    $error = reasonAsk($provider, 'text', $reason, call: false)['end'];
+
+    expect($error)->toBeInstanceOf(PrismException::class)
+        ->and($error->getMessage())->toBe(REASON_OWN_TEXTS[$provider]);
+})->with(['azure', 'qwen'])->with('no finish reason');
 
 it('takes a reply without a call that ends for a reason nobody knows', function (string $provider): void {
     $asked = reasonAsk($provider, 'stream', 'a_new_reason', call: false);

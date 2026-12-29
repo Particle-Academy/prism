@@ -8,6 +8,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Schema\NumberSchema;
 use Prism\Prism\Schema\ObjectSchema;
@@ -21,6 +22,18 @@ beforeEach(function (): void {
 });
 
 describe('Structured output for Vertex', function (): void {
+    it('answers a body that is not an object with an exception that does not show it', function (string $body): void {
+        Http::fake(['*' => Http::response($body)])->preventStrayRequests();
+
+        expect(fn () => Prism::structured()
+            ->using(Provider::Vertex, 'gemini-1.5-flash')
+            ->withSchema(new ObjectSchema('user', 'A user', [new StringSchema('name', 'The name')], ['name']))
+            ->withPrompt('Generate a user')
+            ->asStructured())->toThrow(function (PrismException $e): void {
+                expect($e->getMessage())->toBe('Vertex Error: [unknown] unknown');
+            });
+    })->with(['no JSON' => ['<html>private words</html>'], 'a text' => ['"private words"'], 'null' => ['null']]);
+
     it('can generate structured output', function (): void {
         FixtureResponse::fakeResponseSequence('*', 'vertex/structured-response');
 

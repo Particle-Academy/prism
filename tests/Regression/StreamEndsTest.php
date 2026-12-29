@@ -90,6 +90,7 @@ function streamEndsPart(string $provider, string $part): string
             'rate limit' => json_encode(['error' => 'rate_limit_exceeded'])."\n",
             'finish after a call', 'finish after a text' => $line([], true),
             'end mark' => json_encode(['model' => 'm', 'message' => ['role' => 'assistant', 'content' => ''], 'done' => true])."\n",
+            'null finish' => json_encode(['model' => 'm', 'message' => ['role' => 'assistant', 'content' => ''], 'done' => true, 'done_reason' => null])."\n",
             'empty finish' => json_encode(['model' => 'm', 'message' => ['role' => 'assistant', 'content' => ''], 'done' => true, 'done_reason' => ''])."\n",
         };
     }
@@ -292,6 +293,11 @@ it('ends a text before an end mark without a finish reason as a whole reply', fu
 it('reports a call that stands before an empty finish reason, and does not run it', function (string $provider, array $end, bool $approval): void {
     streamEndsExpect(streamEndsPlay($provider, ['text', 'call', 'empty finish', ...$end], $approval), [...streamEndsFailed($provider, 'incomplete_stream'), 'open' => 0]);
 })->with([...array_diff(STREAM_ENDS_CHUNKS, ['perplexity']), 'qwen', 'ollama'])->with(['the stream ends' => [[]], 'an end mark follows' => [['end mark']]])->with($approvals);
+
+it('reads a finish reason of null in an Ollama stream as none', function (bool $approval): void {
+    streamEndsExpect(streamEndsPlay('ollama', ['text', 'call', 'null finish'], $approval), [...streamEndsFailed('ollama', 'incomplete_stream'), 'open' => 0]);
+    streamEndsExpect(streamEndsPlay('ollama', ['text', 'null finish']), ['errors' => [], 'end' => 'Unknown', 'thrown' => null, 'open' => 0]);
+})->with($approvals);
 
 it('reports a text that breaks off after an empty finish reason', function (string $provider): void {
     streamEndsExpect(streamEndsPlay($provider, ['text', 'empty finish']), [...streamEndsFailed($provider, 'incomplete_stream'), 'open' => 0]);
