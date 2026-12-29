@@ -25,7 +25,7 @@ To enable automatic caching, simply add a single cache_control field at the top 
 ```php
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Facades\Prism;
-use Prism\Prism\Tool;
+use Prism\Prism\Facades\Tool;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
 
@@ -56,7 +56,7 @@ The API for enabling prompt caching is the same for all, enabled via the `withPr
 ```php
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Facades\Prism;
-use Prism\Prism\Tool;
+use Prism\Prism\Facades\Tool;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
 
@@ -309,8 +309,8 @@ use Prism\Prism\Enums\StreamEventType;
 
 foreach ($stream as $event) {
     match ($event->type()) {
-        StreamEventType::ThinkingDelta => echo "[Thinking] " . $event->delta,
-        StreamEventType::TextDelta => echo $event->delta,
+        StreamEventType::ThinkingDelta => print "[Thinking] " . $event->delta,
+        StreamEventType::TextDelta => print $event->delta,
         default => null,
     };
 }
@@ -638,7 +638,7 @@ You can combine custom tools with structured output to gather data before return
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
-use Prism\Prism\Tool;
+use Prism\Prism\Facades\Tool;
 
 $schema = new ObjectSchema(
     'weather_analysis',
@@ -688,7 +688,7 @@ To enable strict mode for a tool, use the `strict` provider option:
 
 ```php
 use Prism\Prism\Facades\Prism;
-use Prism\Prism\Tool;
+use Prism\Prism\Facades\Tool;
 
 $weatherTool = Tool::as('get_weather')
     ->for('Get current weather for a location')

@@ -123,7 +123,7 @@ $tool = Tool::as('calculate')
     ->for('Perform calculations')
     ->withNumberParameter('value', 'The number to process')
     ->using(function (float $value): string {
-        return "Calculated result: {$value * 2}";
+        return 'Calculated result: '.($value * 2);
     });
 ```
 

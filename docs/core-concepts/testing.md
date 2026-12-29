@@ -94,13 +94,7 @@ Prism::fake([
                 ->withMeta(new Meta('step1', 'test-model'))
                 ->withMessages([
                     new UserMessage('Test message 1', [
-                        new Document(
-                            document: '',
-                            mimeType: 'text/plain',
-                            dataFormat: 'text',
-                            documentTitle: 'Test document',
-                            documentContext: 'Test context'
-                        ),
+                        Document::fromText('Test document content', 'Test document'),
                     ]),
                     new AssistantMessage('Test message 2')
                 ])

@@ -175,6 +175,8 @@ $response = Prism::text()
 ### Complex Analysis with Thinking
 
 ```php
+use Prism\Prism\Enums\StreamEventType;
+
 $response = Prism::text()
     ->using(Provider::XAI, 'grok-4')
     ->withPrompt('
@@ -186,12 +188,12 @@ $response = Prism::text()
 $analysis = '';
 $reasoning = '';
 
-foreach ($response as $chunk) {
-    if ($chunk->chunkType === ChunkType::Thinking) {
-        $reasoning .= $chunk->text;
-    } else {
-        $analysis .= $chunk->text;
-        echo $chunk->text; // Stream to user
+foreach ($response as $event) {
+    if ($event->type() === StreamEventType::ThinkingDelta) {
+        $reasoning .= $event->delta;
+    } elseif ($event->type() === StreamEventType::TextDelta) {
+        $analysis .= $event->delta;
+        echo $event->delta; // Stream to user
     }
 }
 

@@ -76,7 +76,7 @@ echo $response->text;
 ```php
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Enums\Provider;
-use Prism\Prism\Tool;
+use Prism\Prism\Facades\Tool;
 
 $weatherTool = Tool::as('get_weather')
     ->for('Get the current weather for a location')
@@ -201,7 +201,7 @@ foreach ($stream as $event) {
 ```php
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Enums\Provider;
-use Prism\Prism\Tool;
+use Prism\Prism\Facades\Tool;
 
 $weatherTool = Tool::as('get_weather')
     ->for('Get the current weather for a location')
@@ -218,9 +218,9 @@ $stream = Prism::text()
 
 foreach ($stream as $event) {
     match ($event->type()) {
-        StreamEventType::TextDelta => echo $event->delta,
-        StreamEventType::ToolCall => echo "Tool called: {$event->toolName}\n",
-        StreamEventType::ToolResult => echo "Tool result: " . json_encode($event->result) . "\n",
+        StreamEventType::TextDelta => print $event->delta,
+        StreamEventType::ToolCall => print "Tool called: {$event->toolCall->name}\n",
+        StreamEventType::ToolResult => print "Tool result: " . json_encode($event->toolResult->result) . "\n",
         default => null,
     };
 }
