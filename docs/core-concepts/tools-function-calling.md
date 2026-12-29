@@ -510,6 +510,8 @@ $tool = Tool::make(CurrentWeatherTool::class);
 
 Tools that define a [`shouldRegister`](https://laravel.com/docs/13.x/mcp#conditional-tool-registration) method are honored: when it returns `false`, the tool is excluded by `withTools()` and is never sent to the provider.
 
+Prism calls `handle()` through the container, so it can type-hint any other dependencies it needs. Type the request parameter as `Laravel\Mcp\Request` or a subclass of it: that's how the container knows where to pass the tool's arguments.
+
 ## Step Admission
 
 Before any tool call in a step runs, Prism checks the whole step. It refuses a step that contains a call with an empty name, and, on providers that pair a tool result with its call by id, a call with an id another call in the step already uses. An id made only of whitespace, separator or zero-width characters counts as empty. A call that arrives with an empty id gets an id of its own. On the OpenAI Responses API, a call that arrives without a `call_id` is paired by its item id; a call whose `call_id` is empty, or that has neither id, is refused. The refusal is an exception, and none of the step's calls run. Its `code()` is `invalid_tool_call_id` or `duplicate_tool_call_id`; only in a stream of the OpenAI Responses API, a call with an empty `call_id` or with neither id ends the stream with a plain `PrismException` that has no code.

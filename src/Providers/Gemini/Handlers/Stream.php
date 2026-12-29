@@ -560,7 +560,7 @@ class Stream
      */
     protected function mapFinishReason(array $data): FinishReason
     {
-        $finishReason = data_get($data, 'candidates.0.finishReason');
+        $finishReason = data_get($data, 'candidates.0.finishReason') ?? data_get($data, 'promptFeedback.blockReason');
 
         if (! $finishReason) {
             return FinishReason::Unknown;
@@ -568,7 +568,7 @@ class Stream
 
         $isToolCall = $this->hasToolCalls($data) || $this->state->hasToolCalls();
 
-        return FinishReasonMap::map($finishReason, $isToolCall);
+        return FinishReasonMap::fromResponse($data, $isToolCall);
     }
 
     protected function sendRequest(Request $request): Response

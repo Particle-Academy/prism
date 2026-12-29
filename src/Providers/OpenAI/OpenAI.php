@@ -308,7 +308,8 @@ class OpenAI extends Provider implements DescribesProjectedPayload
         match ($e->response->getStatusCode()) {
             429 => throw PrismRateLimitedException::make(
                 rateLimits: $this->processRateLimits($e->response),
-                retryAfter: (int) $e->response->header('retry-after')
+                retryAfter: (int) $e->response->header('retry-after'),
+                previous: $e,
             ),
             // 503 alongside 529, because OpenAI now returns it. The provider
             // added "503 Service Unavailable" to its inference endpoints on

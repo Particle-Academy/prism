@@ -21,7 +21,7 @@ The following classes live under `Prism\Prism\Exceptions`. All extend `PrismExce
 | `PrismStoredContentRefused` | An assistant message's stored provider content does not belong to it (see [diagnostics and codes](#diagnostics-and-codes)); thrown before the request carrying it is sent |
 | `PrismUnresolvedToolResult` | A tool result answers no tool call made before it in the request (see [diagnostics and codes](#diagnostics-and-codes)); thrown before the request is sent |
 | `PrismDuplicateToolCallId` | Two tool results would be sent under one `call_id` on OpenAI Responses, or under one tool name where the format pairs by name (see [diagnostics and codes](#diagnostics-and-codes)); thrown before the request is sent |
-| `PrismRateLimitedException` | A provider maps rate/quota exhaustion; exposes `rateLimits` and optional `retryAfter` seconds |
+| `PrismRateLimitedException` | A provider maps rate/quota exhaustion; exposes `rateLimits` and optional `retryAfter` seconds. When it comes from an HTTP 429 response, `getPrevious()` returns the original `RequestException` (see [rate limits](/advanced/rate-limits)) |
 | `PrismProviderOverloadedException` | A provider maps temporary capacity exhaustion |
 | `PrismRequestTooLargeException` | A provider maps an oversized request |
 | `PrismBatchRequestLimitExceededException` | A local batch exceeds the integration's request count limit |

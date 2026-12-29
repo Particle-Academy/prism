@@ -15,7 +15,7 @@ quota buckets are available.
 
 `$error->retryAfter` is an optional delay in seconds, separate from its quota buckets. Not every integration populates it, and a value of zero is not a promise of available capacity. Use a bounded queue/backoff policy when the provider supplies no usable delay.
 
-Bucket names differ: Anthropic can report `input-tokens`/`output-tokens`, while Groq and Mistral use names such as `tokens`. Do not assume one bucket name works for every provider. Mistral emits a bucket only when both its limit and remaining headers are present. It casts those reported values to integers and adds the reset header's delay to the current time; a missing reset header is treated as zero seconds.
+Bucket names differ: Anthropic can report `input-tokens`/`output-tokens`, while Groq and Mistral use names such as `tokens`. Do not assume one bucket name works for every provider. Mistral reports a `tokens` and a `requests` bucket for each minute and sends no reset time, so their `resetsAt` is `null`. From an endpoint that still sends the older `ratelimitbysize-*` headers you get one `tokens` bucket, only when both its limit and remaining headers are present; a missing reset header is treated as zero seconds.
 
 ## The ProviderRateLimit value object
 
@@ -57,6 +57,30 @@ catch (PrismRateLimitedException $e) {
     // Log, fail gracefully, etc.
 }
 ```
+
+### Reading the provider's error response
+
+When the rate limit comes from an HTTP 429 response, `getPrevious()` returns the original `Illuminate\Http\Client\RequestException`, so you can read the provider's response body and headers. For a streamed request, read that body with `response->json()` rather than `response->body()`, which can come back empty; OpenRouter's streamed error body isn't available either way.
+
+This matters for OpenAI, which also answers with a 429 when your account has run out of credit. The body tells the two apart: its `error.code` is `insufficient_quota` instead of `rate_limit_exceeded`. Waiting and retrying will not fix an exhausted quota.
+
+```php
+use Illuminate\Http\Client\RequestException;
+use Prism\Prism\Exceptions\PrismRateLimitedException;
+
+try {
+    // Your request
+}
+catch (PrismRateLimitedException $e) {
+    $previous = $e->getPrevious();
+
+    if ($previous instanceof RequestException && $previous->response->json('error.code') === 'insufficient_quota') {
+        // Out of credit: alert someone instead of retrying
+    }
+}
+```
+
+`getPrevious()` returns `null` when the rate limit arrives as an error event inside a stream rather than as an HTTP response.
 
 ### Figuring out which rate limit you have hit
 
