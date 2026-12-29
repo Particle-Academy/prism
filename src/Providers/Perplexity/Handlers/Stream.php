@@ -255,8 +255,9 @@ class Stream
     }
 
     /**
-     * One citation for each source. `citationIndex` is the number a marker such
-     * as `[1]` in the answer uses: the search result's own id, or its position.
+     * One citation for each source. `citationIndex` is the number of the source
+     * in Perplexity's list: the search result's own id when it has one, otherwise
+     * its position, starting at 1.
      *
      * @param  list<mixed>  $citationUrls
      * @param  list<mixed>  $searchResults
