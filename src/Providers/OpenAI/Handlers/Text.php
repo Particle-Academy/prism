@@ -245,13 +245,6 @@ class Text
                 ->values()
                 // toArray() would also turn the images themselves into arrays
                 ->all() ?: null,
-            'imageGenerationCalls' => collect($output)
-                ->filter(fn (array $item): bool => ($item['type'] ?? null) === 'image_generation_call')
-                ->map(fn (array $item): array => Arr::whereNotNull(Arr::only($item, [
-                    'id', 'status', 'revised_prompt', 'size', 'quality', 'background', 'output_format',
-                ])))
-                ->values()
-                ->toArray() ?: null,
         ]);
     }
 }

@@ -471,7 +471,7 @@ foreach ($response->additionalContent['generatedImages'] ?? [] as $index => $ima
 }
 ```
 
-`generatedImages` holds the same `GeneratedImage` objects that [image generation](#image-generation) returns. `imageGenerationCalls` tells you how each image was made: its `id`, `status`, `revised_prompt`, `size`, `quality`, `background` and `output_format`, as far as OpenAI reports them.
+`generatedImages` holds the same `GeneratedImage` objects that [image generation](#image-generation) returns. What OpenAI reports about each call, such as its status, size and quality, is in the `data` of the step's `providerToolCalls`.
 
 `$response->additionalContent` belongs to the last step. If the model also calls your own tools, look in the `additionalContent` of each of the `$response->steps`.
 

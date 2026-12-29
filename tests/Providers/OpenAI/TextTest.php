@@ -635,19 +635,10 @@ describe('provider tool results', function (): void {
 
         expect($image)->toBeInstanceOf(GeneratedImage::class)
             ->and($image->mimeType())->toBe('image/png')
-            ->and($image->revisedPrompt)->toBe('A photorealistic prism refracting daylight onto a pale wall')
-            ->and($response->additionalContent['imageGenerationCalls'])->toBe([[
-                'id' => 'ig_1',
-                'status' => 'completed',
-                'revised_prompt' => 'A photorealistic prism refracting daylight onto a pale wall',
-                'size' => '1024x1024',
-                'quality' => 'high',
-                'background' => 'opaque',
-                'output_format' => 'png',
-            ]]);
+            ->and($image->revisedPrompt)->toBe('A photorealistic prism refracting daylight onto a pale wall');
     });
 
-    it('reports an image generation call that made no image', function (): void {
+    it('adds no images when the image generation call failed', function (): void {
         Http::fake(['v1/responses' => Http::response([
             'id' => 'resp_1',
             'model' => 'gpt-5.2',
@@ -667,11 +658,10 @@ describe('provider tool results', function (): void {
             ->withProviderTools([new ProviderTool('image_generation')])
             ->asText();
 
-        expect($response->additionalContent)->not->toHaveKey('generatedImages')
-            ->and($response->additionalContent['imageGenerationCalls'])->toBe([['id' => 'ig_1', 'status' => 'failed']]);
+        expect($response->additionalContent)->not->toHaveKey('generatedImages');
     });
 
-    it('adds no image keys to an answer without an image', function (): void {
+    it('adds no images to an answer without the image generation tool', function (): void {
         FixtureResponse::fakeResponseSequence('v1/responses', 'openai/generate-text-with-web-search-citations');
 
         $response = Prism::text()
@@ -680,8 +670,7 @@ describe('provider tool results', function (): void {
             ->withProviderTools([new ProviderTool(type: 'web_search_preview', name: 'web_search_preview')])
             ->asText();
 
-        expect($response->additionalContent)->not->toHaveKey('generatedImages')
-            ->and($response->additionalContent)->not->toHaveKey('imageGenerationCalls');
+        expect($response->additionalContent)->not->toHaveKey('generatedImages');
     });
 
     it('captures web search provider tool in providerToolCalls', function (): void {
