@@ -781,11 +781,11 @@ describe('content blocks', function (): void {
         ],
         'thinking when the stream closes early' => [
             [[ollamaMessageChunk(['thinking' => 'Thinking it over.'])]],
-            ['StreamStartEvent', 'StepStartEvent', 'ThinkingStartEvent', 'ThinkingEvent', 'ThinkingCompleteEvent', 'StepFinishEvent', 'StreamEndEvent'],
+            ['StreamStartEvent', 'StepStartEvent', 'ThinkingStartEvent', 'ThinkingEvent', 'ThinkingCompleteEvent', 'ErrorEvent', 'StepFinishEvent', 'StreamEndEvent'],
         ],
         'text when the stream closes early' => [
             [[ollamaMessageChunk(['content' => 'Sunny.'])]],
-            ['StreamStartEvent', 'StepStartEvent', 'TextStartEvent', 'TextDeltaEvent', 'TextCompleteEvent', 'StepFinishEvent', 'StreamEndEvent'],
+            ['StreamStartEvent', 'StepStartEvent', 'TextStartEvent', 'TextDeltaEvent', 'TextCompleteEvent', 'ErrorEvent', 'StepFinishEvent', 'StreamEndEvent'],
         ],
     ]);
 });
