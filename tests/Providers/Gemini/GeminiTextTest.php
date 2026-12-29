@@ -784,6 +784,8 @@ describe('Usage for Gemini', function (): void {
             'cache_write_input_tokens' => null,
             'cache_read_input_tokens' => null,
             'thought_tokens' => 187,
+            'cache_write_5m_input_tokens' => null,
+            'cache_write_1h_input_tokens' => null,
         ]);
     });
 
@@ -840,6 +842,8 @@ describe('Usage for Gemini', function (): void {
             'cache_write_input_tokens' => null,
             'cache_read_input_tokens' => 0,
             'thought_tokens' => 0,
+            'cache_write_5m_input_tokens' => null,
+            'cache_write_1h_input_tokens' => null,
         ]);
     });
 });

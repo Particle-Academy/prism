@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Streaming;
 
+use Prism\Prism\Concerns\SumsCacheWrites;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\ValueObjects\MessagePartWithCitations;
 use Prism\Prism\ValueObjects\Usage;
 
 class StreamState
 {
+    use SumsCacheWrites;
+
     protected string $messageId = '';
 
     protected string $reasoningId = '';
@@ -246,6 +249,8 @@ class StreamState
             cacheWriteInputTokens: $this->sumNullableTokens($this->usage->cacheWriteInputTokens, $usage->cacheWriteInputTokens),
             cacheReadInputTokens: $this->sumNullableTokens($this->usage->cacheReadInputTokens, $usage->cacheReadInputTokens),
             thoughtTokens: $this->sumNullableTokens($this->usage->thoughtTokens, $usage->thoughtTokens),
+            cacheWrite5mInputTokens: $this->sumCacheWrites([$this->usage, $usage], fn (Usage $usage): ?int => $usage->cacheWrite5mInputTokens),
+            cacheWrite1hInputTokens: $this->sumCacheWrites([$this->usage, $usage], fn (Usage $usage): ?int => $usage->cacheWrite1hInputTokens),
         );
 
         return $this;

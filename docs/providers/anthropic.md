@@ -95,6 +95,17 @@ use Prism\Prism\ValueObjects\Media\Document;
 - You cannot use `withPrompt()` for caching as it doesn't allow adding provider options to individual messages
 - Anthropic supports two TTL options: `5m` (default) or `1h`. You can leave the `cacheTtl` unset and Anthropic will use the default TTL of `5m`.
 
+### Cost of cache writes
+
+Anthropic charges more for a cache write that lasts an hour than for one that lasts five minutes. `$response->usage` has both numbers, which together are `cacheWriteInputTokens`:
+
+```php
+$response->usage->cacheWrite5mInputTokens;
+$response->usage->cacheWrite1hInputTokens;
+```
+
+They are `null` when Anthropic did not report them. For a request with several steps they are also `null` when one of the steps wrote to the cache without reporting them, because the sum would be too low. See Anthropic's [prices](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#pricing) for both.
+
 ### Tool result caching
 
 In addition to caching prompts and tool definitions, Prism supports caching tool results. This is particularly useful when making multiple tool calls where results might be referenced repeatedly.
