@@ -34,6 +34,9 @@ class AnthropicStreamState extends StreamState
     /** @var array<int, array<string, mixed>>|null */
     protected ?array $usageIterations = null;
 
+    /** @var array<string, mixed>|null */
+    protected ?array $contextManagement = null;
+
     protected ?Usage $stepUsage = null;
 
     /**
@@ -167,6 +170,24 @@ class AnthropicStreamState extends StreamState
         return $this->usageIterations;
     }
 
+    /**
+     * @param  array<string, mixed>|null  $contextManagement
+     */
+    public function withContextManagement(?array $contextManagement): self
+    {
+        $this->contextManagement = $contextManagement;
+
+        return $this;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function contextManagement(): ?array
+    {
+        return $this->contextManagement;
+    }
+
     public function withStepUsage(Usage $usage): self
     {
         $this->stepUsage = $usage;
@@ -260,6 +281,7 @@ class AnthropicStreamState extends StreamState
         $this->stopReason = null;
         $this->stopDetails = null;
         $this->usageIterations = null;
+        $this->contextManagement = null;
         $this->stepUsage = null;
         $this->finishReason = null;
 

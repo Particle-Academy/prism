@@ -36,6 +36,7 @@ trait ExtractsAdditionalContent
             'stop_details' => data_get($data, 'stop_details'),
             'fallbacks' => ContentBlocks::fallbacks(is_array($contentBlocks) ? $contentBlocks : []) ?: null,
             'usage_iterations' => data_get($data, 'usage.iterations'),
+            'context_management' => data_get($data, 'context_management'),
         ]);
     }
 
