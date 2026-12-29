@@ -1,0 +1,44 @@
+{
+  "id": "resp_1",
+  "object": "response",
+  "created_at": 1789100000,
+  "status": "completed",
+  "model": "gpt-5.2",
+  "output": [
+    {
+      "id": "ig_1",
+      "type": "image_generation_call",
+      "status": "completed",
+      "revised_prompt": "A photorealistic prism refracting daylight onto a pale wall",
+      "size": "1024x1024",
+      "quality": "high",
+      "background": "opaque",
+      "output_format": "png",
+      "result": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    },
+    {
+      "id": "msg_1",
+      "type": "message",
+      "status": "completed",
+      "role": "assistant",
+      "content": [
+        {
+          "type": "output_text",
+          "annotations": [],
+          "text": "Here is the prism you asked for."
+        }
+      ]
+    }
+  ],
+  "usage": {
+    "input_tokens": 42,
+    "input_tokens_details": {
+      "cached_tokens": 0
+    },
+    "output_tokens": 18,
+    "output_tokens_details": {
+      "reasoning_tokens": 0
+    },
+    "total_tokens": 60
+  }
+}
