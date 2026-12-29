@@ -292,8 +292,10 @@ function streamedFormatRows(): array
 
         'ollama: two whole calls, each at its own index' => ['ollama', streamedFormatOllama([[streamedFormatOllamaCall(0, 'pay', 'Ann')], [streamedFormatOllamaCall(1, 'mail', 'Bob')]]), true,
             ['asked' => ['pay(Ann)'], 'ran' => ['mail(Bob)'], 'error' => null, 'requests' => 1, 'stored' => ['calls' => ['pay(Ann)', 'mail(Bob)'], 'blocks' => []]]],
-        'ollama: a second whole call at a used index, the call needing approval first' => ['ollama', streamedFormatOllama([[streamedFormatOllamaCall(0, 'pay', 'Ann')], [streamedFormatOllamaCall(0, 'mail', 'Bob')]]), true, $refused],
-        'ollama: a second whole call at a used index, the call needing approval second' => ['ollama', streamedFormatOllama([[streamedFormatOllamaCall(0, 'mail', 'Bob')], [streamedFormatOllamaCall(0, 'pay', 'Ann')]]), true, $refused],
+        'ollama: a second whole call at a used index, the call needing approval first' => ['ollama', streamedFormatOllama([[streamedFormatOllamaCall(0, 'pay', 'Ann')], [streamedFormatOllamaCall(0, 'mail', 'Bob')]]), true,
+            ['asked' => ['pay(Ann)'], 'ran' => ['mail(Bob)'], 'error' => null, 'requests' => 1, 'stored' => ['calls' => ['pay(Ann)', 'mail(Bob)'], 'blocks' => []]]],
+        'ollama: a second whole call at a used index, the call needing approval second' => ['ollama', streamedFormatOllama([[streamedFormatOllamaCall(0, 'mail', 'Bob')], [streamedFormatOllamaCall(0, 'pay', 'Ann')]]), true,
+            ['asked' => ['pay(Ann)'], 'ran' => ['mail(Bob)'], 'error' => null, 'requests' => 1, 'stored' => ['calls' => ['mail(Bob)', 'pay(Ann)'], 'blocks' => []]]],
         'ollama: a whole call without an index follows the calls before it' => ['ollama', streamedFormatOllama([[streamedFormatOllamaCall(0, 'pay', 'Ann')], [streamedFormatOllamaCall(null, 'mail', 'Bob')]]), true,
             ['asked' => ['pay(Ann)'], 'ran' => ['mail(Bob)'], 'error' => null, 'requests' => 1, 'stored' => ['calls' => ['pay(Ann)', 'mail(Bob)'], 'blocks' => []]]],
     ];

@@ -356,17 +356,14 @@ class Stream
     protected function extractToolCalls(array $data, array $toolCalls, array $history = []): array
     {
         // Each entry is a whole call. A call keeps the place its index gives
-        // it; a call without one follows the calls already received, so calls
-        // spread over several chunks are all kept.
+        // it. One without an index, or at an index already used (some versions
+        // up to 0.20.5 number every call 0), follows the calls already
+        // received: no call takes the place of another, and all are kept.
         foreach (data_get($data, 'message.tool_calls') ?? [] as $toolCall) {
             $index = data_get($toolCall, 'function.index');
-            $key = is_int($index) && $index >= 0
+            $key = is_int($index) && $index >= 0 && ! isset($toolCalls[$index])
                 ? $index
                 : ($toolCalls === [] ? 0 : max(array_keys($toolCalls)) + 1);
-
-            if (isset($toolCalls[$key])) {
-                throw PrismStreamDecodeException::unplacedToolCallPiece('Ollama');
-            }
 
             $arguments = data_get($toolCall, 'function.arguments');
             $taken = array_values(array_filter(array_column(array_diff_key($toolCalls, [$key => true]), 'id'), is_string(...)));
