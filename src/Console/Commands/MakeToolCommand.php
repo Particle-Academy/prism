@@ -56,6 +56,10 @@ class MakeToolCommand extends GeneratorCommand
      */
     protected function buildClass($name): string
     {
+        if (strtolower(class_basename($name)) === 'tool') {
+            $this->fail('A tool class cannot be called Tool. Use a name like SearchTool.');
+        }
+
         /** @var array<int, string> $specs */
         $specs = $this->option('parameter');
 
@@ -68,6 +72,10 @@ class MakeToolCommand extends GeneratorCommand
             ->partition(fn (array $parameter): bool => $parameter['optional']);
 
         $parameters = $required->concat($optional);
+
+        if (($duplicates = $parameters->pluck('name')->duplicates())->isNotEmpty()) {
+            $this->fail("There is more than one parameter called [{$duplicates->first()}].");
+        }
 
         return str_replace(
             ['{{ toolName }}', '{{ description }}', '{{ parameters }}', '{{ arguments }}'],
@@ -90,7 +98,7 @@ class MakeToolCommand extends GeneratorCommand
     }
 
     /**
-     * @return array{optional: bool, argument: string, call: string}
+     * @return array{name: string, optional: bool, argument: string, call: string}
      */
     protected function parseParameter(string $spec): array
     {
@@ -98,7 +106,7 @@ class MakeToolCommand extends GeneratorCommand
 
         $name = Str::snake(trim($name));
 
-        if (preg_match('/^[a-z_]\w*$/i', $name) !== 1) {
+        if (preg_match('/^(?!this$)[a-z_]\w*$/i', $name) !== 1) {
             $this->fail("The parameter [{$spec}] needs a name that is valid in PHP. Expected name:type[:description].");
         }
 
@@ -119,6 +127,7 @@ class MakeToolCommand extends GeneratorCommand
         [$phpType, $method] = self::PARAMETER_TYPES[$type];
 
         return [
+            'name' => $name,
             'optional' => $optional,
             'argument' => $optional ? "?{$phpType} \${$name} = null" : "{$phpType} \${$name}",
             'call' => sprintf(
