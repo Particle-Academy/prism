@@ -208,7 +208,7 @@ class MessageMap
                     'type' => $toolCall['type'] ?? 'server_tool_use',
                     'id' => $toolCall['id'] ?? null,
                     'name' => $toolCall['name'] ?? null,
-                    'input' => isset($toolCall['input']) && $toolCall['input'] !== '' ? json_decode((string) $toolCall['input'], true) : new \stdClass,
+                    'input' => json_decode((string) ($toolCall['input'] ?? ''), true) ?: new \stdClass,
                 ]);
             }
         }

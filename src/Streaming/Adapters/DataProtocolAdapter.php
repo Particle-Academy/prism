@@ -255,7 +255,7 @@ class DataProtocolAdapter
             'type' => 'tool-input-available',
             'toolCallId' => $event->toolCall->id,
             'toolName' => $event->toolCall->name,
-            'input' => $event->toolCall->arguments(),
+            'input' => $event->toolCall->arguments() ?: (object) [],
         ];
     }
 
@@ -321,7 +321,7 @@ class DataProtocolAdapter
             'type' => 'tool-input-available',
             'toolCallId' => $event->itemId,
             'toolName' => $event->toolType,
-            'input' => $event->data['input'] ?? [],
+            'input' => ($event->data['input'] ?? null) ?: (object) [],
         ];
     }
 
@@ -331,13 +331,13 @@ class DataProtocolAdapter
     protected function handleProviderToolCompleted(ProviderToolEvent $event): array
     {
         $inputJson = $event->data['input'] ?? '';
-        $input = is_string($inputJson) && $inputJson !== '' ? json_decode($inputJson, true) : [];
+        $input = is_string($inputJson) ? json_decode($inputJson, true) : null;
 
         return [
             'type' => 'tool-input-available',
             'toolCallId' => $event->itemId,
             'toolName' => $event->toolType,
-            'input' => $input ?? [],
+            'input' => $input ?: (object) [],
         ];
     }
 
