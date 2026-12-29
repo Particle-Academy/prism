@@ -5,6 +5,8 @@ namespace Prism\Prism\ValueObjects\Media;
 use finfo;
 use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Handler\CurlHandler;
+use GuzzleHttp\Psr7\Uri;
+use GuzzleHttp\Psr7\UriResolver;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\Client\ConnectionException;
@@ -576,11 +578,13 @@ class Media implements Arrayable
             // guardedRequest()); release whatever is left of this hop.
             $response->toPsrResponse()->getBody()->close();
 
-            // A relative Location keeps the host it came from, which was just
-            // checked; an absolute one is checked on the next pass.
-            $url = str_contains($location, '://')
-                ? $location
-                : rtrim((string) preg_replace('#(?<!/)/[^/]*$#', '', $url), '/').'/'.ltrim($location, '/');
+            // Read as a browser reads it. Whatever comes out is checked on the
+            // next pass, before it is requested.
+            try {
+                $url = (string) UriResolver::resolve(new Uri($url), new Uri($location));
+            } catch (InvalidArgumentException) {
+                throw new PrismUrlRefused('redirect_refused', 'The media URL redirected to an invalid URL.');
+            }
 
             if ($hop === $maxRedirects) {
                 throw new PrismUrlRefused('too_many_redirects', 'The media URL redirected more than '.$maxRedirects.' times.');

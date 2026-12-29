@@ -608,3 +608,46 @@ it('refuses a host without an address of the ip version the application asks for
     'v4' => ['v4', null],
     'v6' => ['v6', 'host_did_not_resolve'],
 ]);
+
+it('follows a relative redirect to the url it stands for', function (string $from, string $location, string $target): void {
+    resolvesTo(['public.test' => ['93.184.216.34'], 'cdn.test' => ['93.184.216.35']]);
+    $sent = [];
+    Http::fake(function (Request $request) use (&$sent, $from, $location) {
+        $sent[] = $request->url();
+
+        return $request->url() === $from
+            ? Http::response('', 302, ['Location' => $location])
+            : Http::response(file_get_contents(__DIR__.'/../../Fixtures/diamond.png'));
+    });
+
+    Image::fromUrl($from)->fetchPublicUrlContent();
+
+    expect($sent)->toBe([$from, $target]);
+})->with([
+    'from the root' => ['https://public.test/a/b/c.png', '/img/d.png', 'https://public.test/img/d.png'],
+    'another host without a scheme' => ['https://public.test/a/b/c.png', '//cdn.test/d.png', 'https://cdn.test/d.png'],
+    'only a query' => ['https://public.test/a/b/c.png', '?size=2', 'https://public.test/a/b/c.png?size=2'],
+    'a url inside the query' => ['https://public.test/c.png', '/get?from=https://other.test/x', 'https://public.test/get?from=https://other.test/x'],
+    'beside the file (the control)' => ['https://public.test/a/b/c.png', 'd.png', 'https://public.test/a/b/d.png'],
+]);
+
+it('refuses a relative redirect to a host that is not public, or to no url at all', function (string $location): void {
+    resolvesTo(['public.test' => ['93.184.216.34'], 'inside.test' => ['10.0.0.5']]);
+    Http::fake([
+        'public.test/*' => Http::response('', 302, ['Location' => $location]),
+        '*' => Http::response('SECRET'),
+    ]);
+
+    $refused = null;
+    try {
+        Image::fromUrl('https://public.test/a/b/c.png')->fetchPublicUrlContent();
+    } catch (PrismUrlRefused $refusal) {
+        $refused = $refusal->code();
+    }
+
+    expect($refused)->toBe('redirect_refused');
+    Http::assertSentCount(1);
+})->with([
+    'a private host without a scheme' => ['//inside.test/d.png'],
+    'not a url' => ['http://:80'],
+]);
