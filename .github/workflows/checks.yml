@@ -1,0 +1,478 @@
+name: Checks
+
+# One commit of this package together with the packages that use it: the
+# property tests with many examples, the whole suite of prism-harness, and the
+# suite of the Lab. It reads public repositories only. Every test runs without a
+# network: what is not sent through a fake fails.
+
+on:
+  push:
+    branches: ["checks/**"]
+
+permissions:
+  contents: read
+
+env:
+  CORE: 75eeaa92b1526b4d6c0dfe05aac537acbaec5388
+  CORE_VERSION: "0.156.5"
+  BEFORE: d33e53b58cbdf94e880445ea29dbc7cf3c08f94b
+  HARNESS: a3df06a7ef444f6b40e46e1e2c8624292572e138
+  HARNESS_VERSION: "0.26.12"
+  LAB: da9b8cb7917bc901a4ae9e9e933b3cab95a749db
+
+jobs:
+  property:
+    name: Property tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.CORE }}
+          persist-credentials: false
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: "8.4"
+          extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, sqlite, pdo_sqlite, bcmath, soap, intl, gd, exif, iconv, imagick, fileinfo
+          coverage: none
+
+      - name: Install dependencies
+        run: |
+          [ "$(git rev-parse HEAD)" = "$CORE" ]
+          composer update --prefer-stable --prefer-dist --no-interaction --no-progress
+
+      - name: Prepare a shell without a network
+        run: &offline |
+          cat > "$RUNNER_TEMP/offline" <<'SH'
+          #!/bin/bash
+          # Runs a command as this user, with these variables, in a network of its own that has the loopback interface only.
+          export -p > "$RUNNER_TEMP/offline.env"
+          exec sudo unshare --net -- /bin/bash -c 'ip link set lo up; user=$1; shift; exec sudo -u "$user" /bin/bash -c ". \"\$1\"; shift; exec \"\$@\"" offline "$@"' offline "$(id -un)" "$RUNNER_TEMP/offline.env" "$@"
+          SH
+          chmod +x "$RUNNER_TEMP/offline"
+          curl -fsS --max-time 20 -o /dev/null https://repo.packagist.org/packages.json
+          if "$RUNNER_TEMP/offline" curl -sS --max-time 20 -o /dev/null https://repo.packagist.org/packages.json; then
+            echo "::error::The shell for the tests reaches the network."
+            exit 1
+          fi
+          export OFFLINE_PROBE="one two"
+          [ "$("$RUNNER_TEMP/offline" bash -c 'echo "$OFFLINE_PROBE,$CORE,$HOME,$(id -un),$1"' x "three four")" = "one two,$CORE,$HOME,$(id -un),three four" ]
+          "$RUNNER_TEMP/offline" php -r '$s = stream_socket_server("tcp://127.0.0.1:0"); exit($s && stream_socket_client("tcp://".stream_socket_get_name($s, false)) ? 0 : 1);'
+          echo "The tests reach this machine only."
+
+      - name: Run the property tests
+        env:
+          PRISM_PROPERTY_BASE_SEED: "1708575344"
+          PRISM_PROPERTY_EXAMPLES: "5000"
+        run: |
+          [ "$("$RUNNER_TEMP/offline" php -r 'echo getenv("PRISM_PROPERTY_EXAMPLES");')" = "$PRISM_PROPERTY_EXAMPLES" ]
+          set -o pipefail
+          "$RUNNER_TEMP/offline" vendor/bin/pest tests/Concerns/ApprovalPairingPropertyTest.php 2>&1 | tee "$RUNNER_TEMP/property.txt"
+          # Five shapes for each of text, structured and stream say how many examples they were looked for in.
+          full="$(grep -c "in a run of $PRISM_PROPERTY_EXAMPLES," "$RUNNER_TEMP/property.txt" || true)"
+          all="$(grep -c 'in a run of [0-9]*,' "$RUNNER_TEMP/property.txt" || true)"
+          echo "$full of $all counts name $PRISM_PROPERTY_EXAMPLES examples, expected 15 of 15"
+          [ "$full" = 15 ] && [ "$all" = 15 ]
+
+  harness:
+    name: Harness P${{ matrix.php }} - L${{ matrix.laravel }} - ${{ matrix.stability }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ["8.2", "8.3", "8.4"]
+        laravel: ["12.*", "13.*"]
+        stability: [prefer-lowest, prefer-stable]
+        include:
+          - laravel: "12.*"
+            testbench: "10.*"
+          - laravel: "13.*"
+            testbench: "11.*"
+        exclude:
+          # Laravel 13 requires PHP 8.3+.
+          - php: "8.2"
+            laravel: "13.*"
+    steps:
+      - name: Checkout prism-harness
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: Particle-Academy/prism-harness
+          ref: ${{ env.HARNESS }}
+          persist-credentials: false
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, sqlite, pdo_sqlite, bcmath, fileinfo
+          coverage: none
+
+      - name: Take the core from its commit
+        run: &core |
+          git init -q "$RUNNER_TEMP/prism-core"
+          git -C "$RUNNER_TEMP/prism-core" fetch -q --depth 1 https://github.com/Particle-Academy/prism.git "$CORE"
+          git -C "$RUNNER_TEMP/prism-core" checkout -q --detach FETCH_HEAD
+          [ "$(git -C "$RUNNER_TEMP/prism-core" rev-parse HEAD)" = "$CORE" ]
+          jq -e '.name == "particle-academy/prism" and (has("version") | not)' "$RUNNER_TEMP/prism-core/composer.json" > /dev/null
+          composer config --global repositories.prism-core "$(jq -cn --arg url "$RUNNER_TEMP/prism-core" --arg version "$CORE_VERSION" \
+            '{type: "path", url: $url, options: {symlink: false, versions: {"particle-academy/prism": $version}}}')"
+
+      - name: Install dependencies
+        env:
+          LARAVEL: ${{ matrix.laravel }}
+          TESTBENCH: ${{ matrix.testbench }}
+          STABILITY: ${{ matrix.stability }}
+        run: |
+          [ "$(git rev-parse HEAD)" = "$HARNESS" ]
+          composer require "laravel/framework:$LARAVEL" "orchestra/testbench:$TESTBENCH" --no-interaction --no-update
+          composer update "--$STABILITY" --prefer-dist --no-interaction --no-progress
+
+      - name: The installed core is that commit
+        run: &installed |
+          composer show particle-academy/prism --format=json | jq -e --arg version "$CORE_VERSION" '.versions == [$version]'
+          cmp "$RUNNER_TEMP/prism-core/composer.json" vendor/particle-academy/prism/composer.json
+          diff -r -x .gitkeep "$RUNNER_TEMP/prism-core/src" vendor/particle-academy/prism/src
+
+      - name: Prepare a shell without a network
+        run: *offline
+
+      - name: Execute tests
+        run: '"$RUNNER_TEMP/offline" vendor/bin/pest'
+
+  harness-engines:
+    name: Harness with its optional engines
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout prism-harness
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: Particle-Academy/prism-harness
+          ref: ${{ env.HARNESS }}
+          persist-credentials: false
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: "8.4"
+          extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, sqlite, pdo_sqlite, bcmath, fileinfo
+          coverage: none
+
+      - name: Take the core from its commit
+        run: *core
+
+      - name: Install dependencies
+        run: |
+          [ "$(git rev-parse HEAD)" = "$HARNESS" ]
+          composer update --prefer-stable --prefer-dist --no-interaction --no-progress
+          for engine in fancy-formula fancy-formula-real fancy-flow; do
+            composer install --prefer-dist --no-interaction --no-progress --no-scripts --no-plugins --no-autoloader --working-dir="tools/engine-fixture/$engine"
+          done
+
+      - name: The installed core is that commit
+        run: *installed
+
+      - name: Prepare a shell without a network
+        run: *offline
+
+      - name: Formula engine, stub
+        run: '"$RUNNER_TEMP/offline" php tools/engine-fixture/fancy-formula/run.php'
+
+      - name: Formula engine
+        run: '"$RUNNER_TEMP/offline" php tools/engine-fixture/fancy-formula-real/run.php'
+
+      - name: Flow engine
+        env:
+          HARNESS_REQUIRE_FLOW_ENGINE: "1"
+        run: |
+          [ "$("$RUNNER_TEMP/offline" php -r 'echo getenv("HARNESS_REQUIRE_FLOW_ENGINE");')" = 1 ]
+          "$RUNNER_TEMP/offline" vendor/bin/pest tests/FlowToolBoundaryTest.php tests/FlowBridgeTest.php --log-junit "$RUNNER_TEMP/flow.xml"
+          grep -c '<testcase ' "$RUNNER_TEMP/flow.xml"
+          if grep -q '<skipped' "$RUNNER_TEMP/flow.xml"; then echo "::error::A test of the flow engine was skipped."; exit 1; fi
+
+  lab:
+    name: Lab suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      APP_ENV: testing
+      # A fixed value for the tests, no secret.
+      APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ":memory:"
+    defaults:
+      run:
+        working-directory: prism-labs
+    steps:
+      - name: Checkout the Lab
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: Particle-Academy/prism-labs
+          ref: ${{ env.LAB }}
+          path: prism-labs
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: "8.4"
+          extensions: dom, curl, libxml, mbstring, intl, zip, fileinfo, sqlite3, pdo_sqlite, pdo_pgsql, sodium
+          coverage: none
+
+      - name: Take every package the Lab uses from its commit
+        run: |
+          [ "$(git rev-parse HEAD)" = "$LAB" ]
+          while read -r name commit; do
+            [ -n "$name" ] || continue
+            git init -q -b main "../$name"
+            git -C "../$name" fetch -q --depth 1 "https://github.com/Particle-Academy/$name.git" "$commit"
+            git -C "../$name" checkout -q -B main FETCH_HEAD
+            [ "$(git -C "../$name" rev-parse HEAD)" = "$commit" ]
+            echo "$name $commit"
+          done <<LIST
+          prism $CORE
+          prism-harness $HARNESS
+          prism-browser 28a03e59217ee25d63089b201bd15edfa272784b
+          prism-human-plus f4777fa9bdf8a7df281d6007dbb882c635cea918
+          prism-workspace c73bd4c50f5d194c12428c73ca5ac1604fca49e3
+          prism-mcp 3a02cdc9fc18d0d9b87fca17d51b9d9dc0104d72
+          prism-opentelemetry f4b520966d1598827001e7be385e74f01cc81a90
+          prism-perplexity 5a35b2cf6ce954f49c14b37aa38d080d105569cf
+          prism-agent-docs 8b894fb35463b7135219012a46b84030663d8ad1
+          prism-acp 91388767fcc295508d8a809f9bdc44afbdfa11b3
+          LIST
+
+      # In this checkout only: the names the Lab gives to the versions beside it.
+      - name: Install dependencies
+        run: |
+          jq --indent 4 --arg core "dev-main as $CORE_VERSION" --arg harness "dev-main as $HARNESS_VERSION" \
+            '.require["particle-academy/prism"] = $core | .require["particle-academy/prism-harness"] = $harness | .require["particle-academy/prism-human-plus"] = "dev-main as 0.6.1"' \
+            composer.json > "$RUNNER_TEMP/composer.json"
+          cp "$RUNNER_TEMP/composer.json" composer.json
+          git diff --stat
+          composer update particle-academy/prism particle-academy/prism-harness particle-academy/prism-human-plus particle-academy/prism-browser \
+            particle-academy/prism-workspace particle-academy/prism-mcp particle-academy/prism-opentelemetry particle-academy/prism-perplexity \
+            particle-academy/prism-agent-docs --with-all-dependencies --no-interaction --no-progress
+          [ "$(readlink -f vendor/particle-academy/prism)" = "$(readlink -f ../prism)" ]
+          [ "$(readlink -f vendor/particle-academy/prism-harness)" = "$(readlink -f ../prism-harness)" ]
+          cp .env.example .env
+
+      - name: Prepare a shell without a network
+        run: *offline
+
+      - name: Execute the suite
+        run: |
+          "$RUNNER_TEMP/offline" php artisan config:clear --ansi
+          code=0
+          "$RUNNER_TEMP/offline" php artisan test --log-junit "$RUNNER_TEMP/lab.xml" || code=$?
+          echo "exit code $code"
+          echo "$code" > "$RUNNER_TEMP/lab.code"
+
+      # Four tests of this Lab commit are written for features of the harness
+      # that no release has yet. They are red, and nothing else is.
+      - name: Compare the result with the expected one
+        shell: python
+        run: |
+          import os, re, sys, xml.etree.ElementTree as ET
+          expected = {
+              'LiveLaneAuthorityTest: input beyond the reservation is charged in full and stops the run',
+              'ConversationBoundaryTest: a voice turn that stays blank keeps null audio',
+              'OverseerVoiceTest: a blank turn the continuation recovers is spoken',
+              'OverseerVoiceTest: a turn that stays blank answers without audio',
+          }
+          # They ask for Windows.
+          not_here = {
+              'AcpHostEnvironmentTest: actual native cli does not receive host only names or synthetic values with data set "Claude"',
+              'AcpHostEnvironmentTest: actual native cli does not receive host only names or synthetic values with data set "Codex"',
+              'AcpTurnTest: a future tool is denied by the lab through the actual hook',
+              'AcpTurnTest: a turn runs through the php agent and its tree is gone afterwards',
+              'AcpTurnTest: codex runs the published agent and keeps replayed history out of the new answer',
+              'AcpTurnTest: continuing a conversation resumes it through session load',
+              'AcpTurnTest: invalid effective mcp configuration refuses the turn without leaking it',
+              'AcpTurnTest: native codex approval is declined',
+          }
+          temp = os.environ['RUNNER_TEMP']
+          cases = list(ET.parse(temp + '/lab.xml').getroot().iter('testcase'))
+
+          # The report writes a name as the method or as a sentence.
+          def name(case):
+              group = re.split(r'[^A-Za-z0-9_]+', case.get('class') or case.get('classname') or '?')[-1]
+              words = re.sub(r'^test_', '', case.get('name') or '?').replace('_', ' ')
+              return group + ': ' + words[:1].lower() + words[1:]
+
+          red = {name(case) for case in cases if case.find('failure') is not None or case.find('error') is not None}
+          skipped = sorted(name(case) for case in cases if case.find('skipped') is not None)
+          code = open(temp + '/lab.code').read().strip()
+          print(f'{len(cases)} cases, {len(red)} red, {len(skipped)} skipped, exit code {code}')
+          for one in sorted(red):
+              print('red     ', one, '' if one in expected else '  NOT EXPECTED')
+          for one in sorted(expected - red):
+              print('missing ', one)
+          for one in skipped:
+              print('skipped ', one)
+          sys.exit(0 if red == expected and len(cases) == 1230 and skipped == sorted(not_here) and code in ('1', '2') else 1)
+
+  claims:
+    name: Claims of the docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.CORE }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout prism-parity
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: Particle-Academy/prism-parity
+          ref: 06104efda9f9343f00fed61033faa7cc8c82d227
+          path: .parity
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Check the claims as the commit itself does
+        run: |
+          [ "$(git rev-parse HEAD)" = "$CORE" ]
+          grep -qx "          ref: $(git -C .parity rev-parse HEAD)" .github/workflows/factcheck.yml
+          node --test .github/scripts/factcheck.test.mjs .github/scripts/release-guard.test.mjs .github/scripts/workflows.test.mjs
+          node .github/scripts/factcheck.mjs check .parity
+
+  mutation:
+    name: Mutation check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.CORE }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: "8.4"
+          extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, sqlite, pdo_sqlite, bcmath, soap, intl, gd, exif, iconv, imagick, fileinfo
+          coverage: none
+
+      - name: Install dependencies
+        run: |
+          [ "$(git rev-parse HEAD)" = "$CORE" ]
+          composer update --prefer-stable --prefer-dist --no-interaction --no-progress
+
+      - name: Prepare a shell without a network
+        run: *offline
+
+      # Puts one source file back at a time, in this checkout only. The tests
+      # of that file have to turn red, these cases and no others.
+      - name: Mutation check
+        shell: python
+        run: |
+          import os, re, subprocess, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          FILES = [
+              'tests/Http/PrismChatControllerTest.php',
+              'tests/Http/PrismServerAnonymityTest.php',
+              'tests/Http/PrismServerReturnedToolsTest.php',
+              'tests/Providers/OpenAI/ModerationTest.php',
+              'tests/Streaming/Adapters/ClientDisconnectTest.php',
+              'tests/Streaming/Adapters/DataProtocolAdapterTest.php',
+              'tests/Streaming/StreamFailureUsageTest.php',
+          ]
+          BEFORE, temp = os.environ['BEFORE'], os.environ['RUNNER_TEMP']
+
+          expected = {
+              'src/Http/Controllers/PrismChatController.php': {
+                  'it handles streaming requests': [''],
+                  'it gives the finish reason in the words of the OpenAI API': ['length', 'content filter', 'refusal'],
+                  'it answers a reply that ended with an error as a server error and reports it': [''],
+                  'it ends a stream with one error event when the reply failed': ['error event and end', 'error event alone', 'end with an error alone', 'no end at all'],
+                  'it goes on with a stream after an error event it recovers from': [''],
+                  'it ends a stream with a last chunk that says why the reply ended': ['stop', 'length', 'content filter', 'refusal'],
+                  'it gives an Azure stream that ran out of tokens before any text as cut off': [''],
+                  'it streams every chunk under one generated id and the registered name, revealing no provider': ['openai', 'anthropic'],
+                  'it gives no tool call from a reply that ended early': ['length', 'content filter', 'refusal'],
+                  'it gives no tool call from a provider reply that a token limit cut off': ['anthropic', 'mistral', 'openrouter'],
+                  'it answers a call to a returned tool with a server error when the reply does not say it was finished': ['unknown', 'pause', 'other'],
+                  'it answers with a server error when a provider sends a call without a finish reason': [''],
+              },
+              'src/Providers/OpenAI/Handlers/Moderation.php': {
+                  'it gives an error when the reply does not say whether the content was flagged': [
+                      'no results', 'results null', 'results empty', 'results a text', 'results false', 'results one object',
+                      'result null', 'result empty', 'flagged missing', 'flagged null', 'flagged a text', 'flagged a number',
+                      'second result without flagged', 'one result too many', 'not an object',
+                  ],
+                  'it gives an error when a text has no result': [''],
+                  'it gives an error when an image has no result': [''],
+              },
+              'src/Streaming/Adapters/DataProtocolAdapter.php': {
+                  'it handles JSON encoding errors gracefully': [''],
+                  'it sends a general error text and reports the exception when a stream throws': [''],
+                  'it catches exceptions at the start of streaming and outputs error event': [''],
+                  'it handles Prism exceptions during streaming gracefully': [''],
+                  'it reports an exception raised while collecting the rest of the step': [''],
+                  'it keeps the failure usage beside the general error text of the data adapter': [''],
+                  'it does not duplicate the final foreign error or leak its private diagnostic through the data adapter': [''],
+              },
+          }
+
+          # A case is named: title with data set "dataset "name"", or "('value')".
+          def name(case):
+              title, _, data = (case.get('name') or '?').partition(' with data set ')
+              title = title.split(' → ')[-1].strip('`')
+              data = re.sub(r'^"(.*)"$', r'\1', data)
+              data = re.sub(r'^dataset "(.*)"$', r'\1', data)
+              data = re.sub(r"^\('(.*)'\)$", r'\1', data)
+              return title + ' | ' + data
+
+          def run():
+              report = Path(temp + '/mutation.xml')
+              report.unlink(missing_ok=True)
+              subprocess.run([temp + '/offline', 'vendor/bin/pest', *FILES, '--log-junit', str(report)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+              cases = list(ET.parse(report).getroot().iter('testcase'))
+              skipped = sum(case.find('skipped') is not None for case in cases)
+              return len(cases), skipped, sorted(name(case) for case in cases if case.find('failure') is not None or case.find('error') is not None)
+
+          good, whole = True, None
+
+          def judge(label, want):
+              global good, whole
+              total, skipped, red = run()
+              whole = whole or total
+              same = red == want and total == whole and total > 100 and skipped == 0
+              good = good and same
+              print(f'{label}: {total} cases, {skipped} skipped, {len(red)} red, expected {len(want)}:', 'as expected' if same else 'DIFFERENT')
+              for one in red:
+                  print('  red:', one, '' if one in want else '  NOT EXPECTED')
+              for one in sorted(set(want) - set(red)):
+                  print('  missing:', one)
+
+          changed = subprocess.run(['git', 'diff', '--name-only', BEFORE, 'HEAD', '--', 'src'], check=True, capture_output=True, text=True).stdout.split()
+          # In the exception class only a comment changed.
+          assert sorted(changed) == sorted([*expected, 'src/Exceptions/PrismServerException.php']), changed
+          judge('unchanged', [])
+          for path, titles in expected.items():
+              want = sorted(title + ' | ' + case for title, cases in titles.items() for case in cases)
+              subprocess.run(['git', 'checkout', BEFORE, '--', path], check=True)
+              judge('without the change of ' + path, want)
+              subprocess.run(['git', 'checkout', 'HEAD', '--', path], check=True)
+          judge('unchanged again', [])
+          sys.exit(0 if good else 1)
