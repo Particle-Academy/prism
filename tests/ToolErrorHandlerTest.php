@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests;
 
 use Closure;
+use Illuminate\Support\Facades\Exceptions;
 use LogicException;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
@@ -91,12 +92,40 @@ it('leaves tools without error handling alone', function (): void {
         ->toThrow(PrismException::class);
 });
 
+it('reports both errors when the handler throws', function (): void {
+    Exceptions::fake();
+
+    $toolError = new RuntimeException('Timeout');
+    $handlerError = new LogicException('Broken handler');
+
+    Prism::handleToolErrorsUsing(fn () => throw $handlerError);
+
+    expect(searchTool($toolError)->handle(query: 'prism')->message)->toBe('The tool failed.');
+
+    Exceptions::assertReported(fn (LogicException $error): bool => $error === $handlerError);
+    Exceptions::assertReported(fn (RuntimeException $error): bool => $error === $toolError);
+    Exceptions::assertReportedCount(2);
+});
+
+it('still answers the model when reporting fails', function (): void {
+    Exceptions::fake()->throwOnReport();
+
+    Prism::handleToolErrorsUsing(fn () => throw new LogicException('Broken handler'));
+
+    expect(searchTool(new RuntimeException('Timeout'))->handle(query: 'prism')->message)->toBe('The tool failed.');
+
+    Exceptions::assertReportedCount(2);
+});
+
 it('tells the model that the tool failed when the handler gives no message', function (callable $handler): void {
+    Exceptions::fake();
+
     Prism::handleToolErrorsUsing($handler(...));
 
     expect(searchTool(new RuntimeException('Timeout'))->handle(query: 'prism')->message)->toBe('The tool failed.');
+
+    Exceptions::assertNothingReported();
 })->with([
-    'throws' => fn (): Closure => fn () => throw new LogicException('Broken handler'),
     'returns null' => fn (): Closure => fn (): null => null,
     'returns an array' => fn (): Closure => fn (): array => ['message' => 'Failed.'],
 ]);
