@@ -5,10 +5,12 @@ declare(strict_types=1);
 use GuzzleHttp\Psr7\Response as PsrResponse;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Http;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismProviderOverloadedException;
 use Prism\Prism\Exceptions\PrismRateLimitedException;
 use Prism\Prism\Exceptions\PrismRequestTooLargeException;
+use Prism\Prism\Facades\Prism;
 use Prism\Prism\Providers\Mistral\Mistral;
 
 beforeEach(function (): void {
@@ -103,8 +105,45 @@ it('handles validation errors whose message is a list of details (422)', functio
     $exception = new RequestException($mockResponse);
 
     expect(fn () => $this->provider->handleRequestException('mistral-large', $exception))
-        ->toThrow(PrismException::class, 'Mistral Error [422]: invalid_request_error - {"detail":[{"type":"float_type","loc":["body","top_p"],"msg":"Input should be a valid number","input":"high"}]}');
+        ->toThrow(PrismException::class, 'Mistral Error [422]: invalid_request_error - {"detail":[{"type":"float_type","loc":["body","top_p"],"msg":"Input should be a valid number"}]}');
 });
+
+it('tells of an invalid field only its place and what is wrong with it', function (mixed $message, string $text): void {
+    $data = ['object' => 'error', 'type' => 'invalid_request_error', 'message' => $message];
+    $errors = [];
+
+    try {
+        $this->provider->handleRequestException('mistral-large', new RequestException(createMistralMockResponse(422, $data)));
+    } catch (PrismException $e) {
+        $errors[] = $e->getMessage();
+    }
+
+    Http::fake(['*' => Http::response($data)])->preventStrayRequests();
+
+    try {
+        Prism::text()->using('mistral', 'mistral-large')->withPrompt('Hello')->asText();
+    } catch (PrismException $e) {
+        $errors[] = $e->getMessage();
+    }
+
+    expect($errors)->toBe([
+        'Mistral Error [422]: invalid_request_error - '.($text === '' ? 'Unknown error' : $text),
+        'Mistral Error: [invalid_request_error] '.($text === '' ? 'unknown' : $text),
+    ]);
+})->with([
+    'the value stands in several places' => [
+        ['detail' => [['type' => 'value_error', 'loc' => ['body', 'messages', 0], 'msg' => 'Not allowed', 'input' => 'private', 'ctx' => ['error' => 'private', 'given' => ['private']], 'url' => 'private', 'other' => 'private']]],
+        '{"detail":[{"type":"value_error","loc":["body","messages",0],"msg":"Not allowed"}]}',
+    ],
+    'two fields, without detail' => [
+        [['type' => 'missing', 'loc' => ['body', 'model'], 'msg' => 'Field required', 'input' => ['private']], ['msg' => 'Second', 'input' => 'private']],
+        '[{"type":"missing","loc":["body","model"],"msg":"Field required"},{"msg":"Second"}]',
+    ],
+    'one entry that is no list' => [['detail' => ['msg' => 'Only one', 'input' => 'private']], '{"detail":[{"msg":"Only one"}]}'],
+    'parts of another form' => [['detail' => [['type' => ['private'], 'loc' => ['body', ['private']], 'msg' => 'Wrong']]], '{"detail":[{"loc":["body"],"msg":"Wrong"}]}'],
+    'a text as detail' => [['detail' => 'Not found'], 'Not found'],
+    'nothing that can be told' => [['input' => 'private', 'body' => ['private']], ''],
+]);
 
 it('handles errors without any error details', function (): void {
     $mockResponse = createMistralMockResponse(500, []);

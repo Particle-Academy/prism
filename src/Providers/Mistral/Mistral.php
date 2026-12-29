@@ -30,6 +30,7 @@ use Prism\Prism\Providers\Mistral\Handlers\OCR;
 use Prism\Prism\Providers\Mistral\Handlers\Stream;
 use Prism\Prism\Providers\Mistral\Handlers\Structured;
 use Prism\Prism\Providers\Mistral\Handlers\Text;
+use Prism\Prism\Providers\Mistral\Support\ErrorText;
 use Prism\Prism\Providers\Mistral\ValueObjects\OCRResponse;
 use Prism\Prism\Providers\Provider;
 use Prism\Prism\Streaming\StreamDeadline;
@@ -176,14 +177,11 @@ class Mistral extends Provider
     {
         $data = $e->response->json() ?? [];
 
-        // A validation error (422) carries the details of each invalid field as the message
-        $message = data_get($data, 'message');
-
         throw PrismException::providerRequestErrorWithDetails(
             provider: 'Mistral',
             statusCode: $e->response->getStatusCode(),
             errorType: data_get($data, 'type') ?? data_get($data, 'object'),
-            errorMessage: is_array($message) ? json_encode($message) : $message,
+            errorMessage: ErrorText::of(data_get($data, 'message')),
             previous: $e
         );
     }
