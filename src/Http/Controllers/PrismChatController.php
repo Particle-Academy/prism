@@ -278,6 +278,11 @@ class PrismChatController
 
         $toolCalls = $this->returnedToolCalls($response, $returnedTools);
 
+        // After any other reason a call can be incomplete. Leaving it out would not tell the caller.
+        if ($toolCalls !== [] && ! in_array($response->finishReason, [FinishReason::ToolCalls, FinishReason::Stop], true)) {
+            throw new PrismServerException(sprintf('The reply of "%s" called a returned tool but ended as "%s".', $model, $response->finishReason->value));
+        }
+
         if ($toolCalls !== []) {
             $text = $this->textFromResponse($response);
 

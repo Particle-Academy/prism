@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Mockery;
 use Prism\Prism\Enums\FinishReason;
+use Prism\Prism\Exceptions\PrismServerException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\PrismServer;
 use Prism\Prism\Text\PendingRequest;
@@ -751,3 +752,106 @@ it('gives no tool call from a provider reply that a token limit cut off', functi
     'mistral' => ['mistral', cutOffChatReply()],
     'openrouter' => ['openrouter', cutOffChatReply()],
 ]);
+
+/** @param  array<int, ToolCall>  $calls */
+function registerReplyWithCalls(FinishReason $reason, array $calls): void
+{
+    $generator = Mockery::mock(PendingRequest::class);
+    $generator->allows('withMessages')->andReturnSelf();
+    $generator->allows('tools')->andReturn([
+        (new Tool)->as('finish')->for('Finish')->withStringParameter('report', 'The report')->clientExecuted(),
+        (new Tool)->as('lookup')->for('Look up')->using(fn (): string => 'found'),
+    ]);
+    $generator->allows('withTools')->andReturnSelf();
+    $generator->expects('asText')->andReturn(new Response(
+        steps: collect(),
+        text: 'A reply',
+        finishReason: $reason,
+        toolCalls: $calls,
+        toolResults: [],
+        usage: new Usage(1, 1),
+        meta: new Meta('gen_1', 'some-model'),
+        messages: collect(),
+    ));
+
+    PrismServer::register('ending', fn (): PendingRequest => $generator);
+}
+
+it('answers a call to a returned tool with a server error when the reply does not say it was finished', function (FinishReason $reason): void {
+    Exceptions::fake();
+    registerReplyWithCalls($reason, [new ToolCall(id: 'call_1', name: 'finish', arguments: '{"report":"Pay 10')]);
+
+    $response = $this->postJson('prism/openai/v1/chat/completions', [
+        'model' => 'ending',
+        'messages' => [['role' => 'user', 'content' => 'Bye']],
+    ]);
+
+    $response->assertStatus(500);
+    expect($response->json())->toBe(['error' => [
+        'message' => 'The server could not complete the request.',
+        'type' => 'server_error',
+        'code' => null,
+    ]]);
+    Exceptions::assertReported(fn (PrismServerException $e): bool => $e->getMessage() === sprintf(
+        'The reply of "ending" called a returned tool but ended as "%s".',
+        $reason->value,
+    ));
+})->with([
+    'unknown' => [FinishReason::Unknown],
+    'pause' => [FinishReason::Pause],
+    'other' => [FinishReason::Other],
+]);
+
+it('returns the call when the reply ended with stop', function (): void {
+    registerReplyWithCalls(FinishReason::Stop, [new ToolCall(id: 'call_1', name: 'finish', arguments: '{"report":"Done"}')]);
+
+    $response = $this->postJson('prism/openai/v1/chat/completions', [
+        'model' => 'ending',
+        'messages' => [['role' => 'user', 'content' => 'Bye']],
+    ]);
+
+    $response->assertOk();
+    expect($response->json('choices.0.finish_reason'))->toBe('tool_calls')
+        ->and($response->json('choices.0.message.tool_calls.0.function'))->toBe(['name' => 'finish', 'arguments' => '{"report":"Done"}']);
+});
+
+it('gives an ordinary answer for an unknown ending without a call to a returned tool', function (array $calls): void {
+    Exceptions::fake();
+    registerReplyWithCalls(FinishReason::Unknown, $calls);
+
+    $response = $this->postJson('prism/openai/v1/chat/completions', [
+        'model' => 'ending',
+        'messages' => [['role' => 'user', 'content' => 'Bye']],
+    ]);
+
+    $response->assertOk();
+    expect($response->json('choices.0.finish_reason'))->toBe('stop')
+        ->and($response->json('choices.0.message'))->toBe(['content' => 'A reply', 'role' => 'assistant']);
+    Exceptions::assertNothingReported();
+})->with([
+    'no call' => [[]],
+    'a call to a tool the server runs' => [[new ToolCall(id: 'call_1', name: 'lookup', arguments: [])]],
+]);
+
+it('answers with a server error when a provider sends a call without a finish reason', function (): void {
+    Exceptions::fake();
+    config()->set('prism.providers.mistral.api_key', 'not-a-key');
+    $reply = cutOffChatReply();
+    unset($reply['choices'][0]['finish_reason']);
+    Http::fake(['*' => Http::response($reply)]);
+    PrismServer::register('ending', fn (): PendingRequest => Prism::text()
+        ->using('mistral', 'some-model')
+        ->withMaxSteps(5)
+        ->withTools([new RecordingReturnedTool]));
+
+    $response = $this->postJson('prism/openai/v1/chat/completions', [
+        'model' => 'ending',
+        'messages' => [['role' => 'user', 'content' => 'Bye']],
+    ]);
+
+    $response->assertStatus(500);
+    expect($response->getContent())->not->toContain('business_case_report')
+        ->and(RecordingReturnedTool::$calls)->toBe(0);
+    Exceptions::assertReported(fn (PrismServerException $e): bool => str_contains($e->getMessage(), 'ended as "unknown"'));
+    Http::assertSentCount(1);
+});
