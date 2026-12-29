@@ -161,7 +161,7 @@ class Replicate extends Provider
     public function handleRequestException(string $model, RequestException $e): never
     {
         match ($e->response->getStatusCode()) {
-            429 => throw PrismRateLimitedException::make([]),
+            429 => throw PrismRateLimitedException::make([], previous: $e),
             529 => throw PrismProviderOverloadedException::make(ProviderName::Replicate),
             413 => throw PrismRequestTooLargeException::make(ProviderName::Replicate),
             default => throw PrismException::providerRequestError($model, $e),

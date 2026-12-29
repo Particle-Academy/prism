@@ -141,7 +141,8 @@ class Requesty extends Provider
                 rateLimits: [],
                 retryAfter: $e->response->hasHeader('retry-after')
                     ? (int) $e->response->header('retry-after')
-                    : null
+                    : null,
+                previous: $e,
             ),
             502 => throw PrismException::providerResponseError(
                 sprintf('Requesty Model Error: %s', $errorMessage)

@@ -157,7 +157,8 @@ class Azure extends Provider
         match ($statusCode) {
             429 => throw PrismRateLimitedException::make(
                 rateLimits: [],
-                retryAfter: (int) $e->response->header('retry-after')
+                retryAfter: (int) $e->response->header('retry-after'),
+                previous: $e,
             ),
             413 => throw PrismRequestTooLargeException::make(ProviderName::Azure),
             400, 404 => throw PrismException::providerResponseError(
