@@ -135,7 +135,7 @@ it('sends a chat without such a result as it is stored', function (string $way, 
         new UserMessage('go'), storedLook('fc_1', 'call_1'), storedLookResult('fc_1', 'call_1', 'one'),
         storedLook('fc_2', 'call_1'), ...($open ? [] : [storedLookResult('fc_2', 'call_1', 'two')]), new UserMessage('next'),
     ], []);
-    $said = fn (string $text): array => ['type' => 'message', 'role' => 'user', 'content' => [['type' => 'input_text', 'text' => $text]]];
+    $said = fn (string $text): array => ['role' => 'user', 'content' => [['type' => 'input_text', 'text' => $text]]];
     $call = fn (string $id): array => ['id' => $id, 'call_id' => 'call_1', 'type' => 'function_call', 'name' => 'look', 'arguments' => '{"q":"'.$id.'"}'];
     $result = fn (string $text): array => ['type' => 'function_call_output', 'call_id' => 'call_1', 'output' => $text];
 
