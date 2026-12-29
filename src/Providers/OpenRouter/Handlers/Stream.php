@@ -91,6 +91,7 @@ class Stream
         $text = '';
         $toolCalls = [];
         $stepFinishReason = null;
+        $endedAs = null;
         $usageSnapshot = null;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
@@ -194,8 +195,10 @@ class Stream
                 $toolCalls = $this->extractToolCalls($data, $toolCalls);
             }
 
-            if (FinishReasonText::of(data_get($data, 'choices.0.finish_reason')) !== null) {
+            $rawFinishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
+            if ($rawFinishReason !== null) {
                 $stepFinishReason = $this->mapFinishReason($data);
+                $endedAs = $rawFinishReason;
 
                 yield from $this->completeOpenBlocks();
 
@@ -216,6 +219,7 @@ class Stream
         }
 
         $stepFinishReason ??= yield from $this->endWithoutReason('OpenRouter', $toolCalls !== []);
+        $this->refuseLostCall('OpenRouter', $endedAs, $stepFinishReason, $toolCalls !== []);
         $this->state->withFinishReason($stepFinishReason);
         $this->state->markStepFinished();
         // The step's own usage, null when it reported none (upstream #1043).

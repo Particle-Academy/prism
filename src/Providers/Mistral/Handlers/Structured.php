@@ -23,6 +23,7 @@ use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Structured\ResponseBuilder;
 use Prism\Prism\Structured\Step;
+use Prism\Prism\Support\LostToolCall;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -72,7 +73,12 @@ class Structured
 
         $data = $response->json();
 
-        if (ToolCallPieces::endWith($this->mapFinishReason($data), data_get($data, 'choices.0.message.tool_calls'))) {
+        $finishReason = $this->mapFinishReason($data);
+        $calls = data_get($data, 'choices.0.message.tool_calls');
+
+        LostToolCall::refuse('Mistral', data_get($data, 'choices.0.finish_reason'), $finishReason, ToolCallPieces::holdsCall($calls));
+
+        if (ToolCallPieces::endWith($finishReason, $calls)) {
             return $this->handleToolCalls($data, $request, $response);
         }
 

@@ -94,6 +94,7 @@ class Stream
         $text = '';
         $toolCalls = [];
         $finishReason = null;
+        $endedAs = null;
         $usageSnapshot = null;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
@@ -199,6 +200,7 @@ class Stream
             $rawFinishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
             if ($rawFinishReason !== null) {
                 $finishReason = $this->extractFinishReason($data);
+                $endedAs = $rawFinishReason;
                 if ($finishReason instanceof FinishReason) {
                     $this->state->withFinishReason($finishReason);
                 }
@@ -216,6 +218,7 @@ class Stream
         }
 
         $finishReason ??= yield from $this->endWithoutReason('XAI', $toolCalls !== []);
+        $this->refuseLostCall('XAI', $endedAs, $finishReason, $toolCalls !== []);
         $this->state->withFinishReason($finishReason);
         $this->state->markStepFinished();
 

@@ -13,6 +13,7 @@ use Prism\Prism\Providers\Ollama\Concerns\MapsUsage;
 use Prism\Prism\Providers\Ollama\Concerns\ValidatesResponse;
 use Prism\Prism\Providers\Ollama\Maps\MessageMap;
 use Prism\Prism\Providers\Ollama\Maps\ToolMap;
+use Prism\Prism\Support\LostToolCall;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response;
@@ -46,7 +47,12 @@ class Text
 
         $this->validateResponse($data);
 
-        if (! empty(data_get($data, 'message.tool_calls')) && $this->isToolCallFinish($this->mapFinishReason($data))) {
+        $finishReason = $this->mapFinishReason($data);
+        $holdsCall = ! empty(data_get($data, 'message.tool_calls'));
+
+        LostToolCall::refuse('Ollama', data_get($data, 'done_reason'), $finishReason, $holdsCall);
+
+        if ($holdsCall && $this->isToolCallFinish($finishReason)) {
             return $this->handleToolCalls($data, $request);
         }
 

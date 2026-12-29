@@ -19,7 +19,6 @@ use Prism\Prism\Providers\Gemini\Maps\FinishReasonMap;
 use Prism\Prism\Providers\Gemini\Maps\MessageMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolMap;
-use Prism\Prism\Providers\Gemini\Support\LostToolCall;
 use Prism\Prism\Providers\Vertex\Concerns\CachesStablePrefix;
 use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Streaming\Events\ErrorEvent;
@@ -266,12 +265,8 @@ class Stream
             }
         }
 
-        $lost = $failed || ! $stepFinishReason instanceof FinishReason
-            ? null
-            : LostToolCall::text($reasonText, $stepFinishReason, $this->state->hasToolCalls());
-
-        if ($lost !== null) {
-            throw (new PrismStreamDecodeException('Vertex', reason: $lost))->withStreamFailureUsage($this->streamFailureUsage());
+        if (! $failed && $stepFinishReason instanceof FinishReason) {
+            $this->refuseLostCall('Vertex', $reasonText, $stepFinishReason, $this->state->hasToolCalls());
         }
 
         // Only a reply the server finished is acted on.

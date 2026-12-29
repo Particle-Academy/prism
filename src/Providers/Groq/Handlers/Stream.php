@@ -97,6 +97,7 @@ class Stream
         $text = '';
         $toolCalls = [];
         $stepFinishReason = null;
+        $endedAs = null;
         $this->stepUsage = null;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
@@ -191,6 +192,7 @@ class Stream
 
                 $this->state->withFinishReason($finishReason);
                 $stepFinishReason = $finishReason;
+                $endedAs = $rawFinishReason;
             }
         }
 
@@ -198,6 +200,7 @@ class Stream
 
         $this->recordStepUsage();
         $stepFinishReason ??= yield from $this->endWithoutReason('Groq', $toolCalls !== []);
+        $this->refuseLostCall('Groq', $endedAs, $stepFinishReason, $toolCalls !== []);
         $this->state->withFinishReason($stepFinishReason);
 
         // Emit step finish before stream end

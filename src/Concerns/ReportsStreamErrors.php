@@ -7,12 +7,14 @@ namespace Prism\Prism\Concerns;
 use Generator;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismRateLimitedException;
+use Prism\Prism\Exceptions\PrismStreamDecodeException;
 use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\TextCompleteEvent;
 use Prism\Prism\Streaming\Events\ThinkingCompleteEvent;
 use Prism\Prism\Streaming\StreamedChoice;
 use Prism\Prism\Streaming\StreamState;
+use Prism\Prism\Support\LostToolCall;
 
 /**
  * For a stream handler with TracksStreamFailureUsage whose provider reports a
@@ -112,6 +114,23 @@ trait ReportsStreamErrors
         yield $this->incompleteStreamEvent($provider);
 
         return FinishReason::Error;
+    }
+
+    /**
+     * A stream that holds a call and ended for a reason Prism does not know
+     * fails: none of its calls ran.
+     *
+     * @param  mixed  $reason  the finish reason as the provider wrote it
+     *
+     * @throws PrismStreamDecodeException
+     */
+    protected function refuseLostCall(string $provider, mixed $reason, FinishReason $finishReason, bool $holdsCall): void
+    {
+        $lost = LostToolCall::text($reason, $finishReason, $holdsCall);
+
+        if ($lost !== null) {
+            throw (new PrismStreamDecodeException($provider, reason: $lost))->withStreamFailureUsage($this->streamFailureUsage());
+        }
     }
 
     /**

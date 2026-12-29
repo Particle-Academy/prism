@@ -36,7 +36,13 @@ class ToolCallPieces
     public static function endWith(?FinishReason $reason, mixed $calls): bool
     {
         return $reason === FinishReason::ToolCalls
-            || ($reason === FinishReason::Stop && is_array($calls) && array_filter($calls) !== []);
+            || ($reason === FinishReason::Stop && self::holdsCall($calls));
+    }
+
+    /** @param  mixed  $calls  as for endWith() */
+    public static function holdsCall(mixed $calls): bool
+    {
+        return is_array($calls) && array_filter($calls) !== [];
     }
 
     /**

@@ -186,7 +186,7 @@ it('leaves the call of a streamed reply that ended in another way', function (st
     $sent = stoppedCallsSend($provider, [[['content' => 'Hello'], null], [['tool_calls' => [stoppedCall()]], null], ...($finish === null ? [] : [[[], $finish]])], $approval);
     unset($sent['finish']);
 
-    stoppedCallsExpect($sent, ['ran' => [], 'seen' => ['Hello', 'text complete', ...($finish === null ? ['error'] : [])], 'shown' => [], 'requests' => 1, 'thrown' => null]);
+    stoppedCallsExpect($sent, ['ran' => [], 'seen' => ['Hello', 'text complete', ...($finish === null ? ['error'] : [])], 'shown' => [], 'requests' => 1, 'thrown' => $finish === 'another' ? 'PrismStreamDecodeException' : null]);
 })->with(STOPPED_CALLS_PROVIDERS)->with(['length', 'content_filter', 'another', 'none' => [null]])->with(['runs by itself' => [false], 'needs approval' => [true]]);
 
 it('ends as the chunk of the call says when that chunk ends the reply in another way', function (string $provider, bool $approval): void {

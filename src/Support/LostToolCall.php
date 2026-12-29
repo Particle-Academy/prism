@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Prism\Prism\Providers\Gemini\Support;
+namespace Prism\Prism\Support;
 
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
@@ -12,11 +12,11 @@ use Prism\Prism\Exceptions\PrismException;
  * that looks complete. A reply that was cut off, filtered or failed says so
  * with its finish reason. For any other end the caller gets an error.
  *
- * @internal Gemini and Vertex AI
+ * @internal
  */
 class LostToolCall
 {
-    /** These say that there was a call, also when the reply holds none. */
+    /** With these Gemini says that there was a call, also when the reply holds none. */
     protected const REASONS = ['UNEXPECTED_TOOL_CALL', 'TOO_MANY_TOOL_CALLS'];
 
     /**
@@ -35,19 +35,22 @@ class LostToolCall
 
         return 'the reply holds a function call but '.match (true) {
             $reason === null, $reason === '' => 'gives no finish reason',
-            is_string($reason) && preg_match('/\A[A-Z_]{1,64}\z/', $reason) === 1 => "ended as \"{$reason}\"",
+            is_string($reason) && preg_match('/\A[A-Za-z_]{1,64}\z/', $reason) === 1 => "ended as \"{$reason}\"",
             default => 'ended for an unknown reason',
         }.', so none of its calls ran';
     }
 
     /**
-     * @param  array<string, mixed>  $data  the reply
+     * For a reply that is not streamed. A stream does the same with
+     * ReportsStreamErrors::refuseLostCall().
+     *
+     * @param  mixed  $reason  the finish reason as the provider wrote it
      *
      * @throws PrismException
      */
-    public static function refuse(string $provider, array $data, FinishReason $finishReason, bool $hasToolCalls): void
+    public static function refuse(string $provider, mixed $reason, FinishReason $finishReason, bool $hasToolCalls): void
     {
-        $text = self::text(data_get($data, 'candidates.0.finishReason'), $finishReason, $hasToolCalls);
+        $text = self::text($reason, $finishReason, $hasToolCalls);
 
         if ($text !== null) {
             throw new PrismException("{$provider}: {$text}.");

@@ -93,6 +93,7 @@ class Stream
         $text = '';
         $toolCalls = [];
         $stepFinishReason = null;
+        $endedAs = null;
         $failed = false;
         $lateUsage = null;
         $thinkingOpen = false;
@@ -149,6 +150,7 @@ class Stream
 
             if ($rawFinishReason !== null) {
                 $stepFinishReason = FinishReasonMap::map($rawFinishReason);
+                $endedAs = $rawFinishReason;
             }
 
             if ($this->hasToolCalls($data)) {
@@ -284,6 +286,7 @@ class Stream
 
             $this->state->withFinishReason(FinishReason::Error);
         } elseif ($stepFinishReason instanceof FinishReason) {
+            $this->refuseLostCall('Qwen', $endedAs, $stepFinishReason, $toolCalls !== []);
             $this->state->withFinishReason($stepFinishReason);
         }
 

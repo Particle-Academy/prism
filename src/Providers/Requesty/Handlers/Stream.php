@@ -89,6 +89,7 @@ class Stream
         $toolCalls = [];
         $failed = false;
         $stepFinishReason = null;
+        $endedAs = null;
         $lateUsage = null;
         $thinkingOpen = false;
 
@@ -139,6 +140,7 @@ class Stream
 
             if (FinishReasonText::of(data_get($data, 'choices.0.finish_reason')) !== null) {
                 $stepFinishReason = $this->mapFinishReason($data);
+                $endedAs = data_get($data, 'choices.0.finish_reason');
             }
 
             if ($this->hasToolCalls($data)) {
@@ -309,6 +311,8 @@ class Stream
             $stepFinishReason = yield from $this->endWithoutReason('Requesty', $toolCalls !== []);
             $failed = $stepFinishReason === FinishReason::Error;
         }
+
+        $this->refuseLostCall('Requesty', $endedAs, $stepFinishReason, $toolCalls !== []);
 
         $this->state->withFinishReason($stepFinishReason);
 

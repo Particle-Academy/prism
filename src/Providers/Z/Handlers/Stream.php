@@ -93,6 +93,7 @@ class Stream
         $text = '';
         $toolCalls = [];
         $stepFinishReason = null;
+        $endedAs = null;
         $usageSnapshot = null;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
@@ -179,6 +180,7 @@ class Stream
 
                 $this->state->withFinishReason($finishReason);
                 $stepFinishReason = $finishReason;
+                $endedAs = $rawFinishReason;
             }
         }
 
@@ -193,6 +195,7 @@ class Stream
         }
 
         $stepFinishReason ??= yield from $this->endWithoutReason(Provider::Z->name, $toolCalls !== []);
+        $this->refuseLostCall(Provider::Z->name, $endedAs, $stepFinishReason, $toolCalls !== []);
         $this->state->withFinishReason($stepFinishReason);
         $this->state->markStepFinished();
 

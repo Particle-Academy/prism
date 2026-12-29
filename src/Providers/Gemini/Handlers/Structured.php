@@ -22,11 +22,11 @@ use Prism\Prism\Providers\Gemini\Maps\SchemaMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolCallMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolConfigMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolMap;
-use Prism\Prism\Providers\Gemini\Support\LostToolCall;
 use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Structured\ResponseBuilder;
 use Prism\Prism\Structured\Step;
+use Prism\Prism\Support\LostToolCall;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
@@ -73,7 +73,7 @@ class Structured
 
         $finishReason = FinishReasonMap::fromResponse($data, $isToolCall);
 
-        LostToolCall::refuse('Gemini', $data, $finishReason, $isToolCall);
+        LostToolCall::refuse('Gemini', data_get($data, 'candidates.0.finishReason'), $finishReason, $isToolCall);
 
         return match ($finishReason) {
             FinishReason::ToolCalls => $this->handleToolCalls($data, $request, $toolCalls),

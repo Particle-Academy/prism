@@ -40,6 +40,7 @@ use Prism\Prism\Streaming\Events\ToolCallDeltaEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StatedArguments;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
+use Prism\Prism\Support\LostToolCall;
 use Prism\Prism\Support\MessageFields;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
@@ -654,6 +655,8 @@ class Stream
     {
         $this->state->markMessageStopped();
 
+        $given = $this->state->finishReason();
+
         if (! $this->state->finishReason() instanceof FinishReason) {
             $this->state->withFinishReason(FinishReason::Stop);
         }
@@ -666,6 +669,12 @@ class Stream
 
         if ($this->state->finishReason() !== FinishReason::Error) {
             $this->refuseCallsLeftInStart();
+        }
+
+        $lost = LostToolCall::text($this->state->stopReason(), $given ?? FinishReason::Unknown, $this->executableToolCalls() !== []);
+
+        if ($lost !== null) {
+            throw (new PrismStreamDecodeException('Anthropic', reason: $lost))->withStreamFailureUsage($this->streamFailureUsage());
         }
 
         yield from $this->releaseToolCalls();

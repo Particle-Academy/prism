@@ -21,7 +21,6 @@ use Prism\Prism\Providers\Gemini\Maps\FinishReasonMap;
 use Prism\Prism\Providers\Gemini\Maps\MessageMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolConfigMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolMap;
-use Prism\Prism\Providers\Gemini\Support\LostToolCall;
 use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
@@ -223,11 +222,7 @@ class Stream
             return;
         }
 
-        $lost = LostToolCall::text($reasonText, $stepFinishReason ?? FinishReason::Unknown, $this->state->hasToolCalls());
-
-        if ($lost !== null) {
-            throw (new PrismStreamDecodeException('Gemini', reason: $lost))->withStreamFailureUsage($this->streamFailureUsage());
-        }
+        $this->refuseLostCall('Gemini', $reasonText, $stepFinishReason ?? FinishReason::Unknown, $this->state->hasToolCalls());
 
         // Gemini has no end mark: only a finish reason says that the reply is whole.
         if (in_array($reasonText, [null, ''], true)) {

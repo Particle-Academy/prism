@@ -95,6 +95,7 @@ class Stream
         $toolCalls = [];
         $failed = false;
         $stepFinishReason = null;
+        $endedAs = null;
         $lateUsage = null;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
@@ -144,6 +145,7 @@ class Stream
 
             if (FinishReasonText::of(data_get($data, 'choices.0.finish_reason')) !== null) {
                 $stepFinishReason = $this->mapFinishReason($data);
+                $endedAs = data_get($data, 'choices.0.finish_reason');
             }
 
             $refusalDelta = data_get($data, 'choices.0.delta.refusal');
@@ -270,6 +272,8 @@ class Stream
             $stepFinishReason = yield from $this->endWithoutReason('OpenAI', $toolCalls !== []);
             $failed = $stepFinishReason === FinishReason::Error;
         }
+
+        $this->refuseLostCall('OpenAI', $endedAs, $stepFinishReason, $toolCalls !== []);
 
         $this->state->withFinishReason($stepFinishReason);
 

@@ -182,6 +182,7 @@ class Stream
         $refusal = '';
         $toolCalls = [];
         $stepFinishReason = null;
+        $endedAs = null;
         $failed = false;
         $lateUsage = null;
         $dataChunkCount = 0;
@@ -288,6 +289,7 @@ class Stream
                 }
 
                 $stepFinishReason = $this->mapFinishReason($data);
+                $endedAs = data_get($data, 'choices.0.finish_reason');
             }
 
             if ($this->hasToolCalls($data)) {
@@ -373,6 +375,7 @@ class Stream
 
             $this->state->withFinishReason(FinishReason::Error);
         } elseif ($stepFinishReason instanceof FinishReason) {
+            $this->refuseLostCall('Azure', $endedAs, $stepFinishReason, $toolCalls !== []);
             $this->state->withFinishReason($stepFinishReason);
         }
 
@@ -415,6 +418,7 @@ class Stream
         $refusal = '';
         $toolCalls = [];
         $stepFinishReason = null;
+        $endedAs = null;
         $failed = false;
         $lateUsage = null;
         $dataChunkCount = 0;
@@ -476,6 +480,7 @@ class Stream
                 }
 
                 $stepFinishReason = $this->mapFinishReason($data);
+                $endedAs = data_get($data, 'choices.0.finish_reason');
             }
 
             if ($this->hasToolCalls($data)) {
@@ -578,6 +583,7 @@ class Stream
 
             $this->state->withFinishReason(FinishReason::Error);
         } elseif ($stepFinishReason instanceof FinishReason) {
+            $this->refuseLostCall('Azure', $endedAs, $stepFinishReason, $toolCalls !== []);
             $this->state->withFinishReason($stepFinishReason);
         }
 

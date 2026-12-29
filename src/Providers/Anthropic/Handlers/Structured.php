@@ -25,6 +25,8 @@ use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response;
 use Prism\Prism\Structured\ResponseBuilder;
 use Prism\Prism\Structured\Step;
+use Prism\Prism\Support\FinishReasonText;
+use Prism\Prism\Support\LostToolCall;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
@@ -63,6 +65,9 @@ class Structured
         $tempResponse = $this->buildTempResponse();
 
         $toolCalls = $this->extractToolCalls($data);
+
+        // A call that only carries the answer is not one to run.
+        LostToolCall::refuse('Anthropic', data_get($data, 'stop_reason'), $tempResponse->finishReason, $this->hasCustomToolCalls($toolCalls));
 
         $reply = new AssistantMessage(
             content: $this->extractText($data),
@@ -344,7 +349,7 @@ class Structured
             steps: new Collection,
             text: $this->extractText($data),
             structured: [],
-            finishReason: FinishReasonMap::map(data_get($data, 'stop_reason', '')),
+            finishReason: FinishReasonMap::map(FinishReasonText::of(data_get($data, 'stop_reason')) ?? ''),
             usage: new Usage(
                 promptTokens: data_get($data, 'usage.input_tokens'),
                 completionTokens: data_get($data, 'usage.output_tokens'),

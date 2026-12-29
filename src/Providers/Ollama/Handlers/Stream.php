@@ -90,6 +90,7 @@ class Stream
 
         $text = '';
         $stepFinishReason = null;
+        $endedAs = null;
         $this->stepUsage = null;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
@@ -189,6 +190,7 @@ class Stream
 
             if ((bool) data_get($data, 'done', false)) {
                 $stepFinishReason = $this->mapFinishReason($data);
+                $endedAs = data_get($data, 'done_reason');
 
                 yield from $this->completeOpenBlocks();
 
@@ -213,6 +215,7 @@ class Stream
 
         $this->recordStepUsage();
         $stepFinishReason ??= yield from $this->endWithoutReason('Ollama', $this->state->hasToolCalls());
+        $this->refuseLostCall('Ollama', $endedAs, $stepFinishReason, $this->state->hasToolCalls());
         $this->state->withFinishReason($stepFinishReason);
 
         // Emit step finish before stream end
