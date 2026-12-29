@@ -832,7 +832,7 @@ class Stream
             yield new StreamEndEvent(
                 id: EventID::generate(),
                 timestamp: time(),
-                finishReason: FinishReason::Stop,
+                finishReason: FinishReason::Error,
                 usage: $this->state->usage()
             );
 
