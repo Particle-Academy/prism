@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Facades;
 
+use Closure;
 use Illuminate\Support\Facades\Facade;
 use Prism\Prism\Audio\AudioResponse;
 use Prism\Prism\Audio\PendingRequest as PendingAudioRequest;
@@ -30,6 +31,7 @@ use Prism\Prism\Text\Response as TextResponse;
  * @method static PendingImageRequest image()
  * @method static PendingAudioRequest audio()
  * @method static PendingModerationRequest moderation()
+ * @method static void handleToolErrorsUsing(?Closure $handler)
  *
  * @see \Prism\Prism\Prism
  */
