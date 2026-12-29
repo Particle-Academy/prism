@@ -296,6 +296,7 @@ it('reports an exception raised while collecting the rest of the step', function
     expect($lastEvent)->toBeInstanceOf(ErrorEvent::class)
         ->and($lastEvent->message)->toBe('Tool output could not be read')
         ->and($result['events'][$result['events']->count() - 2]->id)->toBe('result-london')
-        ->and($result['output'])->toContain('"errorText":"Tool output could not be read"')
+        ->and($result['output'])->toContain('"errorText":"An error occurred while generating the response."')
+        ->and($result['output'])->not->toContain('Tool output could not be read')
         ->and($result['output'])->toEndWith("data: [DONE]\n\n");
 });

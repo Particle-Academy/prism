@@ -36,6 +36,8 @@ class DataProtocolAdapter
 {
     use HandlesClientDisconnects;
 
+    protected const ERROR_TEXT = 'An error occurred while generating the response.';
+
     /**
      * Track tool call IDs that have sent tool-input-available.
      * This prevents "tool-output-error must be preceded by a tool-input-available"
@@ -81,6 +83,9 @@ class DataProtocolAdapter
                     flush();
                 }
             } catch (Throwable $e) {
+                // The app gets the exception itself. The client gets a fixed text, never the exception's own.
+                report($e);
+
                 $last = $collectedEvents->last();
                 if (! ($last instanceof ErrorEvent && $last->errorType === 'stream_read_failed')) {
                     $errorEvent = new ErrorEvent(
@@ -99,9 +104,9 @@ class DataProtocolAdapter
 
                     $collectedEvents->push($errorEvent);
                     if (! $errorEvent->failureUsage instanceof StreamFailureUsage) {
-                        $this->outputError($e->getMessage());
+                        $this->outputError(self::ERROR_TEXT);
                     } else {
-                        $this->outputErrorWithUsage($e->getMessage(), $errorEvent->failureUsage);
+                        $this->outputErrorWithUsage(self::ERROR_TEXT, $errorEvent->failureUsage);
                     }
                 }
             }

@@ -331,7 +331,35 @@ it('keeps failure usage through native data and broadcast adapters and omits leg
     expect($broadcast->broadcastWith()['failure_usage'])->toBe($payload->toArray());
 });
 
+it('keeps the failure usage beside the general error text of the data adapter', function (): void {
+    Exceptions::fake();
+    $exception = (new PrismException('private provider diagnostic'))
+        ->withStreamFailureUsage(new StreamFailureUsage(new Usage(11, 3), 0, ['prompt_tokens', 'completion_tokens']));
+    $generator = (function () use ($exception): Generator {
+        yield new TextDeltaEvent('id', 1, 'Hello', 'message');
+        throw $exception;
+    })();
+    $response = (new DataProtocolAdapter)($generator);
+    $output = '';
+    ob_start(function (string $chunk) use (&$output): string {
+        $output .= $chunk;
+
+        return '';
+    });
+    try {
+        $response->sendContent();
+    } finally {
+        ob_end_flush();
+    }
+    expect($output)->toContain('"errorText":"An error occurred while generating the response."')
+        ->toContain('"failure_usage"')
+        ->toContain('"prompt_tokens":11')
+        ->not->toContain('private provider diagnostic');
+    Exceptions::assertReported(fn (PrismException $reported): bool => $reported === $exception);
+});
+
 it('does not duplicate the final foreign error or leak its private diagnostic through the data adapter', function (): void {
+    Exceptions::fake();
     $payload = new StreamFailureUsage(new Usage(11, 3), 0, ['prompt_tokens', 'completion_tokens']);
     $generator = (function () use ($payload): Generator {
         yield new ErrorEvent('id', 1, 'stream_read_failed', 'The provider stream could not be read.', false, failureUsage: $payload);
@@ -352,6 +380,7 @@ it('does not duplicate the final foreign error or leak its private diagnostic th
     expect(substr_count($output, '"type":"error"'))->toBe(1)
         ->and($output)->toContain('"failure_usage"', '"prompt_tokens":11')
         ->not->toContain('private transport diagnostic');
+    Exceptions::assertReported(fn (RuntimeException $reported): bool => $reported->getMessage() === 'private transport diagnostic');
 });
 
 it('normalizes provider cache reasoning and cost reports without changing success accounting', function (string $provider, array $data, array $expected): void {
