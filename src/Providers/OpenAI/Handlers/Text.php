@@ -25,6 +25,7 @@ use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response;
 use Prism\Prism\Text\ResponseBuilder;
 use Prism\Prism\Text\Step;
+use Prism\Prism\ValueObjects\GeneratedImage;
 use Prism\Prism\ValueObjects\MessagePartWithCitations;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -234,6 +235,23 @@ class Text
                 ->flatMap(fn (array $output): array => Arr::pluck($output['summary'] ?? [], 'text'))
                 ->filter()
                 ->toArray(),
+            'generatedImages' => collect($output)
+                ->filter(fn (array $item): bool => ($item['type'] ?? null) === 'image_generation_call')
+                ->filter(fn (array $item): bool => is_string($item['result'] ?? null) && $item['result'] !== '')
+                ->map(fn (array $item): GeneratedImage => new GeneratedImage(
+                    base64: $item['result'],
+                    revisedPrompt: $item['revised_prompt'] ?? null,
+                ))
+                ->values()
+                // toArray() would also turn the images themselves into arrays
+                ->all() ?: null,
+            'imageGenerationCalls' => collect($output)
+                ->filter(fn (array $item): bool => ($item['type'] ?? null) === 'image_generation_call')
+                ->map(fn (array $item): array => Arr::whereNotNull(Arr::only($item, [
+                    'id', 'status', 'revised_prompt', 'size', 'quality', 'background', 'output_format',
+                ])))
+                ->values()
+                ->toArray() ?: null,
         ]);
     }
 }
