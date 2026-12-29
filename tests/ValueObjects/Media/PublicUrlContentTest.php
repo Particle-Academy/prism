@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Illuminate\Http\Client\Request;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismUrlRefused;
@@ -92,11 +94,17 @@ it('knows which addresses are public', function (string $address, bool $public):
     ['172.15.0.1', true],
     ['172.16.0.1', false],
     ['172.32.0.1', true],
+    ['0.0.0.0', false],
+    ['10.0.0.1', false],
     ['100.64.0.1', false],
     ['127.0.0.1', false],
     ['169.254.1.1', false],
+    ['192.0.0.1', false],
+    ['192.0.2.1', false],
     ['192.168.1.1', false],
     ['198.19.0.1', false],
+    ['198.51.100.1', false],
+    ['203.0.113.1', false],
     ['224.0.0.1', false],
     ['255.255.255.255', false],
     ['2606:4700:4700::1111', true],
@@ -105,6 +113,7 @@ it('knows which addresses are public', function (string $address, bool $public):
     ['fc00::1', false],
     ['ff02::1', false],
     ['2001:db8::1', false],
+    ['3fff::1', false],
     ['2001:0:4136:e378:8000:63bf:3fff:fdd2', false],
     ['::ffff:10.0.0.5', false],
     ['::ffff:0:10.0.0.5', false],
@@ -169,6 +178,38 @@ it('limits the size of the content', function (int $maxBytes, ?string $code): vo
     'far over the limit' => [1, 'media_too_large'],
 ]);
 
+/**
+ * Runs PHP code that starts a server and prints its address, and gives that
+ * address to the callback.
+ *
+ * @param  array<int, string>  $arguments
+ */
+function withRealServer(string $script, array $arguments, Closure $request): void
+{
+    $server = proc_open([PHP_BINARY, '-r', $script, '--', ...$arguments], [1 => ['pipe', 'w']], $pipes);
+
+    try {
+        $request(trim((string) fgets($pipes[1])));
+    } finally {
+        proc_terminate($server);
+        proc_close($server);
+    }
+}
+
+/**
+ * @param  array<int, string>  $addresses
+ */
+function requestBounded(string $url, array $addresses, int $maxBytes = 100000, float $seconds = 8.0): Response
+{
+    return (new class extends Image
+    {
+        public function request(mixed ...$arguments): Response
+        {
+            return $this->requestBounded(...$arguments);
+        }
+    })->request($url, $addresses, $maxBytes, $seconds);
+}
+
 it('stops a real download at a limit', function (string $body, int $maxBytes, float $seconds, string $message): void {
     $script = <<<'SERVER'
     $server = stream_socket_server('tcp://127.0.0.1:0');
@@ -181,33 +222,111 @@ it('stops a real download at a limit', function (string $body, int $maxBytes, fl
         strlen($argv[1]) === 1 && usleep(100000);
     }
     SERVER;
-    $server = proc_open([PHP_BINARY, '-r', $script, '--', $body], [1 => ['pipe', 'w']], $pipes);
-    $address = trim((string) fgets($pipes[1]));
 
-    $media = new class extends Image
-    {
-        public function request(string $url, int $maxBytes, float $seconds): void
-        {
-            $this->requestBounded($url, $maxBytes, $seconds);
-        }
-    };
+    withRealServer($script, [$body], function (string $address) use ($maxBytes, $seconds, $message): void {
+        $started = microtime(true);
 
-    $started = microtime(true);
-
-    try {
-        expect(fn () => $media->request("http://{$address}/a.png?key=secret", $maxBytes, $seconds))
+        expect(fn (): Response => requestBounded("http://{$address}/a.png?key=secret", ['127.0.0.1'], $maxBytes, $seconds))
             ->toThrow(function (PrismException $e) use ($message): void {
                 expect($e->getMessage())->toBe($message)->and($e->getPrevious())->toBeNull();
             });
         expect(microtime(true) - $started)->toBeLessThan(5);
-    } finally {
-        proc_terminate($server);
-        proc_close($server);
-    }
+    });
 })->with([
     'size' => [str_repeat('x', 1000), 100000, 8.0, 'The media is larger than 100000 bytes.'],
     'time' => ['x', 100000, 1.0, 'The media URL could not be fetched.'],
 ]);
+
+it('connects to the checked address and not to what the name resolves to', function (string $host): void {
+    // Two servers on one port. The name resolves to the second one.
+    $script = <<<'SERVER'
+    $checked = stream_socket_server('tcp://127.0.0.2:0');
+    $port = explode(':', stream_socket_get_name($checked, false))[1];
+    $resolved = stream_socket_server("tcp://127.0.0.1:{$port}");
+    echo $port, PHP_EOL;
+    $servers = [$checked, $resolved];
+    $write = $except = null;
+    stream_select($servers, $write, $except, 10);
+    $client = stream_socket_accept(reset($servers));
+    fread($client, 8192);
+    fwrite($client, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".explode(':', stream_socket_get_name($client, false))[0]);
+    SERVER;
+
+    withRealServer($script, [], function (string $port) use ($host): void {
+        expect(requestBounded("http://{$host}:{$port}/a.png", ['127.0.0.2'])->body())->toBe('127.0.0.2');
+    });
+})->with(['localhost', 'LocalHost', 'localhost.']);
+
+it('gives curl the checked addresses of every host it requests', function (): void {
+    resolveHostsAs([
+        'example.com' => ['93.184.216.34', '2606:4700:4700::1111'],
+        'other.example.com' => ['93.184.216.35'],
+    ]);
+    $sent = [];
+    Http::fake(function (Request $request, array $options) use (&$sent) {
+        $sent[$request->url()] = $options['curl'][CURLOPT_RESOLVE];
+
+        return match ($request->url()) {
+            'https://example.com/a.png' => Http::response('', 302, ['Location' => 'http://other.example.com/b.png']),
+            'http://other.example.com/b.png' => Http::response('', 302, ['Location' => 'http://other.example.com:8080/c.png']),
+            'http://other.example.com:8080/c.png' => Http::response('', 302, ['Location' => 'http://93.184.216.36/d.png']),
+            default => Http::response('content'),
+        };
+    });
+
+    Image::fromUrl('https://example.com/a.png')->fetchPublicUrlContent();
+
+    expect($sent)->toBe([
+        'https://example.com/a.png' => [
+            'example.com:443:93.184.216.34,[2606:4700:4700::1111]',
+            'example.com.:443:93.184.216.34,[2606:4700:4700::1111]',
+        ],
+        'http://other.example.com/b.png' => ['other.example.com:80:93.184.216.35', 'other.example.com.:80:93.184.216.35'],
+        'http://other.example.com:8080/c.png' => ['other.example.com:8080:93.184.216.35', 'other.example.com.:8080:93.184.216.35'],
+        'http://93.184.216.36/d.png' => [],
+    ]);
+});
+
+it('refuses a host without an address of the ip version the application asks for', function (string $version, ?string $code): void {
+    Http::globalOptions(['force_ip_resolve' => $version]);
+    Http::fake(['*' => Http::response('content')]);
+
+    expect(refusalCode(fn (): Image => Image::fromUrl('https://example.com/a.png')->fetchPublicUrlContent()))->toBe($code);
+
+    Http::assertSentCount($code === null ? 1 : 0);
+})->with([
+    'v4' => ['v4', null],
+    'v6' => ['v6', 'host_did_not_resolve'],
+]);
+
+it('limits the time of all requests together', function (): void {
+    config()->set('prism.request_timeout', 20);
+    $timeouts = [];
+    Http::fake(function (Request $request, array $options) use (&$timeouts) {
+        $timeouts[] = $options['timeout'];
+        usleep(50000);
+
+        return str_ends_with($request->url(), 'a.png')
+            ? Http::response('', 302, ['Location' => '/b.png'])
+            : Http::response('content');
+    });
+
+    Image::fromUrl('https://example.com/a.png')->fetchPublicUrlContent();
+
+    expect($timeouts)->toHaveCount(2)
+        ->and($timeouts[0])->toBeLessThanOrEqual(20)
+        ->and($timeouts[1])->toBeLessThan($timeouts[0] - 0.04);
+});
+
+it('makes no request when the time is up', function (): void {
+    Http::fake();
+
+    // cURL reads 0 as no limit.
+    expect(fn (): Response => requestBounded('https://example.com/a.png', ['93.184.216.34'], seconds: 0.0))
+        ->toThrow(PrismException::class, 'in time');
+
+    Http::assertNothingSent();
+});
 
 it('throws when the server responds with an error or without content', function (int $status, string $body): void {
     Http::fake(['*' => Http::response($body, $status)]);

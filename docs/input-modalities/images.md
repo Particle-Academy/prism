@@ -125,7 +125,9 @@ It works on every media type, and only downloads when:
 
 Otherwise it throws a `PrismUrlRefused` with one of these codes: `scheme_not_allowed`, `private_address_refused`, `host_did_not_resolve`, `redirect_refused`, `too_many_redirects` or `media_too_large`. A failed or late download, or an error response, throws a `PrismException`.
 
-This call needs the `curl` PHP extension. The host name is looked up again when the request is made, so keep using network rules on a server that must not reach internal hosts. To look names up in another way, bind your own `Prism\Prism\Support\HostResolver` in the container.
+The download goes to the addresses that were checked, so a host name that resolves to something else a moment later makes no difference. This does not work through a proxy, because the proxy looks the name up itself. If your application uses one for outgoing requests, let the proxy refuse internal hosts. Network rules are good advice in any case for a server that must not reach them.
+
+This call needs the `curl` PHP extension with libcurl 7.59.0 or later. To look names up in another way, bind your own `Prism\Prism\Support\HostResolver` in the container.
 
 ## Transfer mediums
 

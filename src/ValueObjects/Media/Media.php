@@ -355,14 +355,14 @@ class Media implements Arrayable
 
         for ($redirects = 0; ; $redirects++) {
             try {
-                PublicUrl::assert($url, resolve(HostResolver::class));
+                $addresses = PublicUrl::assert($url, resolve(HostResolver::class));
             } catch (PrismUrlRefused $refused) {
                 throw $redirects === 0
                     ? $refused
                     : new PrismUrlRefused('redirect_refused', 'The media URL redirected to a URL that cannot be fetched.');
             }
 
-            $response = $this->requestBounded($url, $maxBytes, $deadline - microtime(true));
+            $response = $this->requestBounded($url, $addresses, $maxBytes, $deadline - microtime(true));
 
             if (! $response->redirect() || $response->header('Location') === '') {
                 break;
@@ -410,26 +410,39 @@ class Media implements Arrayable
     }
 
     /**
-     * One GET request that is stopped once the response is over the limit, or
-     * when the time is up.
+     * One GET request to one of the given addresses, that is stopped once the
+     * response is over the limit, or when the time is up.
+     *
+     * @param  array<int, string>  $addresses
      */
-    protected function requestBounded(string $url, int $maxBytes, float $seconds): Response
+    protected function requestBounded(string $url, array $addresses, int $maxBytes, float $seconds): Response
     {
-        // Only cURL limits the time of a whole request.
-        if (! function_exists('curl_exec')) {
-            throw new PrismException('fetchPublicUrlContent() needs the curl PHP extension.');
+        // Only cURL limits the time of a whole request, and can be told which
+        // addresses to use: more than one since 7.59.0.
+        if (! function_exists('curl_exec') || (curl_version()['version_number'] ?? 0) < 0x073B00) {
+            throw new PrismException('fetchPublicUrlContent() needs the curl PHP extension with libcurl 7.59.0 or later.');
         }
 
         if ($seconds <= 0) {
             throw new PrismException('The media URL could not be fetched in time.');
         }
 
+        $client = Http::withoutRedirecting();
+        $version = $client->getOptions()['force_ip_resolve'] ?? null;
+
+        // cURL looks the name up again when no given address has the IP version
+        // that the application asks for.
+        if ($version !== null && array_filter($addresses, fn (string $address): bool => str_contains($address, ':') === ($version === 'v6')) === []) {
+            throw new PrismUrlRefused('host_did_not_resolve', "The host of the URL has no IP{$version} address.");
+        }
+
         $body = Utils::streamFor(Utils::tryFopen('php://temp', 'w+'));
 
         try {
             /** @var Response $response */
-            $response = Http::withoutRedirecting()
+            $response = $client
                 ->withOptions([
+                    'curl' => [CURLOPT_RESOLVE => PublicUrl::curlResolve($url, $addresses)],
                     'sink' => StreamWrapper::getResource(new DroppingStream($body, $maxBytes + 1)),
                     'timeout' => $seconds,
                 ])

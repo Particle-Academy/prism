@@ -10,8 +10,8 @@ use Prism\Prism\Exceptions\PrismUrlRefused;
  * Checks that a URL is http or https and that its host is a public address,
  * or a name for which every address is public.
  *
- * The name is resolved again when the request is made, so this does not
- * replace network rules on a server that must not reach internal hosts.
+ * A name can resolve to something else a moment later, so the request has to go
+ * to the addresses that were checked: `curlResolve()` tells cURL to do that.
  */
 class PublicUrl
 {
@@ -27,9 +27,11 @@ class PublicUrl
     protected const CARRIES_IPV4 = ['64:ff9b::/96' => 12, '2002::/16' => 2];
 
     /**
+     * @return array<int, string> the addresses that were checked
+     *
      * @throws PrismUrlRefused
      */
-    public static function assert(string $url, HostResolver $resolver): void
+    public static function assert(string $url, HostResolver $resolver): array
     {
         $parts = parse_url($url) ?: [];
 
@@ -56,6 +58,40 @@ class PublicUrl
                 throw new PrismUrlRefused('private_address_refused', 'The host of the URL is not a public address.');
             }
         }
+
+        return array_values($addresses);
+    }
+
+    /**
+     * The value of CURLOPT_RESOLVE that makes cURL connect to these addresses,
+     * instead of looking up the host of the URL itself. cURL ignores the case
+     * of the name, but whether it keeps a trailing dot depends on its version,
+     * so the name is given with and without one.
+     *
+     * @see https://curl.se/libcurl/c/CURLOPT_RESOLVE.html
+     *
+     * @param  array<int, string>  $addresses
+     * @return array<int, string>
+     */
+    public static function curlResolve(string $url, array $addresses): array
+    {
+        $parts = parse_url($url) ?: [];
+        $host = strtolower($parts['host'] ?? '');
+
+        if (filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) !== false) {
+            return [];
+        }
+
+        $port = $parts['port'] ?? (strtolower($parts['scheme'] ?? '') === 'https' ? 443 : 80);
+        $list = implode(',', array_map(
+            fn (string $address): string => str_contains($address, ':') ? "[{$address}]" : $address,
+            $addresses
+        ));
+
+        return array_map(
+            fn (string $name): string => "{$name}:{$port}:{$list}",
+            array_values(array_unique([$host, rtrim($host, '.'), rtrim($host, '.').'.']))
+        );
     }
 
     public static function isPublicAddress(string $address): bool
