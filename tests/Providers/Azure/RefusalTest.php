@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
@@ -69,6 +70,8 @@ function azureRefusalSend(string $way, bool $v1, array $whole = [], string $stre
 {
     config()->set('prism.providers.azure', ['api_key' => 'k', 'deployment_name' => 'd', 'url' => $v1 ? 'https://offline.invalid/openai/v1' : 'https://azure.test', 'api_version' => $v1 ? 'v1' : '2024-10-21']);
     $ran = 0;
+    // Fakes add up, so each reply starts with its own.
+    Http::swap(new Factory);
     Http::preventStrayRequests();
     Http::fake(fn (Request $request) => ($request->data()['stream'] ?? false) === true
         ? Http::response($stream, 200, ['Content-Type' => 'text/event-stream'])

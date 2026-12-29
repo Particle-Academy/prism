@@ -137,7 +137,7 @@ function streamEndsPart(string $provider, string $part): string
  *
  * @param  list<string>  $parts
  * @param  list<string>  $later
- * @return array{ran: int, asked: int, sent: int, errors: list<string>, last: string, open: int, step: ?string, end: ?string, thrown: ?string}
+ * @return array{ran: int, asked: int, sent: int, errors: list<string>, last: string, step: ?string, end: ?string, thrown: ?string, open: int}
  */
 function streamEndsPlay(string $provider, array $parts, ?bool $approval = null, array $later = ['text', 'finish after a text']): array
 {
@@ -195,11 +195,11 @@ function streamEndsPlay(string $provider, array $parts, ?bool $approval = null, 
         'errors' => array_map(fn (ErrorEvent $event): string => $event->errorType.($event->recoverable ? ', recoverable' : ''), $of(ErrorEvent::class)),
         // The last two events.
         'last' => implode(', ', array_map(class_basename(...), array_slice($events, -2))),
-        // The texts that were started and not completed.
-        'open' => count($of(TextStartEvent::class)) - count($of(TextCompleteEvent::class)),
         'step' => $steps === [] ? null : end($steps)->finishReason?->name,
         'end' => count($ends) === 1 ? $ends[0]->finishReason->name : count($ends).' ends',
         'thrown' => $thrown,
+        // The texts that were started and not completed.
+        'open' => count($of(TextStartEvent::class)) - count($of(TextCompleteEvent::class)),
     ];
 }
 
@@ -278,7 +278,7 @@ it('reports a call that stands before an end mark without a finish reason, and d
 })->with($marked)->with($approvals);
 
 it('ends a text before an end mark without a finish reason as a whole reply', function (string $provider): void {
-    streamEndsExpect(streamEndsPlay($provider, ['text', 'end mark']), ['errors' => [], 'last' => 'StepFinishEvent, StreamEndEvent', 'open' => 0, 'end' => $provider === 'ollama' ? 'Unknown' : 'Stop', 'thrown' => null]);
+    streamEndsExpect(streamEndsPlay($provider, ['text', 'end mark']), ['errors' => [], 'last' => 'StepFinishEvent, StreamEndEvent', 'end' => $provider === 'ollama' ? 'Unknown' : 'Stop', 'thrown' => null, 'open' => 0]);
 })->with([...$marked, 'perplexity']);
 
 it('does not take the end of one step for the end of the next', function (string $provider): void {
