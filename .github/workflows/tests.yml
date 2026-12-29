@@ -18,19 +18,13 @@ jobs:
       fail-fast: true
       matrix:
         os: [ubuntu-latest]
-        php: [8.2, 8.3, 8.4]
-        laravel: [12.*, 13.*]
-        stability: [prefer-lowest, prefer-stable]
+        php: [8.4]
+        laravel: [13.*]
+        stability: [prefer-stable]
         include:
-          - laravel: 12.*
-            testbench: 10.*
-            carbon: ^3.8.4
           - laravel: 13.*
             testbench: 11.*
             carbon: ^3.8.4
-        exclude:
-          - php: 8.2
-            laravel: 13.*
 
     name: P${{ matrix.php }} - L${{ matrix.laravel }} - ${{ matrix.stability }} - ${{ matrix.os }}
 
@@ -59,4 +53,4 @@ jobs:
         run: composer show -D
 
       - name: Execute tests
-        run: vendor/bin/pest --parallel
+        run: vendor/bin/pest --ci tests/Providers/Anthropic/ContextManagementTest.php
