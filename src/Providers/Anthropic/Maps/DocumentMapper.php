@@ -58,7 +58,8 @@ class DocumentMapper extends ProviderMediaMapper
         } elseif ($this->media->mimeType() && Str::startsWith($this->media->mimeType(), 'text/')) {
             $payload['source'] = [
                 'type' => 'text',
-                'media_type' => $this->media->mimeType(),
+                // Anthropic takes no other media type for a text source
+                'media_type' => 'text/plain',
                 'data' => $this->media->rawContent(),
             ];
         } else {
