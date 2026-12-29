@@ -688,7 +688,7 @@ describe('tool execution gating', function (): void {
         'length after the tool call' => [[mistralGatingToolChunk(), mistralGatingFinishChunk('length')], FinishReason::Length],
         'length on the tool call chunk' => [[mistralGatingToolChunk('length')], FinishReason::Length],
         'content filter after the tool call' => [[mistralGatingToolChunk(), mistralGatingFinishChunk('content_filter')], FinishReason::ContentFilter],
-        'stream ends without a finish reason' => [[mistralGatingToolChunk()], FinishReason::Stop],
+        'stream ends without a finish reason' => [[mistralGatingToolChunk()], FinishReason::Error],
     ]);
 
     it('runs tool calls once when the step finishes with tool calls', function (array $chunks): void {

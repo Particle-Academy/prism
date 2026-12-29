@@ -196,8 +196,8 @@ class Stream
         yield from $this->completeText();
 
         $this->recordStepUsage();
-        $stepFinishReason ??= yield from $this->otherChoicesOnly('Groq');
-        $this->state->withFinishReason($stepFinishReason ?? FinishReason::Stop);
+        $stepFinishReason ??= yield from $this->endWithoutReason('Groq', $toolCalls !== []);
+        $this->state->withFinishReason($stepFinishReason);
 
         // Emit step finish before stream end
         $this->state->markStepFinished();
@@ -262,7 +262,13 @@ class Stream
 
         $line = trim(substr($line, strlen('data:')));
 
-        if ($line === '' || $line === '[DONE]') {
+        if ($line === '') {
+            return null;
+        }
+
+        if ($line === '[DONE]') {
+            $this->state->noteEndMark();
+
             return null;
         }
 

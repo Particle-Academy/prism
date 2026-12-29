@@ -214,8 +214,8 @@ class Stream
             return;
         }
 
-        $finishReason ??= yield from $this->otherChoicesOnly('XAI');
-        $this->state->withFinishReason($finishReason ?? FinishReason::Stop);
+        $finishReason ??= yield from $this->endWithoutReason('XAI', $toolCalls !== []);
+        $this->state->withFinishReason($finishReason);
         $this->state->markStepFinished();
 
         // The step's own usage, null when it reported none (upstream #1043).
@@ -297,6 +297,8 @@ class Stream
         $line = trim(substr($line, strlen('data:')));
 
         if ($line === '[DONE]') {
+            $this->state->noteEndMark();
+
             return null;
         }
 

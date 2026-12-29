@@ -904,7 +904,7 @@ it('emits each streamed citation once and retains the cited text blocks', functi
     expect(json_decode(json_encode($replayContent, JSON_THROW_ON_ERROR), true))->toBe($replayContent);
 })->with(['part and item events' => [true], 'terminal snapshot' => [false]]);
 
-it('ends with a step finish and Stop when the stream closes before a terminal event', function (): void {
+it('ends with a step finish and Error when the stream closes before a terminal event', function (): void {
     $truncated = collect(explode("\n\n", (string) file_get_contents(__DIR__.'/../../Fixtures/openai/stream-with-tools-responses-1.json')))
         ->reject(fn (string $event): bool => str_contains($event, '"type":"response.completed"'))
         ->implode("\n\n");
@@ -924,8 +924,8 @@ it('ends with a step finish and Stop when the stream closes before a terminal ev
 
     expect($calls)->toBe(0)
         ->and($events->whereInstanceOf(ToolResultEvent::class))->toBeEmpty()
-        ->and($events->whereInstanceOf(StepFinishEvent::class)->sole()->finishReason)->toBe(FinishReason::Stop)
-        ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::Stop)
+        ->and($events->whereInstanceOf(StepFinishEvent::class)->sole()->finishReason)->toBe(FinishReason::Error)
+        ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::Error)
         ->and($events->last())->toBeInstanceOf(StreamEndEvent::class);
 
     Http::assertSentCount(1);

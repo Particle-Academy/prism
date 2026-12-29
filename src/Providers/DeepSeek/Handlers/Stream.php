@@ -212,8 +212,8 @@ class Stream
             return;
         }
 
-        $stepFinishReason ??= yield from $this->otherChoicesOnly('DeepSeek');
-        $this->state->withFinishReason($stepFinishReason ?? FinishReason::Stop);
+        $stepFinishReason ??= yield from $this->endWithoutReason('DeepSeek', $toolCalls !== []);
+        $this->state->withFinishReason($stepFinishReason);
         $this->state->markStepFinished();
 
         // The step's own usage, null when it reported none (upstream #1043).
@@ -297,6 +297,8 @@ class Stream
         $line = trim(substr($line, strlen('data:')));
 
         if ($line === '[DONE]') {
+            $this->state->noteEndMark();
+
             return null;
         }
 

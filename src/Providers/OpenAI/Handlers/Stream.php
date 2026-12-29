@@ -9,6 +9,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Concerns\ReportsStreamErrors;
 use Prism\Prism\Concerns\TracksStreamFailureUsage;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
@@ -60,6 +61,7 @@ class Stream
     use MapsFinishReason;
     use MapsUsage;
     use ProcessRateLimits;
+    use ReportsStreamErrors;
     use TracksStreamFailureUsage;
 
     /** Methods this handler had: a subclass that still defines one relies on a call that no longer comes. */
@@ -304,6 +306,13 @@ class Stream
         }
 
         $this->refuseUnsendable([]);
+
+        // Only the terminal event of the response says that it is whole.
+        if (! $this->state->finishReason() instanceof FinishReason) {
+            $this->state->withFinishReason(FinishReason::Error);
+
+            yield $this->incompleteStreamEvent('OpenAI');
+        }
 
         $this->state->markStepFinished();
         yield new StepFinishEvent(

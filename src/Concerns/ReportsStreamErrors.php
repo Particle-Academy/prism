@@ -93,16 +93,18 @@ trait ReportsStreamErrors
     }
 
     /**
-     * At the end of a stream that gave no finish reason: when only choices
-     * with another index came, the reply Prism reads never did. That is
-     * reported and the step ends in an error, never as an empty reply.
+     * The end of a reply whose stream gave no finish reason. Only the end mark
+     * of the provider says that the reply is whole, and it says nothing about a
+     * call: one that stands without a finish reason may be cut off. The same is
+     * so when only choices with another index came, as the reply Prism reads
+     * never did. That is reported and the step ends in an error.
      *
-     * @return Generator<int, ErrorEvent, mixed, FinishReason|null>
+     * @return Generator<int, ErrorEvent, mixed, FinishReason>
      */
-    protected function otherChoicesOnly(string $provider): Generator
+    protected function endWithoutReason(string $provider, bool $holdsCall): Generator
     {
-        if (! $this->state->holdsOnlyOtherChoices()) {
-            return null;
+        if ($this->state->hasEndMark() && ! $holdsCall && ! $this->state->holdsOnlyOtherChoices()) {
+            return FinishReason::Stop;
         }
 
         $this->state->withFinishReason(FinishReason::Error);

@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\Perplexity\Handlers;
 use Generator;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
+use Prism\Prism\Concerns\ReportsStreamErrors;
 use Prism\Prism\Concerns\TracksStreamFailureUsage;
 use Prism\Prism\Enums\Citations\CitationSourceType;
 use Prism\Prism\Enums\FinishReason;
@@ -51,6 +52,7 @@ class Stream
     use ExtractsMeta;
     use ExtractsUsage;
     use HandlesHttpRequests;
+    use ReportsStreamErrors;
     use TracksStreamFailureUsage;
 
     protected StreamState $state;
@@ -204,6 +206,8 @@ class Stream
             );
         }
 
+        $finishReason ??= yield from $this->endWithoutReason('Perplexity', false);
+
         $citations = $finishReason === FinishReason::Error ? [] : $this->mapCitations($citationUrls, $searchResults);
 
         if ($citations !== []) {
@@ -223,7 +227,7 @@ class Stream
             $this->state->addUsage($stepUsage);
         }
 
-        $this->state->withFinishReason($finishReason ?? FinishReason::Stop);
+        $this->state->withFinishReason($finishReason);
         $this->state->markStepFinished();
 
         yield new StepFinishEvent(
@@ -342,7 +346,13 @@ class Stream
 
         $line = trim(substr($line, strlen('data:')));
 
-        if ($line === '' || $line === '[DONE]') {
+        if ($line === '') {
+            return null;
+        }
+
+        if ($line === '[DONE]') {
+            $this->state->noteEndMark();
+
             return null;
         }
 

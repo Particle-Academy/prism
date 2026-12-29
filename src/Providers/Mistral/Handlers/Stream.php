@@ -226,8 +226,8 @@ class Stream
         yield from $this->completeOpenBlocks();
 
         $this->recordStepUsage();
-        $stepFinishReason ??= yield from $this->otherChoicesOnly('Mistral');
-        $this->state->withFinishReason($stepFinishReason ?? FinishReason::Stop);
+        $stepFinishReason ??= yield from $this->endWithoutReason('Mistral', $toolCalls !== []);
+        $this->state->withFinishReason($stepFinishReason);
         $this->state->markStepFinished();
         yield new StepFinishEvent(
             id: EventID::generate(),
@@ -301,7 +301,13 @@ class Stream
 
         $line = trim(substr($line, strlen('data:')));
 
-        if ($line === '' || $line === '[DONE]') {
+        if ($line === '') {
+            return null;
+        }
+
+        if ($line === '[DONE]') {
+            $this->state->noteEndMark();
+
             return null;
         }
 

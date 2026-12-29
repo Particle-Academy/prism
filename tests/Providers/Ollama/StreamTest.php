@@ -631,8 +631,8 @@ describe('tool execution gating', function (): void {
     })->with([
         'length after the tool call' => [[ollamaGatingToolChunk(), ollamaGatingDoneChunk('length')], FinishReason::Length],
         'length on the tool call chunk' => [[ollamaGatingToolChunk('length')], FinishReason::Length],
-        'done without a reason' => [[ollamaGatingToolChunk(), ollamaGatingDoneChunk(null)], FinishReason::Unknown],
-        'stream ends before done' => [[ollamaGatingToolChunk()], FinishReason::Stop],
+        'done without a reason' => [[ollamaGatingToolChunk(), ollamaGatingDoneChunk(null)], FinishReason::Error],
+        'stream ends before done' => [[ollamaGatingToolChunk()], FinishReason::Error],
         'length on a thinking chunk' => [[ollamaGatingToolChunk(), ollamaGatingThinkingDoneChunk('length')], FinishReason::Length],
     ]);
 

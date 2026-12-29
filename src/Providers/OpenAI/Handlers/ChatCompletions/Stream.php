@@ -93,6 +93,7 @@ class Stream
         $refusal = '';
         $toolCalls = [];
         $failed = false;
+        $stepFinishReason = null;
         $lateUsage = null;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
@@ -138,6 +139,10 @@ class Stream
                 $lateUsage = $this->extractUsage($data) ?? $lateUsage;
 
                 continue;
+            }
+
+            if (data_get($data, 'choices.0.finish_reason') !== null) {
+                $stepFinishReason = $this->mapFinishReason($data);
             }
 
             $refusalDelta = data_get($data, 'choices.0.delta.refusal');
@@ -250,17 +255,22 @@ class Stream
             throw (new PrismRefusalException($refusal))->withStreamFailureUsage($this->streamFailureUsage());
         }
 
-        $failed = $failed || (yield from $this->otherChoicesOnly('OpenAI')) instanceof FinishReason;
+        yield from $this->completeFailedBlocks($this->state);
 
         if ($failed) {
-            yield from $this->completeFailedBlocks($this->state);
-
             if ($lateUsage instanceof Usage) {
                 $this->state->addUsage($lateUsage);
             }
 
-            $this->state->withFinishReason(FinishReason::Error);
+            $stepFinishReason = FinishReason::Error;
         }
+
+        if (! $stepFinishReason instanceof FinishReason) {
+            $stepFinishReason = yield from $this->endWithoutReason('OpenAI', $toolCalls !== []);
+            $failed = $stepFinishReason === FinishReason::Error;
+        }
+
+        $this->state->withFinishReason($stepFinishReason);
 
         // Emit step finish before stream end
         $this->state->markStepFinished();
@@ -300,7 +310,13 @@ class Stream
 
         $line = trim(substr($line, strlen('data:')));
 
-        if ($line === '' || $line === '[DONE]') {
+        if ($line === '') {
+            return null;
+        }
+
+        if ($line === '[DONE]') {
+            $this->state->noteEndMark();
+
             return null;
         }
 

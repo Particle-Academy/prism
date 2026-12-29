@@ -136,7 +136,7 @@ it('ends the stream once when more than one chunk carries a finish reason', func
         ->and($events->last())->toBeInstanceOf(StreamEndEvent::class);
 });
 
-it('ends with a step finish and Stop when the stream closes without a finish reason', function (): void {
+it('ends with a step finish and Error when the stream closes without a finish reason', function (): void {
     Http::fake([
         '*' => Http::response(perplexityStreamSse(
             perplexityStreamChunk('I am'),
@@ -148,8 +148,8 @@ it('ends with a step finish and Stop when the stream closes without a finish rea
 
     expect($events->whereInstanceOf(TextDeltaEvent::class)->map->delta->implode(''))->toBe('I am Sonar.')
         ->and($events->whereInstanceOf(TextCompleteEvent::class))->toHaveCount(1)
-        ->and($events->whereInstanceOf(StepFinishEvent::class)->sole()->finishReason)->toBe(FinishReason::Stop)
-        ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::Stop)
+        ->and($events->whereInstanceOf(StepFinishEvent::class)->sole()->finishReason)->toBe(FinishReason::Error)
+        ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::Error)
         ->and($events->last())->toBeInstanceOf(StreamEndEvent::class);
 });
 

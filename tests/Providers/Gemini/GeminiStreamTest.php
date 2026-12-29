@@ -819,11 +819,12 @@ describe('content blocks', function (): void {
             StreamStartEvent::class,
             StepStartEvent::class,
             ...$blockEvents,
+            ErrorEvent::class,
             StepFinishEvent::class,
             StreamEndEvent::class,
         ])
-            ->and($events->whereInstanceOf(StepFinishEvent::class)->sole()->finishReason)->toBe(FinishReason::Stop)
-            ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::Stop);
+            ->and($events->whereInstanceOf(StepFinishEvent::class)->sole()->finishReason)->toBe(FinishReason::Error)
+            ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::Error);
     })->with([
         'inside text' => [
             [

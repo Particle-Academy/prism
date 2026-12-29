@@ -87,6 +87,7 @@ class Stream
         $text = '';
         $toolCalls = [];
         $failed = false;
+        $stepFinishReason = null;
         $lateUsage = null;
         $thinkingOpen = false;
 
@@ -133,6 +134,10 @@ class Stream
                 $lateUsage = $this->extractUsage($data) ?? $lateUsage;
 
                 continue;
+            }
+
+            if (data_get($data, 'choices.0.finish_reason') !== null) {
+                $stepFinishReason = $this->mapFinishReason($data);
             }
 
             if ($this->hasToolCalls($data)) {
@@ -289,17 +294,22 @@ class Stream
             }
         }
 
-        $failed = $failed || (yield from $this->otherChoicesOnly('Requesty')) instanceof FinishReason;
+        yield from $this->completeFailedBlocks($this->state, $thinkingOpen);
 
         if ($failed) {
-            yield from $this->completeFailedBlocks($this->state, $thinkingOpen);
-
             if ($lateUsage instanceof Usage) {
                 $this->state->addUsage($lateUsage);
             }
 
-            $this->state->withFinishReason(FinishReason::Error);
+            $stepFinishReason = FinishReason::Error;
         }
+
+        if (! $stepFinishReason instanceof FinishReason) {
+            $stepFinishReason = yield from $this->endWithoutReason('Requesty', $toolCalls !== []);
+            $failed = $stepFinishReason === FinishReason::Error;
+        }
+
+        $this->state->withFinishReason($stepFinishReason);
 
         $this->state->markStepFinished();
         yield new StepFinishEvent(
@@ -336,6 +346,8 @@ class Stream
         $line = trim(substr($line, strlen('data:')));
 
         if ($line === '[DONE]') {
+            $this->state->noteEndMark();
+
             return null;
         }
 

@@ -229,6 +229,11 @@ class Stream
             throw (new PrismStreamDecodeException('Gemini', reason: $lost))->withStreamFailureUsage($this->streamFailureUsage());
         }
 
+        // Gemini has no end mark: only a finish reason says that the reply is whole.
+        if (in_array($reasonText, [null, ''], true)) {
+            $stepFinishReason ??= yield from $this->endWithoutReason('Gemini', false);
+        }
+
         $this->state->withFinishReason($stepFinishReason ?? FinishReason::Stop);
 
         // Emit step finish before stream end

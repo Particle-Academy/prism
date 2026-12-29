@@ -214,8 +214,8 @@ class Stream
             return;
         }
 
-        $stepFinishReason ??= yield from $this->otherChoicesOnly('OpenRouter');
-        $this->state->withFinishReason($stepFinishReason ?? FinishReason::Stop);
+        $stepFinishReason ??= yield from $this->endWithoutReason('OpenRouter', $toolCalls !== []);
+        $this->state->withFinishReason($stepFinishReason);
         $this->state->markStepFinished();
         // The step's own usage, null when it reported none (upstream #1043).
         // Advancing the snapshot keeps the fork's HITL finish in CallsTools,
@@ -315,6 +315,8 @@ class Stream
         $line = trim(substr($line, strlen('data:')));
 
         if ($line === '[DONE]') {
+            $this->state->noteEndMark();
+
             return null;
         }
 

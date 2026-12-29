@@ -51,6 +51,9 @@ class StreamState
     /** Whether the step's chunks held choices and never the first one; null before any. */
     protected ?bool $onlyOtherChoices = null;
 
+    /** Whether this step's stream sent its own end mark, such as `[DONE]`. */
+    protected bool $endMark = false;
+
     protected string $model = '';
 
     protected string $provider = '';
@@ -123,10 +126,23 @@ class StreamState
         return $this->onlyOtherChoices === true;
     }
 
+    public function noteEndMark(): self
+    {
+        $this->endMark = true;
+
+        return $this;
+    }
+
+    public function hasEndMark(): bool
+    {
+        return $this->endMark;
+    }
+
     public function markStepFinished(): self
     {
         $this->stepStarted = false;
         $this->onlyOtherChoices = null;
+        $this->endMark = false;
 
         return $this;
     }

@@ -463,7 +463,7 @@ describe('tool execution gating', function (): void {
         'length after the tool call' => [[deepSeekGatingToolChunk(), deepSeekGatingFinishChunk('length')], FinishReason::Length],
         'length on the tool call chunk' => [[deepSeekGatingToolChunk('length')], FinishReason::Length],
         'content filter after the tool call' => [[deepSeekGatingToolChunk(), deepSeekGatingFinishChunk('content_filter')], FinishReason::ContentFilter],
-        'stream ends without a finish reason' => [[deepSeekGatingToolChunk()], FinishReason::Stop],
+        'stream ends without a finish reason' => [[deepSeekGatingToolChunk()], FinishReason::Error],
     ]);
 
     it('runs tool calls once when the step finishes with tool calls', function (array $chunks): void {

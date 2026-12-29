@@ -618,7 +618,7 @@ describe('tool execution gating', function (): void {
         'length after the tool call' => [[openRouterGatingToolChunk(), openRouterGatingFinishChunk('length')], FinishReason::Length],
         'length on the tool call chunk' => [[openRouterGatingToolChunk('length')], FinishReason::Length],
         'content filter after the tool call' => [[openRouterGatingToolChunk(), openRouterGatingFinishChunk('content_filter')], FinishReason::ContentFilter],
-        'stream ends without a finish reason' => [[openRouterGatingToolChunk()], FinishReason::Stop],
+        'stream ends without a finish reason' => [[openRouterGatingToolChunk()], FinishReason::Error],
     ]);
 
     it('runs tool calls once when the step finishes with tool calls', function (array $chunks): void {

@@ -9,6 +9,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Concerns\ReportsStreamErrors;
 use Prism\Prism\Concerns\TracksStreamFailureUsage;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Enums\FinishReason;
@@ -46,6 +47,7 @@ use Throwable;
 class Stream
 {
     use CallsTools, MapsFinishReason, MapsUsage;
+    use ReportsStreamErrors;
     use TracksStreamFailureUsage;
 
     protected OllamaStreamState $state;
@@ -198,6 +200,11 @@ class Stream
                     return;
                 }
 
+                // `done` is the end mark, and a mark says nothing about a call.
+                if ($this->state->hasToolCalls() && in_array(data_get($data, 'done_reason'), [null, ''], true)) {
+                    $stepFinishReason = null;
+                }
+
                 break;
             }
         }
@@ -205,7 +212,8 @@ class Stream
         yield from $this->completeOpenBlocks();
 
         $this->recordStepUsage();
-        $this->state->withFinishReason($stepFinishReason ?? FinishReason::Stop);
+        $stepFinishReason ??= yield from $this->endWithoutReason('Ollama', $this->state->hasToolCalls());
+        $this->state->withFinishReason($stepFinishReason);
 
         // Emit step finish before stream end
         $this->state->markStepFinished();
