@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests;
 
+use Closure;
 use LogicException;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
@@ -95,9 +96,9 @@ it('tells the model that the tool failed when the handler gives no message', fun
 
     expect(searchTool(new RuntimeException('Timeout'))->handle(query: 'prism')->message)->toBe('The tool failed.');
 })->with([
-    'throws' => fn () => fn () => throw new LogicException('Broken handler'),
-    'returns null' => fn () => fn (): null => null,
-    'returns an array' => fn () => fn (): array => ['message' => 'Failed.'],
+    'throws' => fn (): Closure => fn () => throw new LogicException('Broken handler'),
+    'returns null' => fn (): Closure => fn (): null => null,
+    'returns an array' => fn (): Closure => fn (): array => ['message' => 'Failed.'],
 ]);
 
 it('does not call the handler when the tool succeeds', function (): void {
