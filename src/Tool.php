@@ -7,6 +7,7 @@ namespace Prism\Prism;
 use ArgumentCountError;
 use Closure;
 use Error;
+use Exception;
 use Illuminate\Container\Container;
 use Illuminate\Support\Arr;
 use InvalidArgumentException;
@@ -744,11 +745,12 @@ class Tool
 
     protected function classifyToolError(Throwable $e): string
     {
-        $calls = debug_backtrace(DEBUG_BACKTRACE_PROVIDE_OBJECT | DEBUG_BACKTRACE_IGNORE_ARGS);
+        $calls = (new Exception)->getTrace();
 
         foreach ($calls as $at => $call) {
-            // The innermost handle() of this tool is the one that failed.
-            if ($call['function'] === 'handle' && ($call['object'] ?? null) === $this) {
+            // The innermost handle() of a tool is the one that failed: nothing
+            // of another tool stands between it and here.
+            if ($call['function'] === 'handle' && is_a($call['class'] ?? '', self::class, true)) {
                 $outer = count($calls) - $at;
 
                 break;

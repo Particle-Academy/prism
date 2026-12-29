@@ -15,7 +15,6 @@ use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\ToolError;
 use RuntimeException;
 use Tests\Fixtures\AppToolError\ToldFailure;
-use Throwable;
 use TypeError;
 
 const TOOL_CRASHED = 'Tool execution error: the tool failed and gave no result. It may already have done part of its work. Trying again with the same input may not help.';
@@ -141,7 +140,7 @@ it('gives the fixed text for a failure inside the tool and reports it once', fun
 
     expect($result)->toBeInstanceOf(ToolError::class)->and($result->message)->toBe(TOOL_CRASHED);
     Exceptions::assertReportedCount(1);
-    Exceptions::assertReported(fn (Throwable $error): bool => $error::class === $class);
+    Exceptions::assertReported($class);
 })->with([
     'an exception' => [fn (int $count): string => throw new RuntimeException('private'), RuntimeException::class],
     'an exception about an argument' => [fn (int $count): string => throw new InvalidArgumentException('private'), InvalidArgumentException::class],
