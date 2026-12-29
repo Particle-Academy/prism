@@ -6,6 +6,7 @@ namespace Prism\Prism\Providers\OpenAI\Handlers;
 
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Moderation\Request;
 use Prism\Prism\Moderation\Response as ModerationResponse;
 use Prism\Prism\Providers\OpenAI\Concerns\ProcessRateLimits;
@@ -32,7 +33,7 @@ class Moderation
         return new ModerationResponse(
             results: array_map(
                 ModerationResult::fromArray(...),
-                data_get($data, 'results', [])
+                $this->results($data, $request->inputs())
             ),
             meta: new Meta(
                 id: data_get($data, 'id', ''),
@@ -41,6 +42,39 @@ class Moderation
             ),
             raw: $data,
         );
+    }
+
+    /**
+     * The results of the reply, or an error: a missing answer is never read as
+     * content that was not flagged.
+     *
+     * Texts alone get one result each. With an image the texts are its context
+     * and get no result of their own, so there is at least one.
+     *
+     * @param  array<string|Image>  $inputs
+     * @return non-empty-array<array<string, mixed>>
+     *
+     * @throws PrismException
+     */
+    protected function results(mixed $data, array $inputs): array
+    {
+        $results = data_get($data, 'results');
+
+        if (! is_array($results) || $results === []) {
+            throw PrismException::providerResponseError('OpenAI Error: The moderation response has no results.');
+        }
+
+        foreach ($results as $result) {
+            if (! is_array($result) || ! is_bool($result['flagged'] ?? null)) {
+                throw PrismException::providerResponseError('OpenAI Error: A moderation result does not say whether the content was flagged.');
+            }
+        }
+
+        if (! $this->hasImages($inputs) && count($results) !== count($inputs)) {
+            throw PrismException::providerResponseError('OpenAI Error: The moderation response does not have one result for each text.');
+        }
+
+        return $results;
     }
 
     protected function sendRequest(Request $request): Response

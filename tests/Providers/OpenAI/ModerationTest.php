@@ -256,6 +256,64 @@ it('can use withInput with mixed types in variadic arguments', function (): void
     });
 });
 
+it('gives an error when the reply does not say whether the content was flagged', function (string $reply): void {
+    Http::fake(['api.openai.com/v1/moderations' => Http::response($reply, 200, ['Content-Type' => 'application/json'])]);
+
+    expect(fn () => Prism::moderation()
+        ->using(Provider::OpenAI, 'omni-moderation-latest')
+        ->withInput('Text 1')
+        ->asModeration()
+    )->toThrow(PrismException::class, 'OpenAI Error');
+})->with([
+    'no results' => ['{"id":"modr-1","model":"omni-moderation-latest"}'],
+    'results null' => ['{"id":"modr-1","results":null}'],
+    'results empty' => ['{"id":"modr-1","results":[]}'],
+    'results a text' => ['{"id":"modr-1","results":"none"}'],
+    'results false' => ['{"id":"modr-1","results":false}'],
+    'results one object' => ['{"id":"modr-1","results":{"flagged":false}}'],
+    'result null' => ['{"id":"modr-1","results":[null]}'],
+    'result empty' => ['{"id":"modr-1","results":[{}]}'],
+    'flagged missing' => ['{"id":"modr-1","results":[{"categories":{"violence":true}}]}'],
+    'flagged null' => ['{"id":"modr-1","results":[{"flagged":null}]}'],
+    'flagged a text' => ['{"id":"modr-1","results":[{"flagged":"false"}]}'],
+    'flagged a number' => ['{"id":"modr-1","results":[{"flagged":0}]}'],
+    'second result without flagged' => ['{"id":"modr-1","results":[{"flagged":false},{}]}'],
+    'one result too many' => ['{"id":"modr-1","results":[{"flagged":false},{"flagged":false}]}'],
+    'not an object' => ['"ok"'],
+]);
+
+it('gives an error when a text has no result', function (): void {
+    Http::fake(['api.openai.com/v1/moderations' => Http::response(['id' => 'modr-1', 'results' => [['flagged' => false]]])]);
+
+    expect(fn () => Prism::moderation()
+        ->using(Provider::OpenAI, 'omni-moderation-latest')
+        ->withInput('Text 1', 'Text 2')
+        ->asModeration()
+    )->toThrow(PrismException::class, 'does not have one result for each text');
+});
+
+it('gives an error when an image has no result', function (): void {
+    Http::fake(['api.openai.com/v1/moderations' => Http::response(['id' => 'modr-1', 'results' => []])]);
+
+    expect(fn () => Prism::moderation()
+        ->using(Provider::OpenAI, 'omni-moderation-latest')
+        ->withInput('Text 1', Image::fromUrl('https://prismphp.com/storage/diamond.png'))
+        ->asModeration()
+    )->toThrow(PrismException::class, 'has no results');
+});
+
+it('reads a result that says no more than whether the content was flagged', function (bool $flagged): void {
+    Http::fake(['api.openai.com/v1/moderations' => Http::response(['id' => 'modr-1', 'results' => [['flagged' => $flagged]]])]);
+
+    $response = Prism::moderation()
+        ->using(Provider::OpenAI, 'omni-moderation-latest')
+        ->withInput('Text 1')
+        ->asModeration();
+
+    expect($response->isFlagged())->toBe($flagged)
+        ->and($response->results)->toHaveCount(1);
+})->with([true, false]);
+
 it('can use withInput with arrays', function (): void {
     FixtureResponse::fakeResponseSequence(
         'api.openai.com/v1/moderations',
