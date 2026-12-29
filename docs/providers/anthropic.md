@@ -95,6 +95,22 @@ use Prism\Prism\ValueObjects\Media\Document;
 - You cannot use `withPrompt()` for caching as it doesn't allow adding provider options to individual messages
 - Anthropic supports two TTL options: `5m` (default) or `1h`. You can leave the `cacheTtl` unset and Anthropic will use the default TTL of `5m`.
 
+### Caching a conversation you keep
+
+`withProviderOptions()` changes the object it is called on. If your application keeps its messages and marks the newest one for every request, the earlier marks stay, and Anthropic refuses a request with more than four of them. Mark a copy instead:
+
+```php
+$response = Prism::text()
+    ->using(Provider::Anthropic, 'claude-opus-5-5')
+    ->withMessages([
+        ...$history,
+        $latest->copyWithProviderOptions(['cacheType' => 'ephemeral']),
+    ])
+    ->asText();
+```
+
+`copyWithProviderOptions()` leaves the original as it is, and keeps the options that were already set. It is available on messages, tools and media.
+
 ### Tool result caching
 
 In addition to caching prompts and tool definitions, Prism supports caching tool results. This is particularly useful when making multiple tool calls where results might be referenced repeatedly.
