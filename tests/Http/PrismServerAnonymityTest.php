@@ -322,8 +322,9 @@ it('streams every chunk under one generated id and the registered name, revealin
     $body = $response->streamedContent();
     $chunks = anonChunks($body);
 
-    expect($chunks)->toHaveCount(3)
-        ->and(implode('', array_map(fn (array $chunk): string => $chunk['choices'][0]['delta']['content'], $chunks)))->toBe('Hello there.')
+    expect($chunks)->toHaveCount(4)
+        ->and(implode('', array_map(fn (array $chunk): string => $chunk['choices'][0]['delta']['content'] ?? '', $chunks)))->toBe('Hello there.')
+        ->and($chunks[3]['choices'])->toBe([['delta' => [], 'finish_reason' => 'stop']])
         ->and(array_unique(array_column($chunks, 'id')))->toHaveCount(1)
         ->and($chunks[0]['id'])->toMatch('/^chatcmpl-[A-Za-z0-9]{29}$/')
         ->and(array_unique(array_column($chunks, 'model')))->toBe(['team-brain'])

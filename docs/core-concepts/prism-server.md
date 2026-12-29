@@ -222,13 +222,22 @@ PrismServer::renderErrorsUsing(function (Throwable $e) {
 
 Whatever your renderer returns is sent as it is, so do not put exception messages in it unless your callers may see them. If the renderer throws, Prism uses the default response and reports both exceptions.
 
-A streaming failure happens after the `200` status has been sent, so the renderer is not used. The failure is reported through your exception handler, and the stream ends with one fixed error event followed by `data: [DONE]`. That is also how it ends when the provider reports an error after the reply has begun; any text already sent is then incomplete. The stream carries no `finish_reason`:
+A streaming failure happens after the `200` status has been sent, so the renderer is not used. The failure is reported through your exception handler, and the stream ends with one fixed error event followed by `data: [DONE]`. That is also how it ends when the provider reports an error after the reply has begun; any text already sent is then incomplete. So does a stream whose provider never says that the reply ended. No `finish_reason` is sent:
 
 ```text
 data: {"error":{"message":"The server could not complete the request.","type":"server_error","code":null}}
 ```
 
 A stream closing without its expected terminator is not successful completion.
+
+Every other stream ends with one last chunk before `data: [DONE]`. Its `delta` is empty and its `finish_reason` says why the reply ended, in the same words as without streaming:
+
+```text
+data: {"id":"chatcmpl-4fT9qLm2Xc8RvB0nW6yKz1dHs3JaP","object":"chat.completion.chunk","created":1763400000,"model":"my-custom-model","choices":[{"delta":{},"finish_reason":"length"}]}
+```
+
+> [!WARNING]
+> `stop` does not prove that the caller got the whole reply. When the connection to the provider drops in the middle of a reply, only Anthropic, Azure, Qwen and Vertex report it as an error. With other providers the stream can still end with `stop`.
 
 ## Adding Middleware
 
