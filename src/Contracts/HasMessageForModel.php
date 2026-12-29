@@ -19,5 +19,9 @@ use Throwable;
  * error can hold keys, addresses and personal data, and the model may repeat
  * them. Give the other exception as the previous one if you want to keep it.
  * Prism never reads that one.
+ *
+ * Text that a remote tool returned as its result may be used if the package
+ * framed it as outside text and limited its size; the message of a caught
+ * exception never.
  */
 interface HasMessageForModel extends Throwable {}
