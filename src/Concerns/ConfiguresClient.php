@@ -17,7 +17,7 @@ trait ConfiguresClient
     /**
      * @param  array<string, mixed>  $options
      */
-    public function withClientOptions(array $options): self
+    public function withClientOptions(#[\SensitiveParameter] array $options): self
     {
         $this->clientOptions = $options;
 

@@ -333,7 +333,7 @@ class PrismManager
      *
      * @throws InvalidArgumentException
      */
-    protected function optionalString(array $config, string $field, string $provider): ?string
+    protected function optionalString(#[SensitiveParameter] array $config, string $field, string $provider): ?string
     {
         $value = $config[$field] ?? null;
 
@@ -373,7 +373,7 @@ class PrismManager
      *
      * @throws PrismUrlRefused
      */
-    protected function assertPerCallUrlAllowed(array $configured, array $overrides): void
+    protected function assertPerCallUrlAllowed(#[SensitiveParameter] array $configured, #[SensitiveParameter] array $overrides): void
     {
         $url = $overrides['url'] ?? null;
 
@@ -404,7 +404,7 @@ class PrismManager
      * @param  array<string, mixed>  $overrides
      * @return array<string, mixed>
      */
-    protected function mergeConfig(array $configured, array $overrides): array
+    protected function mergeConfig(#[SensitiveParameter] array $configured, #[SensitiveParameter] array $overrides): array
     {
         $config = array_merge($configured, $overrides);
 
@@ -442,13 +442,13 @@ class PrismManager
      * @param  array<string, mixed>  $configured
      * @param  array<string, mixed>  $overrides
      */
-    protected function changesEndpoint(array $configured, array $overrides): bool
+    protected function changesEndpoint(#[SensitiveParameter] array $configured, #[SensitiveParameter] array $overrides): bool
     {
         return array_key_exists('url', $overrides)
             && ! $this->sameEndpoint($configured['url'] ?? null, $overrides['url']);
     }
 
-    protected function sameEndpoint(mixed $configured, mixed $override): bool
+    protected function sameEndpoint(#[SensitiveParameter] mixed $configured, #[SensitiveParameter] mixed $override): bool
     {
         if (! is_string($configured) || ! is_string($override)) {
             return false;
@@ -498,7 +498,7 @@ class PrismManager
     /**
      * @param  array<string, string>  $config
      */
-    protected function createOpenaiProvider(array $config): OpenAI
+    protected function createOpenaiProvider(#[SensitiveParameter] array $config): OpenAI
     {
         return new OpenAI(
             apiKey: $config['api_key'] ?? '',
@@ -512,7 +512,7 @@ class PrismManager
     /**
      * @param  array<string, string>  $config
      */
-    protected function createOllamaProvider(array $config): Ollama
+    protected function createOllamaProvider(#[SensitiveParameter] array $config): Ollama
     {
         return new Ollama(
             apiKey: $config['api_key'] ?? '',
@@ -523,7 +523,7 @@ class PrismManager
     /**
      * @param  array<string, string>  $config
      */
-    protected function createMistralProvider(array $config): Mistral
+    protected function createMistralProvider(#[SensitiveParameter] array $config): Mistral
     {
         return new Mistral(
             apiKey: $config['api_key'],
@@ -534,7 +534,7 @@ class PrismManager
     /**
      * @param  array<string, string>  $config
      */
-    protected function createAnthropicProvider(array $config): Anthropic
+    protected function createAnthropicProvider(#[SensitiveParameter] array $config): Anthropic
     {
         return new Anthropic(
             apiKey: $config['api_key'],
@@ -547,7 +547,7 @@ class PrismManager
     /**
      * @param  array<string, string>  $config
      */
-    protected function createDeepseekProvider(array $config): DeepSeek
+    protected function createDeepseekProvider(#[SensitiveParameter] array $config): DeepSeek
     {
         return new DeepSeek(
             apiKey: $config['api_key'] ?? '',
@@ -558,7 +558,7 @@ class PrismManager
     /**
      * @param  array<string, string>  $config
      */
-    protected function createVoyageaiProvider(array $config): VoyageAI
+    protected function createVoyageaiProvider(#[SensitiveParameter] array $config): VoyageAI
     {
         return new VoyageAI(
             apiKey: $config['api_key'] ?? '',
@@ -569,7 +569,7 @@ class PrismManager
     /**
      * @param  array<string, string|null>  $config
      */
-    protected function createPerplexityProvider(array $config): Perplexity
+    protected function createPerplexityProvider(#[SensitiveParameter] array $config): Perplexity
     {
         return new Perplexity(apiKey: $config['api_key'] ?? '', url: $config['url'] ?? '');
     }
@@ -577,7 +577,7 @@ class PrismManager
     /**
      * @param  array<string, mixed>  $config
      */
-    protected function callCustomCreator(string $provider, array $config): Provider
+    protected function callCustomCreator(string $provider, #[SensitiveParameter] array $config): Provider
     {
         return $this->customCreators[$provider]($this->app, $config);
     }
@@ -593,7 +593,7 @@ class PrismManager
     /**
      * @param  array<string, string>  $config
      */
-    protected function createGroqProvider(array $config): Groq
+    protected function createGroqProvider(#[SensitiveParameter] array $config): Groq
     {
         return new Groq(
             apiKey: $config['api_key'],
@@ -604,7 +604,7 @@ class PrismManager
     /**
      * @param  array<string, string>  $config
      */
-    protected function createXaiProvider(array $config): XAI
+    protected function createXaiProvider(#[SensitiveParameter] array $config): XAI
     {
         return new XAI(
             apiKey: $config['api_key'],
@@ -615,7 +615,7 @@ class PrismManager
     /**
      * @param  array<string, string>  $config
      */
-    protected function createGeminiProvider(array $config): Gemini
+    protected function createGeminiProvider(#[SensitiveParameter] array $config): Gemini
     {
         return new Gemini(
             apiKey: $config['api_key'],
@@ -626,7 +626,7 @@ class PrismManager
     /**
      * @param  array<string, mixed>  $config
      */
-    protected function createOpenrouterProvider(array $config): OpenRouter
+    protected function createOpenrouterProvider(#[SensitiveParameter] array $config): OpenRouter
     {
         $siteConfig = $config['site'] ?? null;
         $site = is_array($siteConfig) ? $siteConfig : [];
@@ -642,7 +642,7 @@ class PrismManager
     /**
      * @param  array<string, mixed>  $config
      */
-    protected function createRequestyProvider(array $config): Requesty
+    protected function createRequestyProvider(#[SensitiveParameter] array $config): Requesty
     {
         $siteConfig = $config['site'] ?? null;
         $site = is_array($siteConfig) ? $siteConfig : [];
@@ -658,7 +658,7 @@ class PrismManager
     /**
      * @param  array<string, string>  $config
      */
-    protected function createAzureProvider(array $config): Azure
+    protected function createAzureProvider(#[SensitiveParameter] array $config): Azure
     {
         return new Azure(
             url: $config['url'] ?? '',
@@ -671,7 +671,7 @@ class PrismManager
     /**
      * @param  array<string, string>  $config
      */
-    protected function createElevenlabsProvider(array $config): ElevenLabs
+    protected function createElevenlabsProvider(#[SensitiveParameter] array $config): ElevenLabs
     {
         return new ElevenLabs(
             apiKey: $config['api_key'] ?? '',
@@ -682,7 +682,7 @@ class PrismManager
     /**
      * @param  array<string, mixed>  $config
      */
-    protected function createReplicateProvider(array $config): Replicate
+    protected function createReplicateProvider(#[SensitiveParameter] array $config): Replicate
     {
         return new Replicate(
             apiKey: $config['api_key'] ?? '',
@@ -697,7 +697,7 @@ class PrismManager
     /**
      * @param  array<string, string>  $config
      */
-    protected function createQwenProvider(array $config): Qwen
+    protected function createQwenProvider(#[SensitiveParameter] array $config): Qwen
     {
         return new Qwen(
             apiKey: $config['api_key'] ?? '',
@@ -708,7 +708,7 @@ class PrismManager
     /**
      * @param  array<string, string>  $config
      */
-    protected function createVertexProvider(array $config): Vertex
+    protected function createVertexProvider(#[SensitiveParameter] array $config): Vertex
     {
         return new Vertex(
             projectId: $config['project_id'] ?? '',
@@ -721,7 +721,7 @@ class PrismManager
     /**
      * @param  array<string, string>  $config
      */
-    protected function createZProvider(array $config): Z
+    protected function createZProvider(#[SensitiveParameter] array $config): Z
     {
         return new Z(
             apiKey: $config['api_key'],

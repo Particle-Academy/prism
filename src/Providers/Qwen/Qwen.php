@@ -150,7 +150,7 @@ class Qwen extends Provider
      * @param  array<mixed>  $retry
      * @param  array<string, string>  $headers
      */
-    protected function client(array $options = [], array $retry = [], array $headers = []): PendingRequest
+    protected function client(#[\SensitiveParameter] array $options = [], array $retry = [], #[\SensitiveParameter] array $headers = []): PendingRequest
     {
         return $this->baseClient()
             ->when((bool) $this->apiKey, fn ($client) => $client->withToken(ProviderKey::clean($this->apiKey)))

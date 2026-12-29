@@ -188,7 +188,7 @@ class PrismFake extends Provider
     /**
      * @param  array<string, mixed>  $config
      */
-    public function setProviderConfig(array $config): void
+    public function setProviderConfig(#[\SensitiveParameter] array $config): void
     {
         $this->providerConfig = $config;
     }
@@ -216,7 +216,7 @@ class PrismFake extends Provider
     /**
      * @param  array<string, mixed>  $providerConfig
      */
-    public function assertProviderConfig(array $providerConfig): void
+    public function assertProviderConfig(#[\SensitiveParameter] array $providerConfig): void
     {
         PHPUnit::assertEqualsCanonicalizing(
             $providerConfig,

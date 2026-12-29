@@ -166,7 +166,7 @@ class Vertex extends Provider
      * @param  array<string, mixed>  $options
      * @param  array<mixed>  $retry
      */
-    protected function client(array $options = [], array $retry = []): PendingRequest
+    protected function client(#[\SensitiveParameter] array $options = [], array $retry = []): PendingRequest
     {
         [$client, $this->clientMintedCredential] = $this->clientWithMintedCredential($options, $retry);
 
@@ -183,7 +183,7 @@ class Vertex extends Provider
      * @param  array<mixed>  $retry
      * @return array{0: PendingRequest, 1: array{header: string, identity: string}|null}
      */
-    protected function clientAndMintedCredential(array $options = [], array $retry = []): array
+    protected function clientAndMintedCredential(#[\SensitiveParameter] array $options = [], array $retry = []): array
     {
         $this->clientMintedCredential = null;
 
@@ -206,7 +206,7 @@ class Vertex extends Provider
      * @param  array<mixed>  $retry
      * @return array{0: PendingRequest, 1: array{header: string, identity: string}|null}
      */
-    protected function clientWithMintedCredential(array $options = [], array $retry = []): array
+    protected function clientWithMintedCredential(#[\SensitiveParameter] array $options = [], array $retry = []): array
     {
         $accessToken = $this->resolveAccessToken();
         // The identity stands for the credential only when the token sent is
@@ -240,7 +240,7 @@ class Vertex extends Provider
      *
      * @param  array<string, mixed>|null  $credentials
      */
-    protected function mintedCredentialIdentity(?array $credentials): ?string
+    protected function mintedCredentialIdentity(#[\SensitiveParameter] ?array $credentials): ?string
     {
         if ($credentials === null) {
             return null;
@@ -289,7 +289,7 @@ class Vertex extends Provider
     /**
      * @param  array<string, mixed>  $credentials
      */
-    protected function recordMint(array $credentials, #[\SensitiveParameter] string $token): void
+    protected function recordMint(#[\SensitiveParameter] array $credentials, #[\SensitiveParameter] string $token): void
     {
         $this->mintedIdentity = $this->mintedCredentialIdentity($credentials);
         $this->mintedTokenDigest = hash('sha256', $token);
@@ -341,7 +341,7 @@ class Vertex extends Provider
     /**
      * @param  array<string, mixed>  $credentials
      */
-    protected function generateJwtToken(array $credentials): string
+    protected function generateJwtToken(#[\SensitiveParameter] array $credentials): string
     {
         $header = [
             'alg' => 'RS256',
@@ -419,7 +419,7 @@ class Vertex extends Provider
     /**
      * @param  array<string, mixed>  $credentials
      */
-    protected function refreshAccessToken(array $credentials): string
+    protected function refreshAccessToken(#[\SensitiveParameter] array $credentials): string
     {
         $response = $this->baseClient()
             ->asForm()

@@ -24,7 +24,7 @@ class Request implements PrismRequest
         protected string $model,
         protected string $providerKey,
         protected array $inputs,
-        protected array $clientOptions,
+        #[\SensitiveParameter] protected array $clientOptions,
         protected array $clientRetry,
         array $providerOptions = [],
     ) {

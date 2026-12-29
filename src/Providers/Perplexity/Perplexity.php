@@ -104,7 +104,7 @@ class Perplexity extends Provider
      * @param  array<string, mixed>  $options
      * @param  array<int, mixed>  $retry
      */
-    protected function client(array $options = [], array $retry = [], ?string $baseUrl = null): PendingRequest
+    protected function client(#[SensitiveParameter] array $options = [], array $retry = [], ?string $baseUrl = null): PendingRequest
     {
         $url = $baseUrl ?? $this->url;
 
@@ -126,7 +126,7 @@ class Perplexity extends Provider
      *
      * @param  array<string, mixed>  $options
      */
-    protected function shouldSendIntegrationHeader(string $url, array $options): bool
+    protected function shouldSendIntegrationHeader(string $url, #[SensitiveParameter] array $options): bool
     {
         if (strtolower((string) parse_url($url, PHP_URL_HOST)) !== 'api.perplexity.ai') {
             return false;
