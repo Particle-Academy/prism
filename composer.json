@@ -63,7 +63,10 @@
     },
     "conflict": {
         "guzzlehttp/guzzle": "<7.19.1 || >=8.0 <8.8.1",
-        "particle-academy/prism-harness": "<0.26.12"
+        "particle-academy/prism-browser": "<0.5.0",
+        "particle-academy/prism-harness": "<0.26.12",
+        "particle-academy/prism-human-plus": "<0.7.0",
+        "particle-academy/prism-mcp": "<0.4.0"
     },
     "autoload-dev": {
         "psr-4": {
