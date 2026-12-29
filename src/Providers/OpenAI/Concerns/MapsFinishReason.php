@@ -47,6 +47,18 @@ trait MapsFinishReason
     }
 
     /**
+     * Prism can only answer function calls. Any other call is left to the
+     * application, so there is no result to send back.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    protected function hasToolCallsToAnswer(array $data, FinishReason $finishReason): bool
+    {
+        return $finishReason === FinishReason::ToolCalls
+            && OutputItems::hasFunctionCall(data_get($data, 'output') ?? []);
+    }
+
+    /**
      * The response ran out of output tokens (as opposed to stopping for another
      * incomplete reason such as max_messages, which returns a Length response).
      *

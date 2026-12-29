@@ -71,7 +71,7 @@ class Text
             ));
         }
 
-        return $finishReason === FinishReason::ToolCalls
+        return $this->hasToolCallsToAnswer($data, $finishReason)
             ? $this->handleToolCalls($data, $request, $response)
             : $this->handleStop($data, $request, $response);
     }

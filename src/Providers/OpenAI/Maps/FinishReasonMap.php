@@ -17,8 +17,13 @@ class FinishReasonMap
             'completed' => match ($type) {
                 'function_call' => FinishReason::ToolCalls,
                 'message' => FinishReason::Stop,
-                // OpenAI has already run its own tools, so there is nothing left to call
-                default => str_ends_with((string) $type, '_call') ? FinishReason::Stop : FinishReason::Unknown,
+                // OpenAI runs these tools itself, so there is nothing left to call
+                'web_search_call',
+                'file_search_call',
+                'code_interpreter_call',
+                'image_generation_call',
+                'mcp_call' => FinishReason::Stop,
+                default => str_ends_with((string) $type, '_call') ? FinishReason::ToolCalls : FinishReason::Unknown,
             },
             default => FinishReason::Unknown,
         };

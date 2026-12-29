@@ -87,7 +87,7 @@ class Structured
             ));
         }
 
-        return $finishReason === FinishReason::ToolCalls
+        return $this->hasToolCallsToAnswer($data, $finishReason)
             ? $this->handleToolCalls($data, $request, $response)
             : $this->handleFinalStop($data, $request, $response);
     }
@@ -131,7 +131,7 @@ class Structured
     protected function addStep(array $data, Request $request, ClientResponse $clientResponse, array $toolResults = []): void
     {
         $finishReason = $this->mapFinishReason($data);
-        $isStructuredStep = $finishReason !== FinishReason::ToolCalls;
+        $isStructuredStep = ! $this->hasToolCallsToAnswer($data, $finishReason);
 
         /** @var array<array-key, mixed> $output */
         $output = data_get($data, 'output', []);
