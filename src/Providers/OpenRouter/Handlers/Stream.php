@@ -31,6 +31,7 @@ use Prism\Prism\Streaming\Events\ThinkingCompleteEvent;
 use Prism\Prism\Streaming\Events\ThinkingEvent;
 use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
+use Prism\Prism\Streaming\StreamedToolCalls;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -320,25 +321,21 @@ class Stream
         $deltaToolCalls = data_get($data, 'choices.0.delta.tool_calls', []);
 
         foreach ($deltaToolCalls as $deltaToolCall) {
-            $index = $deltaToolCall['index'];
-
-            // A later delta can repeat the id and the name as empty strings.
-            if (! empty($deltaToolCall['id'])) {
-                $toolCalls[$index]['id'] = $deltaToolCall['id'];
-            }
+            $key = StreamedToolCalls::locate($toolCalls, $deltaToolCall['index'], $deltaToolCall['id'] ?? null);
 
             if (isset($deltaToolCall['type'])) {
-                $toolCalls[$index]['type'] = $deltaToolCall['type'];
+                $toolCalls[$key]['type'] = $deltaToolCall['type'];
             }
 
             if (isset($deltaToolCall['function'])) {
+                // A later delta can repeat the name as an empty string.
                 if (! empty($deltaToolCall['function']['name'])) {
-                    $toolCalls[$index]['function']['name'] = $deltaToolCall['function']['name'];
+                    $toolCalls[$key]['function']['name'] = $deltaToolCall['function']['name'];
                 }
 
                 if (isset($deltaToolCall['function']['arguments'])) {
-                    $toolCalls[$index]['function']['arguments'] =
-                        ($toolCalls[$index]['function']['arguments'] ?? '').
+                    $toolCalls[$key]['function']['arguments'] =
+                        ($toolCalls[$key]['function']['arguments'] ?? '').
                         $deltaToolCall['function']['arguments'];
                 }
             }
@@ -518,7 +515,7 @@ class Stream
                 }
 
                 return new ToolCall(
-                    data_get($toolCall, 'id') ?? EventID::generate('call'),
+                    data_get($toolCall, 'id'),
                     data_get($toolCall, 'function.name'),
                     $arguments,
                 );

@@ -33,6 +33,7 @@ use Prism\Prism\Streaming\Events\ThinkingCompleteEvent;
 use Prism\Prism\Streaming\Events\ThinkingEvent;
 use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
+use Prism\Prism\Streaming\StreamedToolCalls;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -299,17 +300,20 @@ class Stream
                 // its own chunk, or in pieces, and Mistral sends its index with each.
                 $index = data_get($part, 'index') ?? $position;
 
-                // Mistral only accepts ids of 9 letters and digits.
-                $toolCalls[$index]['id'] ??= data_get($part, 'id') ?: Str::random(9);
+                // Mistral uses the string "null" for a missing id, and its older models only accept
+                // ids of 9 letters and digits.
+                // https://github.com/mistralai/mistral-common/blob/9db9a26128ca9956cede7d59a5d5d37ae4fea330/src/mistral_common/protocol/instruct/validator.py
+                $id = data_get($part, 'id');
+                $key = StreamedToolCalls::locate($toolCalls, $index, $id === 'null' ? null : $id, fn (): string => Str::random(9));
 
                 if ($name = data_get($part, 'function.name')) {
-                    $toolCalls[$index]['name'] = $name;
+                    $toolCalls[$key]['name'] = $name;
                 }
 
                 $arguments = data_get($part, 'function.arguments') ?? '';
 
-                $toolCalls[$index]['arguments'] = is_string($arguments)
-                    ? ($toolCalls[$index]['arguments'] ?? '').$arguments
+                $toolCalls[$key]['arguments'] = is_string($arguments)
+                    ? ($toolCalls[$key]['arguments'] ?? '').$arguments
                     : $arguments;
             }
         }
