@@ -27,6 +27,7 @@ use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Support\BoundedSink;
 use Prism\Prism\Support\HostResolver;
 use Prism\Prism\Support\PublicUrl;
+use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use RuntimeException;
 use Throwable;
@@ -753,7 +754,7 @@ class Media implements Arrayable
             ];
             $idle = $this->idleLimitSeconds();
             $client = $this->guardedClient();
-            $this->requireAddressOfVersion($addresses, $client->getOptions()['force_ip_resolve'] ?? null);
+            $this->requireAddressOfVersion($addresses, $client->getOptions());
             $configured = $client->getOptions()['timeout'] ?? null;
             $clientTimeout = is_numeric($configured) && (float) $configured > 0 ? (float) $configured : null;
 
@@ -767,7 +768,19 @@ class Media implements Arrayable
 
             $options['timeout'] = self::totalTimeout($remaining, $clientTimeout);
 
-            $options['curl'] = $this->curlOptions($idle) + [constant('CURLOPT_RESOLVE') => PublicUrl::curlResolve($url, $addresses)];
+            $curl = $this->curlOptions($idle);
+
+            if ($curl !== []) {
+                $options['curl'] = $curl;
+            }
+
+            // Set here and not with the options: those are merged entry by
+            // entry, so the end of a longer list of the application would stay.
+            $resolve = [constant('CURLOPT_RESOLVE') => PublicUrl::curlResolve($url, $addresses)];
+            $client->withMiddleware(static fn (callable $handler): callable => static fn (RequestInterface $request, #[\SensitiveParameter] array $options) => $handler(
+                $request,
+                ['curl' => $resolve + (is_array($options['curl'] ?? null) ? $options['curl'] : [])] + $options
+            ));
 
             try {
                 /** @var Response $response */
@@ -814,17 +827,31 @@ class Media implements Arrayable
 
     /**
      * Refuse when no checked address has the IP version the application asks
-     * for: curl would then drop them all and look the name up again.
+     * for: curl would then drop them all and look the name up again. The curl
+     * option wins over `force_ip_resolve`, as it does in Guzzle 7. Guzzle 8
+     * refuses it, before anything is sent.
      *
      * @param  array<int, string>  $addresses
+     * @param  array<array-key, mixed>  $options  the options of the HTTP client
      *
      * @throws PrismUrlRefused
      *
      * @internal Final, so no subclass can weaken the guarded fetch.
      */
-    final protected function requireAddressOfVersion(array $addresses, mixed $version): void
+    final protected function requireAddressOfVersion(array $addresses, #[\SensitiveParameter] array $options): void
     {
-        if (! is_string($version)) {
+        $curl = is_array($options['curl'] ?? null) ? $options['curl'] : [];
+        $version = $options['force_ip_resolve'] ?? null;
+
+        if (array_key_exists(constant('CURLOPT_IPRESOLVE'), $curl)) {
+            $version = match ((int) $curl[constant('CURLOPT_IPRESOLVE')]) {
+                constant('CURL_IPRESOLVE_V4') => 'v4',
+                constant('CURL_IPRESOLVE_V6') => 'v6',
+                default => null,
+            };
+        }
+
+        if (! in_array($version, ['v4', 'v6'], true)) {
             return;
         }
 
