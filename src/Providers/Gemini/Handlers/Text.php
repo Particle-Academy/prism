@@ -18,6 +18,7 @@ use Prism\Prism\Providers\Gemini\Maps\MessageMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolCallMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolConfigMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolMap;
+use Prism\Prism\Providers\Gemini\Support\LostToolCall;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\Text\ResponseBuilder;
@@ -57,6 +58,8 @@ class Text
         $isToolCall = $this->hasToolCalls($data);
 
         $finishReason = FinishReasonMap::fromResponse($data, $isToolCall);
+
+        LostToolCall::refuse('Gemini', $data, $finishReason, $isToolCall);
 
         return match ($finishReason) {
             FinishReason::ToolCalls => $this->handleToolCalls($data, $request),

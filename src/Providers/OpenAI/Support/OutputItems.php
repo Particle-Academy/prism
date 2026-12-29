@@ -153,7 +153,8 @@ class OutputItems
     /**
      * A response that leaves its status out gives its calls only when a
      * completed call is the last item. Otherwise they are not left out without
-     * a sign, unless the model declined or stopped at the token limit.
+     * a sign, unless the model declined or stopped at the token limit. The same
+     * holds for the calls of a response that was steered to another request.
      *
      * @param  array<string, mixed>  $response
      *
@@ -161,11 +162,27 @@ class OutputItems
      */
     public static function refuseLostCalls(array $response, FinishReason $finishReason): void
     {
+        $hasToolCalls = is_array($response['output'] ?? null) && self::hasFunctionCall($response['output']);
+
+        if (self::steeredAwayFromCalls($response, $hasToolCalls)) {
+            throw new PrismException('OpenAI: the response was steered to another request before its calls could run, so none of them ran.');
+        }
+
         $says = ($response['status'] ?? null) !== null || in_array($finishReason, [FinishReason::ToolCalls, FinishReason::Refusal], true) || self::namesTokenLimit($response);
 
-        if (! $says && is_array($response['output'] ?? null) && self::hasFunctionCall($response['output'])) {
+        if (! $says && $hasToolCalls) {
             throw new PrismException('OpenAI: the response leaves its status out and does not end with a completed function call, so none of its calls ran.');
         }
+    }
+
+    /**
+     * Whether a response ended for a newer request before its calls could run.
+     *
+     * @param  array<string, mixed>  $response
+     */
+    public static function steeredAwayFromCalls(array $response, bool $hasToolCalls): bool
+    {
+        return $hasToolCalls && ($response['status'] ?? null) === 'incomplete' && data_get($response, 'incomplete_details.reason') === 'steered';
     }
 
     /**

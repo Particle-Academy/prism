@@ -506,8 +506,15 @@ class Stream
             $this->state->addUsage($stepUsage);
         }
 
-        if (OutputItems::isUnfinished($response['status'] ?? null) && ($this->state->functionCalls()->inOrder() !== [] || OutputItems::hasFunctionCall(is_array($response['output'] ?? null) ? $response['output'] : []))) {
+        $hasToolCalls = $this->state->functionCalls()->inOrder() !== [] || OutputItems::hasFunctionCall(is_array($response['output'] ?? null) ? $response['output'] : []);
+
+        if (OutputItems::isUnfinished($response['status'] ?? null) && $hasToolCalls) {
             throw PrismStreamDecodeException::unfinishedToolCall('OpenAI')->withStreamFailureUsage($this->streamFailureUsage());
+        }
+
+        if (OutputItems::steeredAwayFromCalls($response, $hasToolCalls)) {
+            throw (new PrismStreamDecodeException('OpenAI', reason: 'the response was steered to another request before its calls could run, so none of them ran'))
+                ->withStreamFailureUsage($this->streamFailureUsage());
         }
 
         $completed = data_get($data, 'type') === 'response.completed' && ($response['status'] ?? 'completed') === 'completed';

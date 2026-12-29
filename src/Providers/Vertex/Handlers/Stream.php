@@ -19,6 +19,7 @@ use Prism\Prism\Providers\Gemini\Maps\FinishReasonMap;
 use Prism\Prism\Providers\Gemini\Maps\MessageMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolMap;
+use Prism\Prism\Providers\Gemini\Support\LostToolCall;
 use Prism\Prism\Providers\Vertex\Concerns\CachesStablePrefix;
 use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Streaming\Events\ErrorEvent;
@@ -95,6 +96,7 @@ class Stream
         }
 
         $stepFinishReason = null;
+        $reasonText = null;
         $failed = false;
         $thinkingOpen = false;
 
@@ -151,6 +153,7 @@ class Stream
 
             if (is_string($reason = data_get($data, 'candidates.0.finishReason')) && $reason !== '') {
                 $stepFinishReason = $this->mapFinishReason($data);
+                $reasonText = $reason;
             }
 
             if ($this->hasToolCalls($data)) {
@@ -261,6 +264,14 @@ class Stream
                     'grounding_metadata' => $this->extractGroundingMetadata($data),
                 ]);
             }
+        }
+
+        $lost = $failed || ! $stepFinishReason instanceof FinishReason
+            ? null
+            : LostToolCall::text($reasonText, $stepFinishReason, $this->state->hasToolCalls());
+
+        if ($lost !== null) {
+            throw (new PrismStreamDecodeException('Vertex', reason: $lost))->withStreamFailureUsage($this->streamFailureUsage());
         }
 
         // Only a reply the server finished is acted on.

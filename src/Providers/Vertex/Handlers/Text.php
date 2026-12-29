@@ -16,6 +16,7 @@ use Prism\Prism\Providers\Gemini\Maps\MessageMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolCallMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolMap;
+use Prism\Prism\Providers\Gemini\Support\LostToolCall;
 use Prism\Prism\Providers\Vertex\Concerns\CachesStablePrefix;
 use Prism\Prism\Providers\Vertex\Concerns\ValidatesResponse;
 use Prism\Prism\Text\Request;
@@ -65,6 +66,8 @@ class Text
             data_get($data, 'candidates.0.finishReason'),
             $isToolCall
         );
+
+        LostToolCall::refuse('Vertex', $data, $finishReason, $isToolCall);
 
         return match ($finishReason) {
             FinishReason::ToolCalls => $this->handleToolCalls($data, $request),

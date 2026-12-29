@@ -477,7 +477,7 @@ A stream ends with exactly one `StreamEndEvent`, whose `finishReason` reflects h
 
 `additionalContent` on the `StreamEndEvent` includes the response `status` and any `incomplete_details`. Prism only runs your tools when the turn finished with `ToolCalls`. Tool calls from a refused, truncated or failed turn are never executed. Their `ToolCallEvent`s are still emitted, but the `StepFinishEvent` reports the step's `finishReason` and its `output_items` leave them out, so the `AssistantMessage` `StreamedMessages::fromEvents()` builds for that step has no tool calls to replay.
 
-A streamed response fails with a `PrismStreamDecodeException`, and none of its tools run, when its final response contradicts the calls that were streamed, or leaves out its `status` and does not end with a finished call.
+A streamed response fails with a `PrismStreamDecodeException`, and none of its tools run, when its final response contradicts the calls that were streamed, or leaves out its `status` and does not end with a finished call. The same happens when the response holds a call but was steered to another request.
 
 ### Streaming Reasoning Models
 

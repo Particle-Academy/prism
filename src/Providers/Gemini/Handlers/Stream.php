@@ -21,6 +21,7 @@ use Prism\Prism\Providers\Gemini\Maps\FinishReasonMap;
 use Prism\Prism\Providers\Gemini\Maps\MessageMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolConfigMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolMap;
+use Prism\Prism\Providers\Gemini\Support\LostToolCall;
 use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
@@ -96,6 +97,7 @@ class Stream
         }
 
         $stepFinishReason = null;
+        $reasonText = null;
         $this->stepUsage = null;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
@@ -148,6 +150,8 @@ class Stream
 
                 continue;
             }
+
+            $reasonText = data_get($data, 'candidates.0.finishReason') ?? $reasonText;
 
             // Process tool calls, after any text or thinking that shares their chunk
             if ($this->hasToolCalls($data)) {
@@ -217,6 +221,12 @@ class Stream
             yield from $this->handleToolCalls($request, $depth);
 
             return;
+        }
+
+        $lost = LostToolCall::text($reasonText, $stepFinishReason ?? FinishReason::Unknown, $this->state->hasToolCalls());
+
+        if ($lost !== null) {
+            throw (new PrismStreamDecodeException('Gemini', reason: $lost))->withStreamFailureUsage($this->streamFailureUsage());
         }
 
         $this->state->withFinishReason($stepFinishReason ?? FinishReason::Stop);
