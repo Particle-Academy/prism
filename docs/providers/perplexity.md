@@ -190,7 +190,7 @@ This integration does not send `Image` attachments. Use a provider that supports
 ## Considerations
 ### Message Order
 
-Use `withSystemPrompt()` for Agent API instructions. User and assistant messages retain their order in `input`; a single user message is sent as a string. Tool-result messages have no client-tool continuation on this provider and are not sent.
+Use `withSystemPrompt()` for Agent API instructions. User and assistant messages retain their order in `input`; a single user message is sent as a string. A conversation that holds tool calls or tool results is refused (see [server tools and request options](#server-tools-and-request-options)).
 
 ### Additional fields
 Read provider-specific fields from `$response->additionalContent`. Available keys include `search_results`, `fetch_url_results`, `resolved_model`, `response_id`, `response_status`, `annotations`, `usage` and `reasoning`. Citation annotations are in `annotations`; there is no top-level `citations` key. Check whether a key is present before reading it.
