@@ -13,6 +13,7 @@ use Prism\Prism\Exceptions\PrismStoredContentRefused;
 use Prism\Prism\Exceptions\PrismUnresolvedToolResult;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
 use Prism\Prism\Providers\OpenAI\Support\ResponsesEvent;
+use Prism\Prism\Providers\OpenAI\Support\ResultsBeforeTheirCall;
 use Prism\Prism\Support\CallsWithoutCallId;
 use Prism\Prism\Support\MessageFields;
 use Prism\Prism\Support\ReplayGuards;
@@ -66,7 +67,10 @@ class MessageMap
 
         $this->refuseOutputsAnsweringNoCall($this->mappedMessages);
 
-        return $this->mappedMessages;
+        // A result before its call can answer one the stored response holds.
+        return $this->continuesStoredResponse
+            ? $this->mappedMessages
+            : ResultsBeforeTheirCall::leftOut($this->mappedMessages);
     }
 
     /**
