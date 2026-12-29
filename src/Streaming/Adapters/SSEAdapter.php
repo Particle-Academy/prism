@@ -10,6 +10,7 @@ use Prism\Prism\Streaming\Adapters\Concerns\AnswersFailures;
 use Prism\Prism\Streaming\Adapters\Concerns\HandlesClientDisconnects;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StreamEvent;
+use Prism\Prism\Support\FailureReport;
 use Prism\Prism\Text\PendingRequest;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
@@ -42,7 +43,7 @@ class SSEAdapter
                 }
             } catch (Throwable $e) {
                 // The app gets the exception itself. The client gets a fixed text, never the exception's own.
-                report($e);
+                FailureReport::send($e);
 
                 $answer = $this->answerFailure($e, $collectedEvents);
 

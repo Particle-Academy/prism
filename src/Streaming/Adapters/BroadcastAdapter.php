@@ -47,6 +47,7 @@ use Prism\Prism\Streaming\Events\ToolApprovalRequestEvent;
 use Prism\Prism\Streaming\Events\ToolCallDeltaEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\Events\ToolResultEvent;
+use Prism\Prism\Support\FailureReport;
 use Prism\Prism\Text\PendingRequest;
 use Throwable;
 
@@ -104,7 +105,7 @@ class BroadcastAdapter
         try {
             $step();
         } catch (Throwable $second) {
-            report($second);
+            FailureReport::send($second);
         }
     }
 

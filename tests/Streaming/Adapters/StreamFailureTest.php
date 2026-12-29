@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Broadcasting\Channel;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
@@ -11,6 +12,7 @@ use Prism\Prism\Events\Broadcasting\TextDeltaBroadcast;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Streaming\Adapters\BroadcastAdapter;
+use Prism\Prism\Streaming\Adapters\DataProtocolAdapter;
 use Prism\Prism\Streaming\Adapters\SSEAdapter;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StreamEvent;
@@ -179,4 +181,63 @@ it('throws the first exception on when the error event and the callback fail too
     Exceptions::assertReported(LogicException::class);
     Exceptions::assertNotReported(StreamFailureOfTest::class);
     Exceptions::assertReportedCount(2);
+});
+
+/** The error handler of an app whose log is gone. */
+function streamFailureUnreported(int $times): void
+{
+    $handler = Mockery::mock(ExceptionHandler::class);
+    $handler->shouldReceive('report')->times($times)->andThrow(new RuntimeException('log is gone'));
+    app()->instance(ExceptionHandler::class, $handler);
+}
+
+it('ends an event stream with its error event and callback even when reporting fails', function (): void {
+    streamFailureUnreported(1);
+    $received = 0;
+    $body = streamFailureBody(streamFailureEvents(new StreamFailureOfTest), function () use (&$received): void {
+        $received++;
+    });
+
+    expect(array_column(streamFailureErrors($body), 'error_type'))->toBe(['stream_failed'])
+        ->and($body)->not->toContain('log is gone')
+        ->and($received)->toBe(1);
+});
+
+it('ends a data stream with its error and end mark even when reporting fails', function (): void {
+    streamFailureUnreported(1);
+    $received = 0;
+    $body = '';
+    ob_start(function (string $bytes) use (&$body): string {
+        $body .= $bytes;
+
+        return '';
+    });
+
+    try {
+        (new DataProtocolAdapter)(streamFailureEvents(new StreamFailureOfTest), Prism::text(), function () use (&$received): void {
+            $received++;
+        })->sendContent();
+    } finally {
+        ob_end_clean();
+    }
+
+    expect($body)->toContain('"errorText":"An error occurred while generating the response."')
+        ->and($body)->not->toContain('log is gone')
+        ->and($body)->toEndWith("data: [DONE]\n\n")
+        ->and($received)->toBe(1);
+});
+
+it('throws the first exception of a broadcast on even when reporting a second one fails', function (): void {
+    Event::fake([TextDeltaBroadcast::class, ErrorBroadcast::class]);
+    streamFailureUnreported(1);
+    $e = new StreamFailureOfTest('first');
+    $thrown = null;
+
+    try {
+        (new BroadcastAdapter(new Channel('c')))(streamFailureEvents($e), Prism::text(), fn () => throw new LogicException('second'));
+    } catch (Throwable $caught) {
+        $thrown = $caught;
+    }
+
+    expect($thrown)->toBe($e);
 });

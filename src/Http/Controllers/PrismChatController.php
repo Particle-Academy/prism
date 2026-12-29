@@ -11,6 +11,7 @@ use Prism\Prism\Facades\PrismServer;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StreamEndEvent;
 use Prism\Prism\Streaming\Events\TextDeltaEvent;
+use Prism\Prism\Support\FailureReport;
 use Prism\Prism\Text\PendingRequest;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\Tool;
@@ -130,7 +131,7 @@ class PrismChatController
             } catch (Throwable $e) {
                 // The status line is already sent, so a failure goes out as an OpenAI-style error event. It
                 // must not escape: the exception page would be written into the stream, provider body and all.
-                report($e);
+                FailureReport::send($e);
 
                 $this->sendEvent(['error' => [
                     'message' => 'The server could not complete the request.',
