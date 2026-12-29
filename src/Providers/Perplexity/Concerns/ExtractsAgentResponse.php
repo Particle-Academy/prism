@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\Perplexity\Concerns;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismRunException;
 use Prism\Prism\Providers\Perplexity\ResponseDiagnostics;
+use Prism\Prism\Support\FinishReasonText;
 
 /**
  * Reads the Agent API's typed output array.
@@ -171,7 +172,7 @@ trait ExtractsAgentResponse
         // and discard the rest of the run. The queued/in_progress list below
         // is the only protection: add new progress statuses there when found.
         return ($status !== null && ! in_array($status, ['queued', 'in_progress'], true))
-            || data_get($data, 'choices.0.finish_reason') !== null;
+            || FinishReasonText::of(data_get($data, 'choices.0.finish_reason')) !== null;
     }
 
     /**

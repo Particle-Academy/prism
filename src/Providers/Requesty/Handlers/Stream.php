@@ -34,6 +34,7 @@ use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Streaming\ToolCallId;
 use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\FinishReasonText;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -136,14 +137,14 @@ class Stream
                 continue;
             }
 
-            if (data_get($data, 'choices.0.finish_reason') !== null) {
+            if (FinishReasonText::of(data_get($data, 'choices.0.finish_reason')) !== null) {
                 $stepFinishReason = $this->mapFinishReason($data);
             }
 
             if ($this->hasToolCalls($data)) {
                 $toolCalls = $this->extractToolCalls($data, $toolCalls);
 
-                $finishReason = data_get($data, 'choices.0.finish_reason');
+                $finishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
                 if ($finishReason !== null && $this->mapFinishReason($data) === FinishReason::ToolCalls) {
                     if ($this->state->hasTextStarted() && $text !== '') {
                         $this->state->markTextCompleted();
@@ -174,7 +175,7 @@ class Stream
                 }
             }
 
-            $finishReasonValue = data_get($data, 'choices.0.finish_reason');
+            $finishReasonValue = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
             if ($finishReasonValue !== null && $this->mapFinishReason($data) === FinishReason::ToolCalls) {
                 if ($this->state->hasTextStarted() && $text !== '') {
                     $this->state->markTextCompleted();
@@ -254,7 +255,7 @@ class Stream
                 );
             }
 
-            $rawFinishReason = data_get($data, 'choices.0.finish_reason');
+            $rawFinishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
             if ($rawFinishReason !== null) {
                 $finishReason = $this->mapFinishReason($data);
 
@@ -423,7 +424,7 @@ class Stream
      */
     protected function extractFinishReason(array $data): FinishReason
     {
-        $finishReason = data_get($data, 'choices.0.finish_reason');
+        $finishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
 
         if ($finishReason === null) {
             return FinishReason::Unknown;

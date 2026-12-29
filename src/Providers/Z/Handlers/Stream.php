@@ -36,6 +36,7 @@ use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Streaming\ToolCallId;
 use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\FinishReasonText;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -169,7 +170,7 @@ class Stream
                 $toolCalls = $this->extractToolCalls($data, $toolCalls);
             }
 
-            $rawFinishReason = data_get($data, 'choices.0.finish_reason');
+            $rawFinishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
 
             if ($rawFinishReason !== null) {
                 $finishReason = $this->mapFinishReason($data);

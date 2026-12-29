@@ -10,6 +10,7 @@ use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
 use Prism\Prism\Streaming\Events\StreamEndEvent;
 use Prism\Prism\Streaming\Events\TextCompleteEvent;
+use Prism\Prism\Streaming\Events\TextDeltaEvent;
 use Prism\Prism\Streaming\Events\TextStartEvent;
 use Prism\Prism\Streaming\Events\ToolApprovalRequestEvent;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
@@ -27,7 +28,7 @@ const STREAM_ENDS_ERRORS = [
     'qwen' => 'InternalError', 'requesty' => 'server_error', 'vertex' => 'UNAVAILABLE', 'xai' => 'server_error', 'z' => 'server_error',
 ];
 
-/** One part of a streamed reply: `text`, `call`, `error`, `rate limit`, `429`, `finish after a call` or `after a text`, or the `end mark` without a finish reason. */
+/** One part of a streamed reply: `text`, `call`, `error`, `rate limit`, `429`, `finish after a call` or `after a text`, an `empty finish` reason, or the `end mark` without a finish reason. */
 function streamEndsPart(string $provider, string $part): string
 {
     $sse = fn (array $data): string => (isset($data['type']) ? "event: {$data['type']}\n" : '').'data: '.json_encode($data)."\n\n";
@@ -44,6 +45,7 @@ function streamEndsPart(string $provider, string $part): string
                 : ['error' => ['type' => 'rate_limit_exceeded', 'message' => 'Slow down']]),
             'finish after a call' => $chunk([], 'tool_calls'),
             'finish after a text' => $chunk([], 'stop'),
+            'empty finish' => $chunk([], ''),
             'end mark' => "data: [DONE]\n\n",
         };
     }
@@ -72,6 +74,9 @@ function streamEndsPart(string $provider, string $part): string
             'rate limit' => $sse(['code' => 'rate_limit_exceeded', 'message' => 'Slow down', 'request_id' => 'r']),
             'finish after a call' => $chunk(['content' => ''], 'tool_calls'),
             'finish after a text' => $chunk(['content' => ''], 'stop'),
+            'empty finish' => $chunk(['content' => ''], ''),
+            // Qwen has none.
+            'end mark' => '',
         };
     }
 
@@ -85,6 +90,7 @@ function streamEndsPart(string $provider, string $part): string
             'rate limit' => json_encode(['error' => 'rate_limit_exceeded'])."\n",
             'finish after a call', 'finish after a text' => $line([], true),
             'end mark' => json_encode(['model' => 'm', 'message' => ['role' => 'assistant', 'content' => ''], 'done' => true])."\n",
+            'empty finish' => json_encode(['model' => 'm', 'message' => ['role' => 'assistant', 'content' => ''], 'done' => true, 'done_reason' => ''])."\n",
         };
     }
 
@@ -137,7 +143,7 @@ function streamEndsPart(string $provider, string $part): string
  *
  * @param  list<string>  $parts
  * @param  list<string>  $later
- * @return array{ran: int, asked: int, sent: int, errors: list<string>, last: string, step: ?string, end: ?string, thrown: ?string, open: int}
+ * @return array{ran: int, asked: int, sent: int, errors: list<string>, last: string, step: ?string, end: ?string, thrown: ?string, open: int, texts: int}
  */
 function streamEndsPlay(string $provider, array $parts, ?bool $approval = null, array $later = ['text', 'finish after a text']): array
 {
@@ -200,6 +206,7 @@ function streamEndsPlay(string $provider, array $parts, ?bool $approval = null, 
         'thrown' => $thrown,
         // The texts that were started and not completed.
         'open' => count($of(TextStartEvent::class)) - count($of(TextCompleteEvent::class)),
+        'texts' => count($of(TextDeltaEvent::class)),
     ];
 }
 
@@ -280,6 +287,23 @@ it('reports a call that stands before an end mark without a finish reason, and d
 it('ends a text before an end mark without a finish reason as a whole reply', function (string $provider): void {
     streamEndsExpect(streamEndsPlay($provider, ['text', 'end mark']), ['errors' => [], 'last' => 'StepFinishEvent, StreamEndEvent', 'end' => $provider === 'ollama' ? 'Unknown' : 'Stop', 'thrown' => null, 'open' => 0]);
 })->with([...$marked, 'perplexity']);
+
+// An empty finish reason says nothing: it is read as if the chunk gave none.
+it('reports a call that stands before an empty finish reason, and does not run it', function (string $provider, array $end, bool $approval): void {
+    streamEndsExpect(streamEndsPlay($provider, ['text', 'call', 'empty finish', ...$end], $approval), [...streamEndsFailed($provider, 'incomplete_stream'), 'open' => 0]);
+})->with([...array_diff(STREAM_ENDS_CHUNKS, ['perplexity']), 'qwen', 'ollama'])->with(['the stream ends' => [[]], 'an end mark follows' => [['end mark']]])->with($approvals);
+
+it('reports a text that breaks off after an empty finish reason', function (string $provider): void {
+    streamEndsExpect(streamEndsPlay($provider, ['text', 'empty finish']), [...streamEndsFailed($provider, 'incomplete_stream'), 'open' => 0]);
+})->with([...STREAM_ENDS_CHUNKS, 'qwen']);
+
+it('ends a text with an empty finish reason and an end mark as a whole reply', function (string $provider): void {
+    streamEndsExpect(streamEndsPlay($provider, ['text', 'empty finish', 'end mark']), ['errors' => [], 'last' => 'StepFinishEvent, StreamEndEvent', 'end' => 'Stop', 'thrown' => null, 'open' => 0]);
+})->with(array_values(array_diff(STREAM_ENDS_CHUNKS, ['azure'])));
+
+it('keeps the text that comes after an empty finish reason', function (string $provider): void {
+    streamEndsExpect(streamEndsPlay($provider, ['text', 'empty finish', 'text', 'finish after a text']), ['errors' => [], 'end' => 'Stop', 'thrown' => null, 'open' => 0, 'texts' => 2]);
+})->with([...STREAM_ENDS_CHUNKS, 'qwen']);
 
 it('does not take the end of one step for the end of the next', function (string $provider): void {
     streamEndsExpect(

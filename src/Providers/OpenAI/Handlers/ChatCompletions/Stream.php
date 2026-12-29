@@ -36,6 +36,7 @@ use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Streaming\ToolCallId;
 use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\FinishReasonText;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\MessagePartWithCitations;
@@ -141,7 +142,7 @@ class Stream
                 continue;
             }
 
-            if (data_get($data, 'choices.0.finish_reason') !== null) {
+            if (FinishReasonText::of(data_get($data, 'choices.0.finish_reason')) !== null) {
                 $stepFinishReason = $this->mapFinishReason($data);
             }
 
@@ -152,7 +153,7 @@ class Stream
 
             // Earlier deltas remain provisional. Refuse before completing text
             // or executing tools, while retaining all refusal fragments.
-            if ($refusal !== '' && data_get($data, 'choices.0.finish_reason') !== null) {
+            if ($refusal !== '' && FinishReasonText::of(data_get($data, 'choices.0.finish_reason')) !== null) {
                 throw (new PrismRefusalException($refusal))->withStreamFailureUsage($this->streamFailureUsage());
             }
 
@@ -161,7 +162,7 @@ class Stream
 
                 // Some servers send the last fragment and the finish reason in
                 // one chunk; that chunk must still reach the finish handling.
-                if (data_get($data, 'choices.0.finish_reason') === null) {
+                if (FinishReasonText::of(data_get($data, 'choices.0.finish_reason')) === null) {
                     continue;
                 }
             }
@@ -219,7 +220,7 @@ class Stream
             }
 
             // Only emit completion events when we actually have a finish reason (not null)
-            $rawFinishReason = data_get($data, 'choices.0.finish_reason');
+            $rawFinishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
             if ($rawFinishReason !== null) {
                 $finishReason = $this->mapFinishReason($data);
 
@@ -454,7 +455,7 @@ class Stream
      */
     protected function mapFinishReason(array $data): FinishReason
     {
-        return ChatCompletionsFinishReasonMap::map(data_get($data, 'choices.0.finish_reason'));
+        return ChatCompletionsFinishReasonMap::map(FinishReasonText::of(data_get($data, 'choices.0.finish_reason')));
     }
 
     /**

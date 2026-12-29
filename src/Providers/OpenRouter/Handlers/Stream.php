@@ -36,6 +36,7 @@ use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\ToolCallId;
 use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\FinishReasonText;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -193,7 +194,7 @@ class Stream
                 $toolCalls = $this->extractToolCalls($data, $toolCalls);
             }
 
-            if (data_get($data, 'choices.0.finish_reason') !== null) {
+            if (FinishReasonText::of(data_get($data, 'choices.0.finish_reason')) !== null) {
                 $stepFinishReason = $this->mapFinishReason($data);
 
                 yield from $this->completeOpenBlocks();
@@ -452,7 +453,7 @@ class Stream
      */
     protected function extractFinishReason(array $data): FinishReason
     {
-        $finishReason = data_get($data, 'choices.0.finish_reason');
+        $finishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
 
         if ($finishReason === null) {
             return FinishReason::Unknown;

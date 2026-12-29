@@ -37,6 +37,7 @@ use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Streaming\ToolCallId;
 use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\FinishReasonText;
 use Prism\Prism\Support\MessageFields;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
@@ -139,10 +140,14 @@ class Stream
                 continue;
             }
 
-            $rawFinishReason = data_get($data, 'output.choices.0.finish_reason');
+            $rawFinishReason = FinishReasonText::of(data_get($data, 'output.choices.0.finish_reason'));
 
             // A chunk before the last says "null".
-            if (is_string($rawFinishReason) && ! in_array($rawFinishReason, ['', 'null'], true)) {
+            if ($rawFinishReason === 'null') {
+                $rawFinishReason = null;
+            }
+
+            if ($rawFinishReason !== null) {
                 $stepFinishReason = FinishReasonMap::map($rawFinishReason);
             }
 
@@ -233,7 +238,7 @@ class Stream
                 continue;
             }
 
-            if ($rawFinishReason !== null && $rawFinishReason !== 'null') {
+            if ($rawFinishReason !== null) {
                 $finishReason = FinishReasonMap::map($rawFinishReason);
 
                 if ($this->state->hasTextStarted() && $text !== '') {

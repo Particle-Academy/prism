@@ -37,6 +37,7 @@ use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Streaming\ToolCallId;
 use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\FinishReasonText;
 use Prism\Prism\Support\ProviderKey;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
@@ -279,7 +280,7 @@ class Stream
                 $refusal .= $refusalDelta;
             }
 
-            if (is_string($reason = data_get($data, 'choices.0.finish_reason')) && $reason !== '') {
+            if (FinishReasonText::of(data_get($data, 'choices.0.finish_reason')) !== null) {
                 if ($refusal !== '') {
                     fclose($stream);
 
@@ -292,7 +293,7 @@ class Stream
             if ($this->hasToolCalls($data)) {
                 $toolCalls = $this->extractToolCalls($data, $toolCalls);
 
-                $rawFinishReason = data_get($data, 'choices.0.finish_reason');
+                $rawFinishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
                 if ($rawFinishReason === 'tool_calls') {
                     if ($this->state->hasTextStarted() && $text !== '') {
                         yield new TextCompleteEvent(
@@ -335,7 +336,7 @@ class Stream
                 continue;
             }
 
-            $rawFinishReason = data_get($data, 'choices.0.finish_reason');
+            $rawFinishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
             if ($rawFinishReason !== null) {
                 $finishReason = $this->mapFinishReason($data);
                 $this->state->withFinishReason($finishReason);
@@ -469,7 +470,7 @@ class Stream
                 $refusal .= $refusalDelta;
             }
 
-            if (is_string($reason = data_get($data, 'choices.0.finish_reason')) && $reason !== '') {
+            if (FinishReasonText::of(data_get($data, 'choices.0.finish_reason')) !== null) {
                 if ($refusal !== '') {
                     throw (new PrismRefusalException($refusal, 'Azure'))->withStreamFailureUsage($this->streamFailureUsage());
                 }
@@ -480,7 +481,7 @@ class Stream
             if ($this->hasToolCalls($data)) {
                 $toolCalls = $this->extractToolCalls($data, $toolCalls);
 
-                $rawFinishReason = data_get($data, 'choices.0.finish_reason');
+                $rawFinishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
                 if ($rawFinishReason === 'tool_calls') {
                     if ($this->state->hasTextStarted() && $text !== '') {
                         yield new TextCompleteEvent(
@@ -522,7 +523,7 @@ class Stream
                 continue;
             }
 
-            $rawFinishReason = data_get($data, 'choices.0.finish_reason');
+            $rawFinishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
             if ($rawFinishReason !== null) {
                 $finishReason = $this->mapFinishReason($data);
 
