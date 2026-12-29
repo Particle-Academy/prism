@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Prism\Prism\Structured;
 
 use Illuminate\Support\Collection;
-use Prism\Prism\Concerns\SumsCacheWrites;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismStructuredDecodingException;
 use Prism\Prism\ValueObjects\ProviderToolCall;
@@ -15,8 +14,6 @@ use Prism\Prism\ValueObjects\Usage;
 
 readonly class ResponseBuilder
 {
-    use SumsCacheWrites;
-
     /** @var Collection<int, Step> */
     public Collection $steps;
 
@@ -123,8 +120,6 @@ readonly class ResponseBuilder
 
     protected function calculateTotalUsage(): Usage
     {
-        $usages = $this->steps->map(fn (Step $step): Usage => $step->usage)->values()->all();
-
         return new Usage(
             promptTokens: $this
                 ->steps
@@ -141,8 +136,6 @@ readonly class ResponseBuilder
             thoughtTokens: $this->steps->contains(fn (Step $result): bool => $result->usage->thoughtTokens !== null)
                 ? $this->steps->sum(fn (Step $result): int => $result->usage->thoughtTokens ?? 0)
                 : null,
-            cacheWrite5mInputTokens: $this->sumCacheWrites($usages, fn (Usage $usage): ?int => $usage->cacheWrite5mInputTokens),
-            cacheWrite1hInputTokens: $this->sumCacheWrites($usages, fn (Usage $usage): ?int => $usage->cacheWrite1hInputTokens),
         );
     }
 }
