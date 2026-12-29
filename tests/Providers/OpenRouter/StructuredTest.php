@@ -239,3 +239,26 @@ it('normalizes cached input and reasoning in structured usage', function (): voi
         ->and($response->usage->completionTokens)->toBe(60)
         ->and($response->usage->thoughtTokens)->toBe(40);
 });
+
+it('returns structured output when tool_calls is null', function (): void {
+    Http::fake(['*' => Http::response([
+        'id' => 'chatcmpl-null-tool-calls',
+        'object' => 'chat.completion',
+        'model' => 'openai/gpt-4-turbo',
+        'choices' => [[
+            'index' => 0,
+            'message' => ['role' => 'assistant', 'content' => '{"weather":"75º"}', 'tool_calls' => null],
+            'finish_reason' => 'stop',
+        ]],
+        'usage' => ['prompt_tokens' => 9, 'completion_tokens' => 5, 'total_tokens' => 14],
+    ])])->preventStrayRequests();
+
+    $response = Prism::structured()
+        ->withSchema(new ObjectSchema('output', 'the output object', [new StringSchema('weather', 'The weather forecast')], ['weather']))
+        ->using(Provider::OpenRouter, 'openai/gpt-4-turbo')
+        ->withPrompt('What is the weather?')
+        ->asStructured();
+
+    expect($response->structured)->toBe(['weather' => '75º'])
+        ->and($response->toolCalls)->toBe([]);
+});

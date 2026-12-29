@@ -221,3 +221,26 @@ it('does not let a provider option override model or messages', function (): voi
         return true;
     });
 });
+
+it('returns the text when tool_calls is null', function (): void {
+    Http::fake(['*' => Http::response([
+        'id' => 'chatcmpl-null-tool-calls',
+        'object' => 'chat.completion',
+        'model' => 'deepseek-chat',
+        'choices' => [[
+            'index' => 0,
+            'message' => ['role' => 'assistant', 'content' => 'Hello!', 'tool_calls' => null],
+            'finish_reason' => 'stop',
+        ]],
+        'usage' => ['prompt_tokens' => 9, 'completion_tokens' => 5, 'total_tokens' => 14],
+    ])])->preventStrayRequests();
+
+    $response = Prism::text()
+        ->using(Provider::DeepSeek, 'deepseek-chat')
+        ->withPrompt('Hi')
+        ->asText();
+
+    expect($response->text)->toBe('Hello!')
+        ->and($response->finishReason)->toBe(FinishReason::Stop)
+        ->and($response->steps[0]->toolCalls)->toBe([]);
+});
