@@ -26,3 +26,10 @@ it('sends nobody to an address this project does not run', function (string $pat
     'docs/core-concepts',
     'docs/providers',
 ]);
+
+it('names this package in the skill it ships', function (): void {
+    expect((string) file_get_contents(dirname(__DIR__, 2).'/resources/boost/skills/developing-with-prism/SKILL.md'))
+        ->toContain('composer require particle-academy/prism')
+        ->not->toContain('composer require prism-php/prism')
+        ->not->toContain('vendor/prism-php/prism');
+});
