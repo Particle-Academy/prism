@@ -17,6 +17,7 @@ use Prism\Prism\Providers\OpenRouter\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\OpenRouter\Concerns\MapsUsage;
 use Prism\Prism\Providers\OpenRouter\Concerns\ValidatesResponses;
 use Prism\Prism\Providers\OpenRouter\Maps\MessageMap;
+use Prism\Prism\Providers\OpenRouter\Maps\ToolCallMap;
 use Prism\Prism\Providers\OpenRouter\ValueObjects\OpenRouterStreamState;
 use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Streaming\Events\ErrorEvent;
@@ -540,7 +541,7 @@ class Stream
     {
         return collect($toolCalls)
             ->map(function ($toolCall): ToolCall {
-                $arguments = data_get($toolCall, 'function.arguments', '');
+                $arguments = ToolCallMap::decodedOnce(data_get($toolCall, 'function.arguments', ''));
 
                 if (is_string($arguments) && $arguments !== '') {
                     $arguments = ToolCall::fromStreamedArguments($arguments);
