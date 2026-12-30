@@ -37,11 +37,15 @@ class PrismChatController
 {
     public function __invoke(): Response
     {
-        request()->validate([
-            'stream' => 'sometimes|boolean',
-            'model' => 'string|required',
-            'messages' => 'sometimes|array',
-        ]);
+        try {
+            request()->validate([
+                'stream' => 'sometimes|boolean',
+                'model' => 'string|required',
+                'messages' => 'sometimes|array',
+            ]);
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
 
         try {
             /** @var array<array{role: string, content: string}> $messages */

@@ -19,15 +19,19 @@ class LaravelMcpTool extends Tool
 {
     public function __construct(private readonly \Laravel\Mcp\Server\Tool $tool)
     {
-        $this->as($tool->name())
-            ->for($tool->description());
+        try {
+            $this->as($tool->name())
+                ->for($tool->description());
 
-        $data = $tool->toArray();
-        $properties = $data['inputSchema']['properties'] ?? [];
-        $required = $data['inputSchema']['required'] ?? [];
+            $data = $tool->toArray();
+            $properties = $data['inputSchema']['properties'] ?? [];
+            $required = $data['inputSchema']['required'] ?? [];
 
-        foreach ($properties as $name => $property) {
-            $this->withParameter(new RawSchema($name, $property), in_array($name, $required, true));
+            foreach ($properties as $name => $property) {
+                $this->withParameter(new RawSchema($name, $property), in_array($name, $required, true));
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 
@@ -92,6 +96,10 @@ class LaravelMcpTool extends Tool
 
     public function eligibleForRegistration(): bool
     {
-        return $this->tool->eligibleForRegistration();
+        try {
+            return $this->tool->eligibleForRegistration();
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 }

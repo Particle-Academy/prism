@@ -90,7 +90,7 @@ class PrismManager
      *
      * @throws InvalidArgumentException
      */
-    public function resolve(ProviderEnum|string $name, #[SensitiveParameter] array $providerConfig = []): Provider
+    public function resolve(#[SensitiveParameter] ProviderEnum|string $name, #[SensitiveParameter] array $providerConfig = []): Provider
     {
         try {
             $name = $this->resolveName($name);
@@ -152,25 +152,29 @@ class PrismManager
      */
     public function extend(string $provider, Closure $callback, bool $replace = false): self
     {
-        if (! $this->isValidProviderName($provider)) {
-            throw new InvalidArgumentException(
-                'That is not a valid provider name: a provider name must start with an ASCII letter or digit, contain only ASCII letters, digits, ".", "_" and "-", and be at most 64 characters long.'
-            );
+        try {
+            if (! $this->isValidProviderName($provider)) {
+                throw new InvalidArgumentException(
+                    'That is not a valid provider name: a provider name must start with an ASCII letter or digit, contain only ASCII letters, digits, ".", "_" and "-", and be at most 64 characters long.'
+                );
+            }
+
+            if (! $replace && $this->isRegistered($provider)) {
+                throw new InvalidArgumentException(
+                    "Provider [{$provider}] is already registered. Pass replace: true to replace it."
+                );
+            }
+
+            $this->customCreators[$provider] = $callback;
+
+            if ($replace) {
+                $this->replaced[strtolower($provider)] = true;
+            }
+
+            return $this;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
-
-        if (! $replace && $this->isRegistered($provider)) {
-            throw new InvalidArgumentException(
-                "Provider [{$provider}] is already registered. Pass replace: true to replace it."
-            );
-        }
-
-        $this->customCreators[$provider] = $callback;
-
-        if ($replace) {
-            $this->replaced[strtolower($provider)] = true;
-        }
-
-        return $this;
     }
 
     protected function isRegistered(string $provider): bool

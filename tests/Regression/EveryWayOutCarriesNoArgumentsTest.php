@@ -18,18 +18,25 @@ use Prism\Prism\PrismManager;
 use Prism\Prism\PrismServer;
 use Prism\Prism\Providers\Provider;
 use Prism\Prism\Streaming\Adapters;
+use Prism\Prism\Streaming\StreamCollector;
+use Prism\Prism\Streaming\StreamedMessages;
 use Prism\Prism\Structured;
 use Prism\Prism\Text;
 use Prism\Prism\Tool;
 use Prism\Prism\Tools\LaravelMcpTool;
 use Prism\Prism\ValueObjects\Media;
+use Prism\Prism\ValueObjects\Messages;
+use Prism\Prism\ValueObjects\ToolApprovalResponse;
+use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\ToolResult;
+use Tests\Fixtures\ErrorTrace\Attempt;
 use Tests\Fixtures\ErrorTrace\Seen;
 use Tests\Fixtures\ErrorTrace\WaysOut;
 
 // The rule of TraceArguments, tried: an error has no arguments in Prism's part of
 // its stack trace, whoever threw it. Every public method of these classes stands
-// here: with the cases that try it, or as one that sends nothing and runs no code
-// of the app. A method that is in neither list fails the test.
+// here: with the cases that try it, or as one that only keeps or reads a value. A
+// method that is in neither list fails the test.
 
 /** The methods an error can leave, and what the names of their cases begin with. */
 const WAYS_OUT = [
@@ -37,17 +44,29 @@ const WAYS_OUT = [
         'generate' => 'text generate', 'asText' => 'text asText', 'asStream' => 'text asStream', 'toRequest' => 'text toRequest',
         'toolResultPairing' => 'text toolResultPairing', 'asDataStreamResponse' => 'asDataStreamResponse',
         'asEventStreamResponse' => 'asEventStreamResponse', 'asBroadcast' => 'asBroadcast',
+        'withPrompt' => 'withPrompt', 'withSystemPrompt' => 'withSystemPrompt', 'withSystemPrompts' => 'withSystemPrompts',
+        'withTools' => 'withTools', 'withToolChoice' => 'withToolChoice',
     ],
     Structured\PendingRequest::class => [
         'generate' => 'structured generate', 'asStructured' => 'structured asStructured', 'toRequest' => 'structured toRequest',
         'toolResultPairing' => 'structured toolResultPairing',
+        'withPrompt' => 'withPrompt', 'withSystemPrompt' => 'withSystemPrompt', 'withSystemPrompts' => 'withSystemPrompts',
+        'withTools' => 'withTools', 'withToolChoice' => 'withToolChoice',
     ],
-    Embeddings\PendingRequest::class => ['generate' => 'embeddings generate', 'asEmbeddings' => 'embeddings asEmbeddings'],
-    Images\PendingRequest::class => ['generate' => 'images generate'],
+    Embeddings\PendingRequest::class => [
+        'generate' => 'embeddings generate', 'asEmbeddings' => 'embeddings asEmbeddings', 'fromArray' => 'fromArray', 'fromFile' => 'fromFile',
+        'fromImages' => 'fromImages', 'fromAudios' => 'fromAudios', 'fromVideos' => 'fromVideos', 'fromDocuments' => 'fromDocuments',
+        'fromContent' => 'fromContent', 'fromContents' => 'fromContents',
+    ],
+    Images\PendingRequest::class => [
+        'generate' => 'images generate', 'toRequest' => 'toRequest of images',
+        'withPrompt' => 'withPrompt', 'withSystemPrompt' => 'withSystemPrompt', 'withSystemPrompts' => 'withSystemPrompts',
+    ],
     Audio\PendingRequest::class => [
         'asAudio' => 'audio asAudio', 'asText' => 'audio asText', 'asTextProviderId' => 'audio asTextProviderId', 'asTextAsync' => 'audio asTextAsync',
+        'toTextToSpeechRequest' => 'toTextToSpeechRequest', 'toSpeechToTextRequest' => 'toSpeechToTextRequest',
     ],
-    Moderation\PendingRequest::class => ['asModeration' => 'moderation asModeration'],
+    Moderation\PendingRequest::class => ['asModeration' => 'moderation asModeration', 'withInput' => 'withInput'],
     Fim\PendingRequest::class => ['asText' => 'fim asText', 'generate' => 'fim generate'],
     Files\PendingRequest::class => [
         'upload' => 'files upload', 'list' => 'files list', 'getMetadata' => 'files getMetadata', 'delete' => 'files delete', 'download' => 'files download',
@@ -59,85 +78,129 @@ const WAYS_OUT = [
     Adapters\DataProtocolAdapter::class => ['__invoke' => 'asDataStreamResponse'],
     Adapters\SSEAdapter::class => ['__invoke' => 'asEventStreamResponse'],
     PrismChatController::class => ['__invoke' => 'server'],
-    PrismManager::class => ['resolve' => 'resolve'],
+    PrismManager::class => ['resolve' => 'resolve', 'extend' => 'extend'],
     Facades\Prism::class => ['provider' => 'provider'],
-    Tool::class => ['handle' => 'handle', 'needsApproval' => 'needsApproval'],
-    LaravelMcpTool::class => ['__invoke' => '__invoke'],
-    Media\Media::class => ['fetchUrlContent' => 'fetchUrlContent', 'fetchPublicUrlContent' => 'fetchPublicUrlContent'],
+    Facades\Tool::class => ['__callStatic' => '__callStatic'],
+    Tool::class => [
+        'handle' => 'handle', 'needsApproval' => 'needsApproval', 'as' => 'as', 'assertNamed' => 'assertNamed', 'make' => 'make', 'withParameter' => 'withParameter',
+        'parametersAsArray' => 'parametersAsArray', 'parametersAsObject' => 'parametersAsObject', 'parametersAsSchema' => 'parametersAsSchema',
+        'providerOptions' => 'providerOptions of a tool',
+    ],
+    LaravelMcpTool::class => ['__construct' => '__construct', '__invoke' => '__invoke', 'eligibleForRegistration' => 'eligibleForRegistration'],
+    Media\Media::class => [
+        'fetchUrlContent' => 'fetchUrlContent', 'fetchPublicUrlContent' => 'fetchPublicUrlContent', 'fromPath' => 'fromPath', 'fromLocalPath' => 'fromLocalPath',
+        'fromStoragePath' => 'fromStoragePath', 'rawContent' => 'rawContent', 'base64' => 'base64', 'withoutBytes' => 'withoutBytes', 'mimeType' => 'mimeType',
+        'resource' => 'resource', 'toArray' => 'toArray', 'providerOptions' => 'providerOptions of media',
+    ],
+    Media\Document::class => [
+        'fromPath' => 'fromPath of a document', 'fromLocalPath' => 'fromLocalPath of a document', 'fromStoragePath' => 'fromStoragePath of a document',
+        'toArray' => 'toArray of a document',
+    ],
+    StreamCollector::class => ['collect' => 'collect'],
+    StreamedMessages::class => ['fromEvents' => 'fromEvents'],
+    Text\Response::class => ['toArray' => 'toArray of a response'],
+    Text\Step::class => ['toArray' => 'toArray of a step'],
+    Structured\Response::class => ['toArray' => 'toArray of a structured response'],
+    Structured\Step::class => ['toArray' => 'toArray of a structured step'],
+    Moderation\Response::class => ['isFlagged' => 'isFlagged', 'firstFlagged' => 'firstFlagged', 'flagged' => 'flagged'],
+    Messages\UserMessage::class => ['toArray' => 'toArray of a user message', 'providerOptions' => 'providerOptions of a message'],
+    Messages\AssistantMessage::class => ['toArray' => 'toArray of an assistant message', 'providerOptions' => 'providerOptions of a message'],
+    Messages\SystemMessage::class => ['providerOptions' => 'providerOptions of a message'],
+    Messages\ToolResultMessage::class => ['toArray' => 'toArray of a message with results', 'providerOptions' => 'providerOptions of a message'],
+    ToolResult::class => ['toArray' => 'toArray of a result'],
+    ToolCall::class => [
+        'arguments' => 'arguments', 'hasArguments' => 'hasArguments', 'argumentsAsObject' => 'argumentsAsObject', 'argumentsAsJson' => 'argumentsAsJson',
+        'argumentsFailure' => 'argumentsFailure', 'storableArguments' => 'storableArguments', 'hasMalformedArguments' => 'hasMalformedArguments',
+        'argumentsForResult' => 'argumentsForResult', 'withoutMalformedArguments' => 'withoutMalformedArguments',
+        'replayableArgumentsText' => 'replayableArgumentsText', 'toArray' => 'toArray of a call',
+    ],
 ];
 
-/** Every request has these two, from a trait. */
-const WAYS_OUT_OF_EVERY_REQUEST = ['using' => 'using', 'usingProviderConfig' => 'usingProviderConfig', 'whenProvider' => 'whenProvider'];
+/** Every request has these, from a trait. */
+const WAYS_OUT_OF_EVERY_REQUEST = [
+    'using' => 'using', 'usingProviderConfig' => 'usingProviderConfig', 'whenProvider' => 'whenProvider', 'providerOptions' => 'providerOptions',
+];
 
 /** What a provider has for the app itself. The rest of its methods are called by the requests above. */
 const WAYS_OUT_OF_A_PROVIDER = ['listModels' => 'listModels', 'projectPayload' => 'projectPayload', 'cache' => 'cache', 'ocr' => 'ocr'];
 
-/** Methods that send nothing and run no code of the app: they keep a setting, build a value or read one. */
+/** Methods that only keep or read a value: they throw no error of their own and call nothing of the app. What is left are errors PHP itself raises. */
 const NO_WAY_OUT = [
     Text\PendingRequest::class => [
         'withStepAdmission', 'withClientOptions', 'withClientRetry', 'withMaxSteps', 'withMaxTokens', 'usingTemperature', 'usingTopP', 'usingTopK',
-        'withToolChoice', 'withMessages', 'withThread', 'withPrompt', 'withSystemPrompt', 'withSystemPrompts', 'withProviderOptions', 'providerOptions',
-        'withProviderTools', 'withReasoning', 'reasoningEnabled', 'withTelemetryMetadata', 'withTools', 'tools', 'withoutToolErrorHandling',
+        'withMessages', 'withThread', 'withProviderOptions',
+        'withProviderTools', 'withReasoning', 'reasoningEnabled', 'withTelemetryMetadata', 'tools', 'withoutToolErrorHandling',
     ],
     Structured\PendingRequest::class => [
         'withStepAdmission', 'withClientOptions', 'withClientRetry', 'withMaxSteps', 'withMaxTokens', 'usingTemperature', 'usingTopP', 'usingTopK',
-        'usingStructuredMode', 'withToolChoice', 'withMessages', 'withThread', 'withPrompt', 'withSystemPrompt', 'withSystemPrompts', 'withProviderOptions',
-        'providerOptions', 'withProviderTools', 'withReasoning', 'reasoningEnabled', 'withSchema', 'withTelemetryMetadata', 'withTools', 'tools', 'withoutToolErrorHandling',
+        'usingStructuredMode', 'withMessages', 'withThread', 'withProviderOptions',
+        'withProviderTools', 'withReasoning', 'reasoningEnabled', 'withSchema', 'withTelemetryMetadata', 'tools', 'withoutToolErrorHandling',
     ],
     Embeddings\PendingRequest::class => [
-        'fromInput', 'fromArray', 'fromFile', 'fromImage', 'fromImages', 'fromAudio', 'fromAudios', 'fromVideo', 'fromVideos', 'fromDocument', 'fromDocuments',
-        'fromContent', 'fromContents', 'withClientOptions', 'withClientRetry', 'withProviderOptions', 'providerOptions', 'withTelemetryMetadata',
+        'fromInput', 'fromImage', 'fromAudio', 'fromVideo', 'fromDocument',
+        'withClientOptions', 'withClientRetry', 'withProviderOptions', 'withTelemetryMetadata',
     ],
     Images\PendingRequest::class => [
-        'toRequest', 'withClientOptions', 'withClientRetry', 'withMaxTokens', 'usingTemperature', 'usingTopP', 'usingTopK', 'withPrompt', 'withSystemPrompt',
-        'withSystemPrompts', 'withProviderOptions', 'providerOptions', 'withTelemetryMetadata',
+        'withClientOptions', 'withClientRetry', 'withMaxTokens', 'usingTemperature', 'usingTopP', 'usingTopK',
+        'withProviderOptions', 'withTelemetryMetadata',
     ],
     Audio\PendingRequest::class => [
-        'withInput', 'withVoice', 'toTextToSpeechRequest', 'toSpeechToTextRequest', 'withClientOptions', 'withClientRetry', 'withMaxTokens', 'usingTemperature',
-        'usingTopP', 'usingTopK', 'withProviderOptions', 'providerOptions',
+        'withInput', 'withVoice', 'withClientOptions', 'withClientRetry', 'withMaxTokens', 'usingTemperature',
+        'usingTopP', 'usingTopK', 'withProviderOptions',
     ],
-    Moderation\PendingRequest::class => ['withInput', 'withClientOptions', 'withClientRetry', 'withProviderOptions', 'providerOptions'],
+    Moderation\PendingRequest::class => ['withClientOptions', 'withClientRetry', 'withProviderOptions'],
     Fim\PendingRequest::class => [
         'withPrompt', 'withSuffix', 'withMaxTokens', 'withTemperature', 'withTopP', 'withStop', 'toRequest', 'withClientOptions', 'withClientRetry',
-        'usingTemperature', 'usingTopP', 'usingTopK', 'withProviderOptions', 'providerOptions',
+        'usingTemperature', 'usingTopP', 'usingTopK', 'withProviderOptions',
     ],
     Files\PendingRequest::class => [
         'toUploadRequest', 'toListRequest', 'toGetMetadataRequest', 'toDeleteRequest', 'toDownloadRequest', 'withClientOptions', 'withClientRetry',
-        'withProviderOptions', 'providerOptions',
+        'withProviderOptions',
     ],
     Batch\PendingRequest::class => [
         'toCreateRequest', 'toRetrieveRequest', 'toListRequest', 'toGetResultsRequest', 'toCancelRequest', 'withClientOptions', 'withClientRetry',
-        'withProviderOptions', 'providerOptions',
+        'withProviderOptions',
     ],
     PrismModelController::class => ['__invoke'],
-    PrismManager::class => ['extend'],
     PrismServer::class => ['renderErrorsUsing', 'errorRenderer', 'register', 'prisms'],
     Prism::class => [
         'classifyToolResultsUsing', 'handleToolErrorsUsing', 'text', 'structured', 'embeddings', 'image', 'audio', 'moderation', 'files', 'batch', 'fim',
     ],
     Facades\Prism::class => ['fake'],
     Tool::class => [
-        'as', 'for', 'using', 'clientExecuted', 'isClientExecuted', 'withholdOtherCalls', 'withholdsOtherCalls', 'requiresApproval', 'hasApprovalConfigured',
-        'namesParameter', 'make', 'failed', 'withoutErrorHandling', 'withErrorHandling', 'concurrent', 'isConcurrent', 'withParameter', 'withStringParameter',
+        'for', 'using', 'clientExecuted', 'isClientExecuted', 'withholdOtherCalls', 'withholdsOtherCalls', 'requiresApproval', 'hasApprovalConfigured',
+        'namesParameter', 'failed', 'withoutErrorHandling', 'withErrorHandling', 'concurrent', 'isConcurrent', 'withStringParameter',
         'withNumberParameter', 'withBooleanParameter', 'withArrayParameter', 'withObjectParameter', 'withEnumParameter', 'requiredParameters', 'parameters',
-        'parametersAsArray', 'parametersAsObject', 'parametersAsSchema', 'name', 'assertNamed', 'description', 'hasParameters', 'failedHandler',
-        'copyWithProviderOptions', 'withProviderOptions', 'providerOptions',
+        'name', 'description', 'hasParameters', 'failedHandler',
+        'copyWithProviderOptions', 'withProviderOptions',
     ],
-    LaravelMcpTool::class => ['eligibleForRegistration'],
     Media\Media::class => [
-        'fromFileId', 'fromPath', 'fromLocalPath', 'fromStoragePath', 'fromUrl', 'fromRawContent', 'fromBase64', 'as', 'filename', 'isFileId', 'isFile', 'isUrl',
-        'hasBase64', 'hasMimeType', 'hasRawContent', 'hasUrl', 'fileId', 'localPath', 'storagePath', 'url', 'rawContent', 'base64', 'withoutBytes', 'mimeType',
-        'resource', 'toArray', 'useTestSeams', 'copyWithProviderOptions', 'withProviderOptions', 'providerOptions',
+        'fromFileId', 'fromUrl', 'fromRawContent', 'fromBase64', 'as', 'filename', 'isFileId', 'isFile', 'isUrl',
+        'hasBase64', 'hasMimeType', 'hasRawContent', 'hasUrl', 'fileId', 'localPath', 'storagePath', 'url',
+        'useTestSeams', 'copyWithProviderOptions', 'withProviderOptions',
     ],
     Media\Document::class => [
-        'fromFileId', 'fromPath', 'fromLocalPath', 'fromStoragePath', 'fromUrl', 'fromRawContent', 'fromBase64', 'fromText', 'fromChunks', 'isChunks',
-        'setDocumentTitle', 'documentTitle', 'chunks', 'toArray',
+        'fromFileId', 'fromUrl', 'fromRawContent', 'fromBase64', 'fromText', 'fromChunks', 'isChunks',
+        'setDocumentTitle', 'documentTitle', 'chunks',
     ],
+    ToolCall::class => ['appendArgumentFragment', 'fromStreamedArguments'],
+    ToolApprovalResponse::class => ['reasonForModel', 'toArray'],
+    Moderation\Response::class => ['toArray'],
+    Images\Response::class => ['firstImage', 'hasImages', 'imageCount', 'toArray'],
+    Messages\UserMessage::class => ['text', 'images', 'media', 'documents', 'audios', 'videos', 'copyWithProviderOptions', 'withProviderOptions', 'withCacheHint', 'cacheStability', 'cacheTtl'],
+    Messages\AssistantMessage::class => ['withToolCalls', 'copyWithProviderOptions', 'withProviderOptions', 'withCacheHint', 'cacheStability', 'cacheTtl'],
+    Messages\SystemMessage::class => ['toArray', 'copyWithProviderOptions', 'withProviderOptions', 'withCacheHint', 'cacheStability', 'cacheTtl'],
+    Messages\ToolResultMessage::class => ['findByApprovalId', 'copyWithProviderOptions', 'withProviderOptions', 'withCacheHint', 'cacheStability', 'cacheTtl'],
+    ToolResult::class => ['hasArtifacts'],
+    Embeddings\Response::class => ['toArray'],
+    Fim\Response::class => ['toArray'],
+    Audio\AudioResponse::class => ['toArray'],
+    Audio\TextResponse::class => ['toArray'],
 ];
 
 const NO_WAY_OUT_OF_EVERY_REQUEST = ['provider', 'model', 'providerKey'];
 
-/** The methods of a provider that the requests above call, and its own that send nothing. */
+/** The methods of a provider that the requests above call, and its own that only read a value. */
 const CALLED_BY_THE_REQUESTS = [
     'text', 'structured', 'embeddings', 'images', 'moderation', 'textToSpeech', 'speechToText', 'speechToTextProviderId', 'speechToTextAsync', 'fim', 'stream',
     'batch', 'retrieveBatch', 'listBatches', 'getBatchResults', 'cancelBatch', 'uploadFile', 'listFiles', 'getFileMetadata', 'deleteFile', 'downloadFile',
@@ -145,13 +208,13 @@ const CALLED_BY_THE_REQUESTS = [
     'usesV1ForModel', 'resolveModelIdentifier',
 ];
 
-/** @return list<string> the public methods Prism's code gives a class, without its constructor */
+/** @return list<string> the public methods Prism's code gives a class, with its constructor when that has a body */
 function waysOutMethods(string $class): array
 {
     $source = dirname(__DIR__, 2).DIRECTORY_SEPARATOR.'src'.DIRECTORY_SEPARATOR;
     $methods = array_filter(
         (new ReflectionClass($class))->getMethods(ReflectionMethod::IS_PUBLIC),
-        static fn (ReflectionMethod $method): bool => $method->class === $class && ! $method->isConstructor() && str_starts_with((string) $method->getFileName(), $source),
+        static fn (ReflectionMethod $method): bool => $method->class === $class && (! $method->isConstructor() || $class === LaravelMcpTool::class) && str_starts_with((string) $method->getFileName(), $source),
     );
 
     return array_values(array_map(static fn (ReflectionMethod $method): string => $method->name, $methods));
@@ -191,7 +254,21 @@ test('an error has no arguments of Prism', function (string $case): void {
         ->and($errors)->toBe($expected);
 })->with(fn (): array => array_keys(WaysOut::cases()));
 
-test('every public method is tried, or sends nothing and runs no code of the app', function (): void {
+test('a provider config that stands in the place of another value is not in the error', function (Closure $call): void {
+    $attempt = Attempt::of($call, []);
+
+    expect($attempt->error)->toBeInstanceOf(TypeError::class)
+        ->and($attempt->cameThroughPrism())->toBeTrue()
+        ->and($attempt->holdsValue())->toBeFalse();
+})->with([
+    'using without a model' => [static fn () => Facades\Prism::text()->using('openai', ['api_key' => Attempt::KEY])],
+    'using without a provider' => [static fn () => Facades\Prism::text()->using(['api_key' => Attempt::KEY], 'm')],
+    'provider without a name' => [static fn (): Provider => Facades\Prism::provider(['api_key' => Attempt::KEY])],
+    'resolve without a name' => [static fn () => app(PrismManager::class)->resolve(['api_key' => Attempt::KEY])],
+    'usingProviderConfig with the key alone' => [static fn () => Facades\Prism::text()->using('openai', 'm')->usingProviderConfig(Attempt::KEY)],
+]);
+
+test('every public method is tried, or only keeps or reads a value', function (): void {
     $requests = waysOutClasses('*/PendingRequest.php');
     $classes = array_unique([
         ...$requests,
@@ -200,7 +277,11 @@ test('every public method is tried, or sends nothing and runs no code of the app
         ...waysOutClasses('Tools/*.php'),
         ...waysOutClasses('Prism*.php'),
         ...array_filter(waysOutClasses('ValueObjects/Media/*.php'), static fn (string $class): bool => is_a($class, Media\Media::class, true)),
-        Tool::class, Facades\Prism::class,
+        ...waysOutClasses('*/*Response.php'),
+        ...waysOutClasses('*/Step.php'),
+        ...waysOutClasses('ValueObjects/Messages/*.php'),
+        ...waysOutClasses('Facades/*.php'),
+        Tool::class, ToolCall::class, ToolResult::class, StreamCollector::class, StreamedMessages::class,
     ]);
     $new = $gone = [];
 

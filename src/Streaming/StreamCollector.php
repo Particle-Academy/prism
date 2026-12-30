@@ -12,6 +12,7 @@ use Prism\Prism\Streaming\Events\ProviderToolEvent;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
 use Prism\Prism\Streaming\Events\StreamEndEvent;
 use Prism\Prism\Streaming\Events\StreamEvent;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Text\PendingRequest;
 use Prism\Prism\Text\Response;
 use Prism\Prism\Text\Step;
@@ -20,6 +21,7 @@ use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
 use Prism\Prism\ValueObjects\ProviderToolCall;
 use Prism\Prism\ValueObjects\Usage;
+use Throwable;
 
 /**
  * Passes a stream's events through untouched and, at its end, hands the
@@ -54,17 +56,21 @@ class StreamCollector
      */
     public function collect(): Generator
     {
-        /** @var StreamEvent[] $events */
-        $events = [];
+        try {
+            /** @var StreamEvent[] $events */
+            $events = [];
 
-        foreach ($this->stream as $event) {
-            yield $event;
+            foreach ($this->stream as $event) {
+                yield $event;
 
-            $events[] = $event;
+                $events[] = $event;
 
-            if ($event instanceof StreamEndEvent) {
-                $this->complete($events, $event);
+                if ($event instanceof StreamEndEvent) {
+                    $this->complete($events, $event);
+                }
             }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 

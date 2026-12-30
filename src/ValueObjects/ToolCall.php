@@ -9,7 +9,9 @@ use JsonException;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Support\Json;
 use Prism\Prism\Support\JsonMap;
+use Prism\Prism\Support\TraceArguments;
 use stdClass;
+use Throwable;
 use WeakMap;
 
 /**
@@ -69,20 +71,24 @@ class ToolCall implements Arrayable
      */
     public static function storableArguments(mixed $arguments): string|array
     {
-        if (is_string($arguments)) {
-            return $arguments;
-        }
+        try {
+            if (is_string($arguments)) {
+                return $arguments;
+            }
 
-        if (is_array($arguments)) {
-            /** @var array<string, mixed> $arguments */
-            return $arguments;
-        }
+            if (is_array($arguments)) {
+                /** @var array<string, mixed> $arguments */
+                return $arguments;
+            }
 
-        if ($arguments === null) {
-            return '';
-        }
+            if ($arguments === null) {
+                return '';
+            }
 
-        return json_encode([$arguments], JSON_PARTIAL_OUTPUT_ON_ERROR) ?: '[null]';
+            return json_encode([$arguments], JSON_PARTIAL_OUTPUT_ON_ERROR) ?: '[null]';
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     /**
@@ -167,39 +173,43 @@ class ToolCall implements Arrayable
      */
     public function argumentsFailure(): ?PrismException
     {
-        if (self::$usableCalls?->offsetExists($this) === true) {
-            return null;
-        }
-
         try {
-            // Runs first and keeps nothing, so that this and the decode below
-            // are never in memory together.
-            $verbatim = is_string($this->arguments) && $this->decodesToObjects($this->arguments);
+            if (self::$usableCalls?->offsetExists($this) === true) {
+                return null;
+            }
 
-            $decoded = is_string($this->arguments) ? $this->decodeArguments() : $this->arguments;
-        } catch (PrismException $failure) {
-            return $failure;
-        }
+            try {
+                // Runs first and keeps nothing, so that this and the decode below
+                // are never in memory together.
+                $verbatim = is_string($this->arguments) && $this->decodesToObjects($this->arguments);
 
-        if ($decoded === null) {
+                $decoded = is_string($this->arguments) ? $this->decodeArguments() : $this->arguments;
+            } catch (PrismException $failure) {
+                return TraceArguments::remove($failure);
+            }
+
+            if ($decoded === null) {
+                return null;
+            }
+
+            // An integer key would bind to a handler parameter by position.
+            if (! is_array($decoded) || array_filter(array_keys($decoded), is_int(...)) !== []) {
+                return TraceArguments::remove(PrismException::toolCallArgumentsNotAnObject($this->name));
+            }
+
+            if (! self::canBeSentBack($decoded)) {
+                return TraceArguments::remove(PrismException::malformedToolCallArguments($this->name, new JsonException('The value cannot be encoded.')));
+            }
+
+            /** @var WeakMap<self, array{verbatim: bool, hasValues: bool}> $usableCalls */
+            $usableCalls = self::$usableCalls ?? new WeakMap;
+            $usableCalls[$this] = ['verbatim' => $verbatim, 'hasValues' => $decoded !== []];
+            self::$usableCalls = $usableCalls;
+
             return null;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
-
-        // An integer key would bind to a handler parameter by position.
-        if (! is_array($decoded) || array_filter(array_keys($decoded), is_int(...)) !== []) {
-            return PrismException::toolCallArgumentsNotAnObject($this->name);
-        }
-
-        if (! self::canBeSentBack($decoded)) {
-            return PrismException::malformedToolCallArguments($this->name, new JsonException('The value cannot be encoded.'));
-        }
-
-        /** @var WeakMap<self, array{verbatim: bool, hasValues: bool}> $usableCalls */
-        $usableCalls = self::$usableCalls ?? new WeakMap;
-        $usableCalls[$this] = ['verbatim' => $verbatim, 'hasValues' => $decoded !== []];
-        self::$usableCalls = $usableCalls;
-
-        return null;
     }
 
     /**
@@ -289,7 +299,11 @@ class ToolCall implements Arrayable
      */
     public function argumentsAsJson(): string
     {
-        return json_encode($this->argumentsAsObject(), JSON_THROW_ON_ERROR);
+        try {
+            return json_encode($this->argumentsAsObject(), JSON_THROW_ON_ERROR);
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     /**

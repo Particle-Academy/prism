@@ -11,8 +11,10 @@ use Prism\Prism\Concerns\HasProviderOptions;
 use Prism\Prism\Contracts\DeclaresCacheStability;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Support\StoredEntries;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\ValueObjects\ToolApprovalResponse;
 use Prism\Prism\ValueObjects\ToolResult;
+use Throwable;
 
 /**
  * @implements Arrayable<string, mixed>
@@ -49,13 +51,17 @@ class ToolResultMessage implements Arrayable, DeclaresCacheStability, Message
     #[\Override]
     public function toArray(): array
     {
-        return [
-            'type' => 'tool_result',
-            'tool_results' => array_map(fn (ToolResult $toolResult): array => $toolResult->toArray(), $this->toolResults),
-            'tool_approval_responses' => array_replace($this->toolApprovalResponses, array_map(
-                fn (ToolApprovalResponse $response): array => $response->toArray(),
-                StoredEntries::of($this->toolApprovalResponses, ToolApprovalResponse::class),
-            )),
-        ];
+        try {
+            return [
+                'type' => 'tool_result',
+                'tool_results' => array_map(fn (ToolResult $toolResult): array => $toolResult->toArray(), $this->toolResults),
+                'tool_approval_responses' => array_replace($this->toolApprovalResponses, array_map(
+                    fn (ToolApprovalResponse $response): array => $response->toArray(),
+                    StoredEntries::of($this->toolApprovalResponses, ToolApprovalResponse::class),
+                )),
+            ];
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 }

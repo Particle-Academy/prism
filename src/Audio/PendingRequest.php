@@ -102,35 +102,43 @@ class PendingRequest
 
     public function toTextToSpeechRequest(): TextToSpeechRequest
     {
-        if (! is_string($this->input)) {
-            throw new InvalidArgumentException('Text-to-speech requires string input');
-        }
+        try {
+            if (! is_string($this->input)) {
+                throw new InvalidArgumentException('Text-to-speech requires string input');
+            }
 
-        return new TextToSpeechRequest(
-            model: $this->model,
-            providerKey: $this->providerKey(),
-            input: $this->input,
-            voice: $this->voice,
-            clientOptions: $this->clientOptions,
-            clientRetry: $this->clientRetry,
-            providerOptions: $this->providerOptions,
-        );
+            return new TextToSpeechRequest(
+                model: $this->model,
+                providerKey: $this->providerKey(),
+                input: $this->input,
+                voice: $this->voice,
+                clientOptions: $this->clientOptions,
+                clientRetry: $this->clientRetry,
+                providerOptions: $this->providerOptions,
+            );
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     public function toSpeechToTextRequest(): SpeechToTextRequest
     {
-        if (! ($this->input instanceof Audio)) {
-            throw new InvalidArgumentException('Speech-to-text requires Audio input');
-        }
+        try {
+            if (! ($this->input instanceof Audio)) {
+                throw new InvalidArgumentException('Speech-to-text requires Audio input');
+            }
 
-        return new SpeechToTextRequest(
-            model: $this->model,
-            providerKey: $this->providerKey(),
-            input: $this->input,
-            clientOptions: $this->clientOptions,
-            clientRetry: $this->clientRetry,
-            providerOptions: $this->providerOptions,
-        );
+            return new SpeechToTextRequest(
+                model: $this->model,
+                providerKey: $this->providerKey(),
+                input: $this->input,
+                clientOptions: $this->clientOptions,
+                clientRetry: $this->clientRetry,
+                providerOptions: $this->providerOptions,
+            );
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     protected function toSpeechToTextAsyncRequest(): SpeechToTextAsyncRequest

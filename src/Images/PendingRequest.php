@@ -56,18 +56,22 @@ class PendingRequest
 
     public function toRequest(): Request
     {
-        return new Request(
-            model: $this->model,
-            providerKey: $this->providerKey(),
-            systemPrompts: $this->systemPrompts,
-            prompt: $this->prompt,
-            clientOptions: $this->clientOptions,
-            clientRetry: $this->clientRetry,
-            additionalContent: array_values(array_filter(
-                $this->additionalContent,
-                fn (Media|Text $content): bool => $content instanceof Image
-            )),
-            providerOptions: $this->providerOptions,
-        );
+        try {
+            return new Request(
+                model: $this->model,
+                providerKey: $this->providerKey(),
+                systemPrompts: $this->systemPrompts,
+                prompt: $this->prompt,
+                clientOptions: $this->clientOptions,
+                clientRetry: $this->clientRetry,
+                additionalContent: array_values(array_filter(
+                    $this->additionalContent,
+                    fn (Media|Text $content): bool => $content instanceof Image
+                )),
+                providerOptions: $this->providerOptions,
+            );
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 }

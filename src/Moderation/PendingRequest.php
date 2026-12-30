@@ -28,20 +28,24 @@ class PendingRequest
      */
     public function withInput(string|Image|array ...$inputs): self
     {
-        foreach ($inputs as $input) {
-            if (is_array($input)) {
-                foreach ($input as $item) {
-                    if (! is_string($item) && ! $item instanceof Image) {
-                        throw new PrismException('Array items must be strings or Image instances');
+        try {
+            foreach ($inputs as $input) {
+                if (is_array($input)) {
+                    foreach ($input as $item) {
+                        if (! is_string($item) && ! $item instanceof Image) {
+                            throw new PrismException('Array items must be strings or Image instances');
+                        }
+                        $this->inputs[] = $item;
                     }
-                    $this->inputs[] = $item;
+                } else {
+                    $this->inputs[] = $input;
                 }
-            } else {
-                $this->inputs[] = $input;
             }
-        }
 
-        return $this;
+            return $this;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     public function asModeration(): Response

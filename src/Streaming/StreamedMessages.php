@@ -17,11 +17,13 @@ use Prism\Prism\Streaming\Events\TextStartEvent;
 use Prism\Prism\Streaming\Events\ToolApprovalRequestEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\Events\ToolResultEvent;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\ToolApprovalRequest;
 use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\ToolResult;
+use Throwable;
 
 /**
  * Rebuilds the messages a stream produced (one AssistantMessage per step,
@@ -56,15 +58,19 @@ class StreamedMessages
      */
     public static function fromEvents(iterable $events): Collection
     {
-        $builder = new static;
+        try {
+            $builder = new static;
 
-        foreach ($events as $event) {
-            $builder->apply($event);
+            foreach ($events as $event) {
+                $builder->apply($event);
+            }
+
+            $builder->finishInterruptedStream();
+
+            return new Collection($builder->messages);
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
-
-        $builder->finishInterruptedStream();
-
-        return new Collection($builder->messages);
     }
 
     protected function apply(StreamEvent $event): void

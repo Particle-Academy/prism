@@ -4,37 +4,51 @@ declare(strict_types=1);
 
 namespace Tests\Fixtures\ErrorTrace;
 
+use ArrayObject;
 use Closure;
 use Generator;
 use GuzzleHttp\Promise\Create;
 use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Psr7\Request as HttpRequest;
 use Illuminate\Broadcasting\Channel;
+use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Illuminate\Contracts\View\View;
 use Illuminate\Http\Client\Factory;
+use Illuminate\Http\Request as IncomingRequest;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use JsonSerializable;
 use Laravel\Mcp\Server\Tool as McpTool;
 use LogicException;
 use Prism\Prism\Audio\ProviderIdResponse;
 use Prism\Prism\Audio\SpeechToTextAsyncRequest;
 use Prism\Prism\Audio\SpeechToTextRequest;
 use Prism\Prism\Audio\TextResponse as AudioTextResponse;
+use Prism\Prism\Audio\TextToSpeechRequest;
 use Prism\Prism\Batch\PendingRequest as PendingBatch;
 use Prism\Prism\Concerns\InitializesClient;
 use Prism\Prism\Contracts\Schema;
 use Prism\Prism\Contracts\Thread;
+use Prism\Prism\Embeddings\PendingRequest as PendingEmbeddings;
 use Prism\Prism\Events\Broadcasting\StreamStartBroadcast;
 use Prism\Prism\Events\Telemetry\GenerationFailed;
 use Prism\Prism\Events\Telemetry\GenerationStarted;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\PrismServer;
 use Prism\Prism\Files\PendingRequest as PendingFiles;
+use Prism\Prism\Http\Controllers\PrismChatController;
+use Prism\Prism\Images\PendingRequest as PendingImages;
 use Prism\Prism\Models\ListModelsRequest;
+use Prism\Prism\Moderation\PendingRequest as PendingModeration;
 use Prism\Prism\PrismManager;
 use Prism\Prism\Providers\Provider;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
+use Prism\Prism\Streaming\StreamCollector;
 use Prism\Prism\Streaming\StreamDeadline;
+use Prism\Prism\Streaming\StreamedMessages;
 use Prism\Prism\Structured\PendingRequest as PendingStructured;
 use Prism\Prism\Support\CachedContentSends;
 use Prism\Prism\Support\ConnectionErrors;
@@ -48,7 +62,15 @@ use Prism\Prism\Tools\LaravelMcpTool;
 use Prism\Prism\ValueObjects\Media\Audio;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
+use Prism\Prism\ValueObjects\Messages\AssistantMessage;
+use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
+use Prism\Prism\ValueObjects\Messages\UserMessage;
+use Prism\Prism\ValueObjects\Meta;
+use Prism\Prism\ValueObjects\ModerationResult;
+use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\ToolResult;
 use RuntimeException;
+use stdClass;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
 
@@ -107,7 +129,7 @@ final class WaysOut
         }
 
         foreach (self::building() as $name => $build) {
-            $cases["{$name}: the app's own code fails"] = [$build, [], ['left LogicException']];
+            $cases["{$name}: the app's own code fails"] = [$build, $name === 'collect' ? $streamed : [], ['left LogicException']];
         }
 
         return $cases + [
@@ -287,7 +309,100 @@ final class WaysOut
             'needsApproval: the condition fails' => [static fn (): bool => self::tool()->requiresApproval(static fn () => Seen::fail())->needsApproval(['what' => Attempt::KEY]), [], ['left LogicException']],
             '__invoke: the tool of an MCP server fails' => [static fn (): string => (new LaravelMcpTool(self::mcpTool()))(what: Attempt::KEY), [], ['left LogicException']],
 
+            // Building a request, with a value that is refused
+            'withSystemPrompts: an entry is no message' => [static fn (): PendingText => self::text()->withSystemPrompts([Attempt::PROMPT]), [], ['left PrismException']],
+            'withTools: an entry is no tool' => [static fn (): PendingText => self::text()->withTools([new class
+            {
+                public function name(): string
+                {
+                    return 'look';
+                }
+            }]), [], ['left TypeError']],
+            'toRequest of images: the content is no media' => [
+                static fn (): \Prism\Prism\Images\Request => Prism::image()->using('openai', 'm')->withPrompt(Attempt::PROMPT, [Attempt::KEY])->toRequest(),
+                [],
+                ['left TypeError'],
+            ],
+            'withInput: an entry is no text and no image' => [static fn (): PendingModeration => Prism::moderation()->using('openai', 'm')->withInput([Attempt::PROMPT, 1.5]), [], ['left PrismException']],
+            'fromFile: there is no file' => [static fn (): PendingEmbeddings => self::embeddings()->fromFile('no-such-file'), [], ['left PrismException']],
+            'fromArray: an entry is no text' => [static fn (): PendingEmbeddings => self::embeddings()->fromArray([[Attempt::KEY]]), [], ['left TypeError']],
+            'fromImages: an entry is no image' => [static fn (): PendingEmbeddings => self::embeddings()->fromImages([Attempt::KEY]), [], ['left TypeError']],
+            'fromAudios: an entry is no audio' => [static fn (): PendingEmbeddings => self::embeddings()->fromAudios([Attempt::KEY]), [], ['left TypeError']],
+            'fromVideos: an entry is no video' => [static fn (): PendingEmbeddings => self::embeddings()->fromVideos([Attempt::KEY]), [], ['left TypeError']],
+            'fromDocuments: an entry is no document' => [static fn (): PendingEmbeddings => self::embeddings()->fromDocuments([Attempt::KEY]), [], ['left TypeError']],
+            'fromContent: there is no part' => [static fn (): PendingEmbeddings => self::embeddings()->fromContent([]), [], ['left InvalidArgumentException']],
+            'fromContent: a part is no media' => [static fn (): PendingEmbeddings => self::embeddings()->fromContent([[Attempt::KEY]]), [], ['left TypeError']],
+            'fromContents: an entry is no list' => [static fn (): PendingEmbeddings => self::embeddings()->fromContents([Attempt::KEY]), [], ['left TypeError']],
+            'as: the name is empty' => [static fn (): Tool => (new Tool)->as(''), [], ['left InvalidArgumentException']],
+            'assertNamed: the name is empty' => [static fn () => Tool::assertNamed(''), [], ['left InvalidArgumentException']],
+            'make: the value is no tool' => [static fn (): Tool => (new Tool)->make(new ArrayObject([Attempt::KEY])), [], ['left InvalidArgumentException']],
+            'parametersAsSchema: a strict tool has an optional parameter' => [
+                static fn (): array => (new Tool)->as('look')->withStringParameter('what', 'What', required: false)->withProviderOptions(['strict' => true])->parametersAsSchema(true),
+                [],
+                ['left PrismException'],
+            ],
+            '__callStatic: there is no such method' => [static fn (): Tool => \Prism\Prism\Facades\Tool::nothing(Attempt::KEY), [], ['left BadMethodCallException']],
+            '__callStatic: the name is empty' => [static fn (): Tool => \Prism\Prism\Facades\Tool::as(''), [], ['left InvalidArgumentException']],
+            '__callStatic: the value has the wrong type' => [static fn (): Tool => \Prism\Prism\Facades\Tool::as([Attempt::KEY]), [], ['left TypeError']],
+            'extend: the name is refused' => [static fn (): PrismManager => resolve(PrismManager::class)->extend('no name', static fn (): Provider => self::ownProvider()), [], ['left InvalidArgumentException']],
+            'fromPath: there is no file' => [static fn (): Image => Image::fromPath('no-such-file'), [], ['left InvalidArgumentException']],
+            'fromPath of a document: there is no file' => [static fn (): Document => Document::fromPath('no-such-file'), [], ['left InvalidArgumentException']],
+            'fromLocalPath: there is no file' => [static fn (): Image => Image::fromLocalPath('no-such-file'), [], ['left InvalidArgumentException']],
+            'resource: the bytes are not there' => [static fn () => Image::fromUrl(Attempt::URL.'/a.png?key='.Attempt::KEY)->resource(), [], ['left InvalidArgumentException']],
+            'resource: the file is gone' => [
+                static function (): void {
+                    $path = tempnam(sys_get_temp_dir(), 'prism');
+                    file_put_contents($path, Attempt::FILE_CONTENT);
+                    $image = Image::fromLocalPath($path, 'image/png');
+                    unlink($path);
+                    $image->resource();
+                },
+                [],
+                ['left ErrorException'],
+            ],
+            'fromLocalPath of a document: there is no file' => [static fn (): Document => Document::fromLocalPath('no-such-file'), [], ['left InvalidArgumentException']],
+
+            'toTextToSpeechRequest: the input is no text' => [static fn (): TextToSpeechRequest => Prism::audio()->using('openai', 'm')->withInput(Audio::fromBase64(Attempt::KEY))->toTextToSpeechRequest(), [], ['left InvalidArgumentException']],
+            'toSpeechToTextRequest: the input is no audio' => [static fn (): SpeechToTextRequest => Prism::audio()->using('openai', 'm')->withInput(Attempt::KEY)->toSpeechToTextRequest(), [], ['left InvalidArgumentException']],
+
+            // What a response holds
+            'toArray of a response: a part of the prompt is no media' => [static fn (): array => self::text()->withPrompt('go', [Attempt::KEY])->asText()->toArray(), $answered, ['left TypeError']],
+            'toArray of a step: a part of the prompt is no media' => [static fn (): array => self::text()->withPrompt('go', [Attempt::KEY])->asText()->steps->first()->toArray(), $answered, ['left TypeError']],
+            'toArray of a structured response: a part of the prompt is no media' => [
+                static fn (): array => self::structured()->using('anthropic', 'm')->withPrompt('go', [Attempt::KEY])->asStructured()->toArray(),
+                [Seen::answer(self::reply(['type' => 'text', 'text' => '{"c":"d"}']))],
+                ['left TypeError'],
+            ],
+            'toArray of a structured step: a part of the prompt is no media' => [
+                static fn (): array => self::structured()->using('anthropic', 'm')->withPrompt('go', [Attempt::KEY])->asStructured()->steps->first()->toArray(),
+                [Seen::answer(self::reply(['type' => 'text', 'text' => '{"c":"d"}']))],
+                ['left TypeError'],
+            ],
+            'toArray of a user message: a part is no media' => [static fn (): array => (new UserMessage('go', [Attempt::KEY]))->toArray(), [], ['left TypeError']],
+            'toArray of an assistant message: a call is none' => [static fn (): array => (new AssistantMessage('go', [Attempt::KEY]))->toArray(), [], ['left TypeError']],
+            'toArray of a message with results: a result is none' => [static fn (): array => (new ToolResultMessage([Attempt::KEY]))->toArray(), [], ['left TypeError']],
+            'toArray of a result: an artifact is none' => [static fn (): array => (new ToolResult('c1', 'look', [], 'a', artifacts: [Attempt::KEY]))->toArray(), [], ['left TypeError']],
+            'flagged: there are no results' => [static fn (): array => self::emptyModeration()->flagged(), [], ['left PrismException']],
+            'firstFlagged: there are no results' => [static fn (): ?ModerationResult => self::emptyModeration()->firstFlagged(), [], ['left PrismException']],
+            'isFlagged: there are no results' => [static fn (): bool => self::emptyModeration()->isFlagged(), [], ['left PrismException']],
+            'fromEvents: an event is none' => [static fn (): Collection => StreamedMessages::fromEvents([Attempt::KEY]), [], ['left TypeError']],
+            'arguments: the model sent no JSON' => [static fn (): array => self::unreadableCall()->arguments(), [], ['left PrismMalformedToolCallArguments']],
+            'hasArguments: the model sent no JSON' => [static fn (): bool => self::unreadableCall()->hasArguments(), [], ['left PrismMalformedToolCallArguments']],
+            'argumentsAsObject: the model sent no JSON' => [static fn (): stdClass => self::unreadableCall()->argumentsAsObject(), [], ['left PrismMalformedToolCallArguments']],
+            'argumentsAsJson: the model sent no JSON' => [static fn (): string => self::unreadableCall()->argumentsAsJson(), [], ['left PrismMalformedToolCallArguments']],
+            'argumentsFailure: the model sent no JSON' => [static fn () => self::seeFailure(self::unreadableCall(...)), [], ['given PrismMalformedToolCallArguments']],
+            'argumentsFailure: the model sent a list' => [static fn () => self::seeFailure(static fn (): ToolCall => new ToolCall('c1', 'look', [Attempt::KEY])), [], ['given PrismException']],
+            'argumentsFailure: a value has no JSON' => [static fn () => self::seeFailure(static fn (): ToolCall => new ToolCall('c1', 'look', ['what' => INF, 'key' => Attempt::KEY])), [], ['given PrismMalformedToolCallArguments']],
+
             // Prism Server
+            'server: the request names no model' => [
+                static function (): void {
+                    app()->instance('request', IncomingRequest::create('/', 'POST', ['messages' => [['role' => 'user', 'content' => Attempt::PROMPT]]]));
+                    (new PrismChatController)();
+                },
+                [],
+                ['left ValidationException'],
+            ],
             'server: the provider refuses' => [static fn () => self::serve('openrouter'), $refused, ['rendered PrismException', 'reported PrismException']],
             'server: the reply ends with an error' => [static fn () => self::serve('openrouter'), [Seen::answer(self::chatReply('error'))], ['rendered PrismServerException', 'reported PrismServerException']],
             "server: the app's own code fails" => [static fn () => self::serve('failing'), [], ['rendered LogicException', 'reported LogicException']],
@@ -421,7 +536,7 @@ final class WaysOut
         ];
     }
 
-    /** @return array<string, Closure(): mixed> calls that send nothing and run code of the app */
+    /** @return array<string, Closure(): mixed> calls that build a request, or read what one is made of, and run code of the app */
     private static function building(): array
     {
         $thread = new class implements Thread
@@ -444,9 +559,59 @@ final class WaysOut
             }
         };
         $threaded = static fn (): PendingText => Prism::text()->using('openai', 'm')->withClientOptions(['headers' => ['X-Own' => Attempt::OWN_HEADER]])->withThread($thread);
-        $withSchema = static fn (): PendingText => self::text()->withTools([(new Tool)->as('look')->for('Looks')->withParameter($schema)->using(static fn (string $what): string => $what)]);
+        $withParameter = static fn (): Tool => (new Tool)->as('look')->for('Looks')->withParameter($schema)->using(static fn (string $what): string => $what);
+        $withSchema = static fn (): PendingText => self::text()->withTools([$withParameter()]);
+        $builders = [
+            'text' => self::text(...),
+            'structured' => self::structured(...),
+            'images' => static fn (): PendingImages => Prism::image()->using('openai', 'm'),
+        ];
+        $ofBuilders = [];
+
+        foreach ($builders as $name => $builder) {
+            $ofBuilders["withPrompt of {$name}"] = static fn (): object => $builder()->withPrompt(self::failingView());
+            $ofBuilders["withSystemPrompt of {$name}"] = static fn (): object => $builder()->withSystemPrompt(self::failingView());
+
+            if ($name !== 'images') {
+                $ofBuilders["withTools of {$name}"] = static fn (): object => $builder()->withTools([new LaravelMcpTool(self::unregisteredMcpTool())]);
+                $ofBuilders["withToolChoice of {$name}"] = static fn (): object => $builder()->withToolChoice(self::namelessTool());
+            }
+        }
+
+        foreach (['arguments', 'hasArguments', 'hasMalformedArguments', 'argumentsForResult', 'withoutMalformedArguments', 'argumentsAsObject', 'argumentsAsJson', 'argumentsFailure', 'replayableArgumentsText', 'toArray'] as $method) {
+            $ofBuilders[$method === 'toArray' ? 'toArray of a call' : $method] = static fn (): mixed => (new ToolCall('c1', 'look', ['what' => self::valueWithoutJson(), 'key' => Attempt::KEY]))->{$method}();
+        }
 
         return [
+            ...$ofBuilders,
+            'storableArguments' => static fn (): string|array => ToolCall::storableArguments(self::valueWithoutJson()),
+            'withTools with a tool of the app' => static fn (): PendingText => self::text()->withTools([self::namelessTool()]),
+            'providerOptions' => static fn (): mixed => self::text()->withProviderOptions(['key' => Attempt::KEY])->providerOptions('none', static fn () => Seen::fail()),
+            'providerOptions of a tool' => static fn (): mixed => self::tool()->withProviderOptions(['key' => Attempt::KEY])->providerOptions('none', static fn () => Seen::fail()),
+            'providerOptions of media' => static fn (): mixed => Image::fromUrl(Attempt::URL)->withProviderOptions(['key' => Attempt::KEY])->providerOptions('none', static fn () => Seen::fail()),
+            'withParameter' => static fn (): Tool => (new Tool)->as('look')->withParameter(self::namelessSchema()),
+            'make' => static function (): void {
+                app()->bind('failing-tool', static fn (): Tool => Seen::fail());
+                (new Tool)->make('failing-tool');
+            },
+            'parametersAsArray' => static fn (): array => $withParameter()->parametersAsArray(),
+            'parametersAsObject' => static fn (): stdClass => $withParameter()->parametersAsObject(),
+            'parametersAsSchema' => static fn (): array => $withParameter()->parametersAsSchema(),
+            '__construct' => static fn (): LaravelMcpTool => new LaravelMcpTool(self::mcpToolWithoutSchema()),
+            'eligibleForRegistration' => static fn (): bool => (new LaravelMcpTool(self::unregisteredMcpTool()))->eligibleForRegistration(),
+            'fromStoragePath' => static fn (): Image => Image::fromStoragePath('a.png', self::failingDisk()),
+            'fromStoragePath of a document' => static fn (): Document => Document::fromStoragePath('a.pdf', self::failingDisk()),
+            'rawContent' => static fn (): ?string => self::storedImage()->rawContent(),
+            'base64' => static fn (): ?string => self::storedImage()->base64(),
+            'mimeType' => static fn (): ?string => self::storedImage()->mimeType(),
+            'withoutBytes' => static fn (): Image => self::storedImage()->withoutBytes(),
+            'toArray' => static fn (): array => self::storedImage()->toArray(),
+            'toArray of a document' => static fn (): array => self::storedDocument()->toArray(),
+            'fromEvents' => static fn (): Collection => StreamedMessages::fromEvents((static function (): Generator {
+                yield Seen::fail();
+            })()),
+            'providerOptions of a message' => static fn (): mixed => (new UserMessage('go'))->withProviderOptions(['key' => Attempt::KEY])->providerOptions('none', static fn () => Seen::fail()),
+            'collect' => static fn (): mixed => self::read((new StreamCollector(self::text()->asStream(), self::text(), static fn () => Seen::fail()))->collect()),
             'text toRequest' => static fn (): Request => $threaded()->toRequest(),
             'text toolResultPairing' => static fn (): string => $threaded()->toolResultPairing(),
             'text asText before the request' => static fn (): Response => $threaded()->asText(),
@@ -503,6 +668,162 @@ final class WaysOut
                 Seen::fail();
             }
         };
+    }
+
+    private static function mcpToolWithoutSchema(): McpTool
+    {
+        return new class extends McpTool
+        {
+            protected string $name = 'look';
+
+            protected string $description = 'Looks';
+
+            public function schema(JsonSchema $schema): array
+            {
+                Seen::fail();
+            }
+        };
+    }
+
+    private static function unregisteredMcpTool(): McpTool
+    {
+        return new class extends McpTool
+        {
+            protected string $name = 'look';
+
+            protected string $description = 'Looks';
+
+            public function shouldRegister(): bool
+            {
+                Seen::fail();
+            }
+        };
+    }
+
+    private static function namelessTool(): Tool
+    {
+        return new class extends Tool
+        {
+            #[\Override]
+            public function name(): string
+            {
+                Seen::fail();
+            }
+        };
+    }
+
+    private static function namelessSchema(): Schema
+    {
+        return new class implements Schema
+        {
+            public function name(): string
+            {
+                Seen::fail();
+            }
+
+            public function toArray(): array
+            {
+                return [];
+            }
+        };
+    }
+
+    private static function failingView(): View
+    {
+        return new class implements View
+        {
+            public function name(): string
+            {
+                return 'a';
+            }
+
+            public function with($key, $value = null): static
+            {
+                return $this;
+            }
+
+            public function getData(): array
+            {
+                return ['key' => Attempt::KEY];
+            }
+
+            public function render(): string
+            {
+                Seen::fail();
+            }
+        };
+    }
+
+    /** The name of a disk whose every call fails. */
+    private static function failingDisk(): string
+    {
+        Storage::set('failing', new class
+        {
+            /** @param array<int, mixed> $arguments */
+            public function __call(string $method, array $arguments): never
+            {
+                Seen::fail();
+            }
+        });
+
+        return 'failing';
+    }
+
+    /** An image of the app that reads its bytes only when they are asked for. */
+    private static function storedImage(): Image
+    {
+        config()->set('filesystems.default', self::failingDisk());
+
+        return new class extends Image
+        {
+            protected ?string $storagePath = 'a.png';
+        };
+    }
+
+    private static function storedDocument(): Document
+    {
+        config()->set('filesystems.default', self::failingDisk());
+
+        return new class extends Document
+        {
+            protected ?string $storagePath = 'a.pdf';
+        };
+    }
+
+    private static function emptyModeration(): \Prism\Prism\Moderation\Response
+    {
+        return new \Prism\Prism\Moderation\Response([], new Meta('m1', 'm'));
+    }
+
+    private static function embeddings(): PendingEmbeddings
+    {
+        return Prism::embeddings()->using('openai', 'm');
+    }
+
+    private static function valueWithoutJson(): JsonSerializable
+    {
+        return new class implements JsonSerializable
+        {
+            public function jsonSerialize(): never
+            {
+                Seen::fail();
+            }
+        };
+    }
+
+    private static function unreadableCall(): ToolCall
+    {
+        return new ToolCall('c1', 'look', '{"what": "'.Attempt::KEY);
+    }
+
+    /** @param Closure(): ToolCall $call */
+    private static function seeFailure(Closure $call): void
+    {
+        $failure = $call()->argumentsFailure();
+
+        if ($failure instanceof Throwable) {
+            Seen::see('given', $failure);
+        }
     }
 
     private static function ownProvider(): Provider

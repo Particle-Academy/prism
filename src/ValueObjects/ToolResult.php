@@ -6,6 +6,8 @@ namespace Prism\Prism\ValueObjects;
 
 use Illuminate\Contracts\Support\Arrayable;
 use Prism\Prism\Support\JsonMap;
+use Prism\Prism\Support\TraceArguments;
+use Throwable;
 
 /**
  * @implements Arrayable<string, mixed>
@@ -37,13 +39,17 @@ readonly class ToolResult implements Arrayable
     #[\Override]
     public function toArray(): array
     {
-        return [
-            'tool_call_id' => $this->toolCallId,
-            'tool_name' => $this->toolName,
-            'args' => JsonMap::of($this->args),
-            'result' => $this->result,
-            'tool_call_result_id' => $this->toolCallResultId,
-            'artifacts' => array_map(fn (Artifact $artifact): array => $artifact->toArray(), $this->artifacts),
-        ];
+        try {
+            return [
+                'tool_call_id' => $this->toolCallId,
+                'tool_name' => $this->toolName,
+                'args' => JsonMap::of($this->args),
+                'result' => $this->result,
+                'tool_call_result_id' => $this->toolCallResultId,
+                'artifacts' => array_map(fn (Artifact $artifact): array => $artifact->toArray(), $this->artifacts),
+            ];
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 }

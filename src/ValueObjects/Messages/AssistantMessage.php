@@ -11,8 +11,10 @@ use Prism\Prism\Concerns\HasProviderOptions;
 use Prism\Prism\Contracts\DeclaresCacheStability;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Support\JsonMap;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\ValueObjects\ToolApprovalRequest;
 use Prism\Prism\ValueObjects\ToolCall;
+use Throwable;
 
 /**
  * @implements Arrayable<string, mixed>
@@ -56,12 +58,16 @@ class AssistantMessage implements Arrayable, DeclaresCacheStability, Message
     #[\Override]
     public function toArray(): array
     {
-        return [
-            'type' => 'assistant',
-            'content' => $this->content,
-            'tool_calls' => array_map(fn (ToolCall $toolCall): array => $toolCall->toArray(), $this->toolCalls),
-            'additional_content' => JsonMap::of($this->additionalContent),
-            'tool_approval_requests' => array_map(fn (ToolApprovalRequest $request): array => $request->toArray(), $this->toolApprovalRequests),
-        ];
+        try {
+            return [
+                'type' => 'assistant',
+                'content' => $this->content,
+                'tool_calls' => array_map(fn (ToolCall $toolCall): array => $toolCall->toArray(), $this->toolCalls),
+                'additional_content' => JsonMap::of($this->additionalContent),
+                'tool_approval_requests' => array_map(fn (ToolApprovalRequest $request): array => $request->toArray(), $this->toolApprovalRequests),
+            ];
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 }

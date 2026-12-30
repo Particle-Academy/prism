@@ -2,6 +2,9 @@
 
 namespace Prism\Prism\Concerns;
 
+use Prism\Prism\Support\TraceArguments;
+use Throwable;
+
 trait HasProviderOptions
 {
     /** @var array<string, mixed> */
@@ -19,10 +22,14 @@ trait HasProviderOptions
 
     public function providerOptions(?string $valuePath = null, mixed $default = null): mixed
     {
-        if ($valuePath === null) {
-            return $this->providerOptions;
-        }
+        try {
+            if ($valuePath === null) {
+                return $this->providerOptions;
+            }
 
-        return data_get($this->providerOptions, $valuePath, $default);
+            return data_get($this->providerOptions, $valuePath, $default);
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 }

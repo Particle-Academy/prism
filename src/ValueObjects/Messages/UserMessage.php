@@ -11,12 +11,14 @@ use Prism\Prism\Concerns\HasProviderOptions;
 use Prism\Prism\Contracts\DeclaresCacheStability;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Support\JsonMap;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\ValueObjects\Media\Audio;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Media\Media;
 use Prism\Prism\ValueObjects\Media\Text;
 use Prism\Prism\ValueObjects\Media\Video;
+use Throwable;
 
 /**
  * @implements Arrayable<string, mixed>
@@ -120,14 +122,18 @@ class UserMessage implements Arrayable, DeclaresCacheStability, Message
     #[\Override]
     public function toArray(): array
     {
-        return [
-            'type' => 'user',
-            'content' => $this->content,
-            'additional_content' => array_map(
-                fn (Text|Image|Document|Media $content): array => $content->toArray(),
-                $this->additionalContent
-            ),
-            'additional_attributes' => JsonMap::of($this->additionalAttributes),
-        ];
+        try {
+            return [
+                'type' => 'user',
+                'content' => $this->content,
+                'additional_content' => array_map(
+                    fn (Text|Image|Document|Media $content): array => $content->toArray(),
+                    $this->additionalContent
+                ),
+                'additional_attributes' => JsonMap::of($this->additionalAttributes),
+            ];
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 }
