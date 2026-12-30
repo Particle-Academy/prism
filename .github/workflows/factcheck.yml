@@ -43,7 +43,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: Particle-Academy/prism-parity
-          ref: 4cacefdbbe69f5dbd1eee7bdb5eb512437922ebe
+          ref: 5d2f62fe70e81be660b851bf9fdb7b91e63beb60
           path: .parity
           persist-credentials: false
 
