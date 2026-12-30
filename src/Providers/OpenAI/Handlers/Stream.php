@@ -515,7 +515,7 @@ class Stream
             $this->state->addUsage($stepUsage);
         }
 
-        $hasToolCalls = $this->state->functionCalls()->inOrder() !== [] || OutputItems::hasFunctionCall(is_array($response['output'] ?? null) ? $response['output'] : []);
+        $hasToolCalls = $this->holdsCalls($response);
 
         if (OutputItems::isUnfinished($response['status'] ?? null) && $hasToolCalls) {
             throw PrismStreamDecodeException::unfinishedToolCall('OpenAI')->withStreamFailureUsage($this->streamFailureUsage());
@@ -548,11 +548,26 @@ class Stream
     }
 
     /**
+     * Whether the stream or its final response holds a function call.
+     *
+     * @param  array<string, mixed>  $response
+     */
+    protected function holdsCalls(array $response): bool
+    {
+        if ($this->state->functionCalls()->inOrder() !== []) {
+            return true;
+        }
+
+        return OutputItems::hasFunctionCall(is_array($response['output'] ?? null) ? $response['output'] : []);
+    }
+
+    /**
      * Every call of a completed response is finished, or the stream fails. In
      * one that leaves its status out, each needs a finished item of its own,
      * and a completed call must be listed last. One in which the model declined
      * or that names the token limit has only the finished calls and, with a
-     * status, those it lists.
+     * status, those it lists. One that stopped for another reason gives none,
+     * but it is checked in the same way.
      *
      * @param  array<string, mixed>  $response
      * @return list<ToolCall> the calls that were not reported before
@@ -562,12 +577,13 @@ class Stream
         $calls = $this->state->functionCalls();
         $output = is_array($response['output'] ?? null) ? $response['output'] : [];
         $endedEarly = $this->state->refusal() !== null || OutputItems::refusal($output) !== null || OutputItems::namesTokenLimit($response);
+        $stopped = OutputItems::stoppedBeforeCalls($response, $this->holdsCalls($response));
 
         try {
             // Without a status of the response, the item it lists last says
             // whether its calls are finished, and each by its own item.
             $statusLeftOut = ($response['status'] ?? null) === null;
-            $given = ! $statusLeftOut || $this->mapFinishReason($response) === FinishReason::ToolCalls;
+            $given = ! $statusLeftOut || $stopped || $this->mapFinishReason($response) === FinishReason::ToolCalls;
 
             if (! $given && ! $endedEarly) {
                 $calls->refuseOpened();
@@ -587,7 +603,9 @@ class Stream
                 $calls->cutOffLast();
             }
 
-            return $given ? $calls->settle() : [];
+            $settled = $given ? $calls->settle() : [];
+
+            return $stopped ? [] : $settled;
         } catch (PrismException $e) {
             throw $e->withStreamFailureUsage($this->streamFailureUsage());
         }
@@ -598,6 +616,11 @@ class Stream
      */
     protected function mapTerminalFinishReason(array $response, bool $completed): FinishReason
     {
+        // The calls can stand in the stream alone, so the reason is read here.
+        if (OutputItems::stoppedBeforeCalls($response, $this->holdsCalls($response))) {
+            return $this->mapFinishReason([...$response, 'status' => 'incomplete']);
+        }
+
         // Some servers leave the status out; the event itself says it then.
         $statusLeftOut = $completed && ($response['status'] ?? null) === null;
         $finishReason = $this->mapFinishReason($response);

@@ -168,7 +168,10 @@ class OutputItems
             throw new PrismException('OpenAI: the response was steered to another request before its calls could run, so none of them ran.');
         }
 
-        $says = ($response['status'] ?? null) !== null || in_array($finishReason, [FinishReason::ToolCalls, FinishReason::Refusal], true) || self::namesTokenLimit($response);
+        $says = ($response['status'] ?? null) !== null
+            || in_array($finishReason, [FinishReason::ToolCalls, FinishReason::Refusal], true)
+            || self::namesTokenLimit($response)
+            || self::stoppedBeforeCalls($response, $hasToolCalls);
 
         if (! $says && $hasToolCalls) {
             throw new PrismException('OpenAI: the response leaves its status out and does not end with a completed function call, so none of its calls ran.');
@@ -182,7 +185,24 @@ class OutputItems
      */
     public static function steeredAwayFromCalls(array $response, bool $hasToolCalls): bool
     {
-        return $hasToolCalls && ($response['status'] ?? null) === 'incomplete' && data_get($response, 'incomplete_details.reason') === 'steered';
+        return $hasToolCalls
+            && in_array($response['status'] ?? null, [null, 'completed', 'incomplete'], true)
+            && data_get($response, 'incomplete_details.reason') === 'steered';
+    }
+
+    /**
+     * Whether a response that ends as completed, or leaves its status out,
+     * holds a function call and gives a reason why it stopped. It ends like an
+     * incomplete one with that reason, so none of its calls runs. The token
+     * limit is no such reason, see namesTokenLimit().
+     *
+     * @param  array<string, mixed>  $response
+     */
+    public static function stoppedBeforeCalls(array $response, bool $hasToolCalls): bool
+    {
+        return $hasToolCalls
+            && ($response['status'] ?? 'completed') === 'completed'
+            && ! in_array(data_get($response, 'incomplete_details.reason'), [null, 'max_output_tokens'], true);
     }
 
     /**

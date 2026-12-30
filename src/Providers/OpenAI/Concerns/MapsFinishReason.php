@@ -17,20 +17,20 @@ trait MapsFinishReason
     {
         $topLevelStatus = data_get($data, 'status', '');
 
-        if ($topLevelStatus === 'incomplete') {
-            return match (data_get($data, 'incomplete_details.reason')) {
-                'content_filter' => FinishReason::ContentFilter,
-                'steered' => FinishReason::Other,
-                default => FinishReason::Length,
-            };
-        }
-
         if ($topLevelStatus === 'failed') {
             return FinishReason::Error;
         }
 
         /** @var array<array-key, mixed> $output */
         $output = data_get($data, 'output') ?? [];
+
+        if ($topLevelStatus === 'incomplete' || OutputItems::stoppedBeforeCalls($data, OutputItems::hasFunctionCall($output))) {
+            return match (data_get($data, 'incomplete_details.reason')) {
+                'content_filter' => FinishReason::ContentFilter,
+                'steered' => FinishReason::Other,
+                default => FinishReason::Length,
+            };
+        }
 
         if (OutputItems::refusal($output) !== null) {
             return FinishReason::Refusal;
