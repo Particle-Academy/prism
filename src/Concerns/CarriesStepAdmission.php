@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Prism\Prism\Concerns;
 
 use Closure;
+use Prism\Prism\Support\TraceArguments;
+use Throwable;
 
 trait CarriesStepAdmission
 {
@@ -70,11 +72,15 @@ trait CarriesStepAdmission
      */
     public function copyForAdmission(): static
     {
-        $copy = clone $this;
-        $copy->messages = array_map(fn (object $message): object => clone $message, $this->messages);
-        $copy->stored = null;
-        $copy->tools = array_map(fn (object $tool): object => clone $tool, $this->tools);
+        try {
+            $copy = clone $this;
+            $copy->messages = array_map(fn (object $message): object => clone $message, $this->messages);
+            $copy->stored = null;
+            $copy->tools = array_map(fn (object $tool): object => clone $tool, $this->tools);
 
-        return $copy;
+            return $copy;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 }

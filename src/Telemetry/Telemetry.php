@@ -26,6 +26,7 @@ use Prism\Prism\Streaming\Events\ToolResultEvent;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Support\StoredEntries;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\Tool;
@@ -141,7 +142,7 @@ class Telemetry
             return;
         }
 
-        self::dispatch(new GenerationFailed($context, $context->elapsedMs(), $exception, $exception instanceof PrismException ? $exception->streamFailureUsage() : null));
+        self::dispatch(new GenerationFailed($context, $context->elapsedMs(), TraceArguments::remove($exception), $exception instanceof PrismException ? $exception->streamFailureUsage() : null));
     }
 
     public static function end(?TelemetryContext $context): void
@@ -300,7 +301,7 @@ class Telemetry
             event($event);
         } catch (Throwable $failure) {
             try {
-                report($failure);
+                report(TraceArguments::remove($failure));
             } catch (Throwable) {
                 // The exception handler failed too. There is no channel left
                 // that cannot reach the caller, so the failure stops here.

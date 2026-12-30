@@ -10,6 +10,7 @@ use Prism\Prism\Concerns\ConfiguresProviders;
 use Prism\Prism\Concerns\HasProviderOptions;
 use Prism\Prism\Support\ConnectionErrors;
 use Prism\Prism\Support\TraceArguments;
+use Throwable;
 
 class PendingRequest
 {
@@ -22,34 +23,46 @@ class PendingRequest
      */
     public function create(?array $items = null, ?string $inputFileId = null): BatchJob
     {
-        $request = $this->toCreateRequest($items, $inputFileId);
-
         try {
-            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): BatchJob => $this->provider->batch($request));
-        } catch (RequestException $e) {
-            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
+            $request = $this->toCreateRequest($items, $inputFileId);
+
+            try {
+                return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): BatchJob => $this->provider->batch($request));
+            } catch (RequestException $e) {
+                TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 
     public function retrieve(string $batchId): BatchJob
     {
-        $request = $this->toRetrieveRequest($batchId);
-
         try {
-            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): BatchJob => $this->provider->retrieveBatch($request));
-        } catch (RequestException $e) {
-            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
+            $request = $this->toRetrieveRequest($batchId);
+
+            try {
+                return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): BatchJob => $this->provider->retrieveBatch($request));
+            } catch (RequestException $e) {
+                TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 
     public function list(?int $limit = null, ?string $afterId = null, ?string $beforeId = null): BatchListResult
     {
-        $request = $this->toListRequest($limit, $afterId, $beforeId);
-
         try {
-            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): BatchListResult => $this->provider->listBatches($request));
-        } catch (RequestException $e) {
-            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
+            $request = $this->toListRequest($limit, $afterId, $beforeId);
+
+            try {
+                return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): BatchListResult => $this->provider->listBatches($request));
+            } catch (RequestException $e) {
+                TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 
@@ -58,23 +71,31 @@ class PendingRequest
      */
     public function getResults(string $batchId): array
     {
-        $request = $this->toGetResultsRequest($batchId);
-
         try {
-            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): array => $this->provider->getBatchResults($request));
-        } catch (RequestException $e) {
-            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
+            $request = $this->toGetResultsRequest($batchId);
+
+            try {
+                return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): array => $this->provider->getBatchResults($request));
+            } catch (RequestException $e) {
+                TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 
     public function cancel(string $batchId): BatchJob
     {
-        $request = $this->toCancelRequest($batchId);
-
         try {
-            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): BatchJob => $this->provider->cancelBatch($request));
-        } catch (RequestException $e) {
-            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
+            $request = $this->toCancelRequest($batchId);
+
+            try {
+                return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): BatchJob => $this->provider->cancelBatch($request));
+            } catch (RequestException $e) {
+                TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 

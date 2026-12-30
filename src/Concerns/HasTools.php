@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Concerns;
 
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Tool;
 use Prism\Prism\Tools\LaravelMcpTool;
+use Throwable;
 
 trait HasTools
 {
@@ -21,16 +23,20 @@ trait HasTools
      */
     public function withTools(array $tools): self
     {
-        foreach ($tools as $tool) {
-            Tool::assertNamed($tool->name());
+        try {
+            foreach ($tools as $tool) {
+                Tool::assertNamed($tool->name());
+            }
+
+            $this->tools = array_values(array_filter(
+                $tools,
+                fn (Tool $tool): bool => ! $tool instanceof LaravelMcpTool || $tool->eligibleForRegistration()
+            ));
+
+            return $this;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
-
-        $this->tools = array_values(array_filter(
-            $tools,
-            fn (Tool $tool): bool => ! $tool instanceof LaravelMcpTool || $tool->eligibleForRegistration()
-        ));
-
-        return $this;
     }
 
     /**

@@ -7,6 +7,8 @@ namespace Prism\Prism\ValueObjects;
 use Illuminate\Contracts\Support\Arrayable;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Support\JsonMap;
+use Prism\Prism\Support\TraceArguments;
+use Throwable;
 
 /**
  * @implements Arrayable<string, mixed>
@@ -30,15 +32,19 @@ readonly class ModerationResult implements Arrayable
      */
     public static function fromArray(array $data): self
     {
-        if (! is_bool($data['flagged'] ?? null)) {
-            throw new PrismException('A moderation result does not say whether the content was flagged.');
-        }
+        try {
+            if (! is_bool($data['flagged'] ?? null)) {
+                throw new PrismException('A moderation result does not say whether the content was flagged.');
+            }
 
-        return new self(
-            flagged: $data['flagged'],
-            categories: data_get($data, 'categories', []) ?: [],
-            categoryScores: data_get($data, 'category_scores', []) ?: [],
-        );
+            return new self(
+                flagged: $data['flagged'],
+                categories: data_get($data, 'categories', []) ?: [],
+                categoryScores: data_get($data, 'category_scores', []) ?: [],
+            );
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     /**

@@ -17,6 +17,25 @@ use Throwable;
  * in the trace, and a request carries its credentials through calls of Laravel
  * and Guzzle that Prism cannot mark as sensitive, in arrays and in objects.
  *
+ * The rule: an error has no arguments of Prism's calls, whoever threw it, when
+ * it leaves one of these or comes from one of these:
+ *
+ * - building and sending a request with Prism (text, structured, embeddings,
+ *   images, audio, moderation, fill-in-the-middle, files, batch), with its
+ *   streams, responses and broadcasts;
+ * - listModels(), projectPayload(), cache() and ocr() of a provider;
+ * - a media download, a tool, Prism Server;
+ * - what Prism reports, or gives to a callback, a listener, a retry decision or
+ *   an error renderer.
+ *
+ * A new one of these cleans its error where it leaves.
+ *
+ * An error raised before a method of Prism starts can still hold the values of
+ * that call: a value is missing or has the wrong type, an object cannot be
+ * turned into text, or the method does not exist. That is why a parameter a
+ * provider config can land in is marked as sensitive: the config is hidden
+ * there, unless more values are given than the method takes.
+ *
  * Only the calls Prism made are cleaned, up to the outermost call into Prism.
  * What the app did before that keeps its arguments. The error stays the same
  * object, with its class, message, code, file and line.

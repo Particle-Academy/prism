@@ -20,6 +20,7 @@ use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Media\Media;
 use Prism\Prism\ValueObjects\Media\Text;
 use Prism\Prism\ValueObjects\Media\Video;
+use Throwable;
 
 class PendingRequest
 {
@@ -43,26 +44,34 @@ class PendingRequest
      */
     public function fromArray(array $inputs): self
     {
-        foreach ($inputs as $input) {
-            $this->fromInput($input);
-        }
+        try {
+            foreach ($inputs as $input) {
+                $this->fromInput($input);
+            }
 
-        return $this;
+            return $this;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     public function fromFile(string $path): self
     {
-        if (! is_file($path)) {
-            throw new PrismException(sprintf('%s is not a valid file', $path));
+        try {
+            if (! is_file($path)) {
+                throw new PrismException(sprintf('%s is not a valid file', $path));
+            }
+
+            $contents = file_get_contents($path);
+
+            if ($contents === false) {
+                throw new PrismException(sprintf('%s contents could not be read', $path));
+            }
+
+            return $this->fromInput($contents);
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
-
-        $contents = file_get_contents($path);
-
-        if ($contents === false) {
-            throw new PrismException(sprintf('%s contents could not be read', $path));
-        }
-
-        return $this->fromInput($contents);
     }
 
     /**
@@ -85,11 +94,15 @@ class PendingRequest
      */
     public function fromImages(array $images): self
     {
-        foreach ($images as $image) {
-            $this->fromImage($image);
-        }
+        try {
+            foreach ($images as $image) {
+                $this->fromImage($image);
+            }
 
-        return $this;
+            return $this;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     public function fromAudio(Audio $audio): self
@@ -104,11 +117,15 @@ class PendingRequest
      */
     public function fromAudios(array $audios): self
     {
-        foreach ($audios as $audio) {
-            $this->fromAudio($audio);
-        }
+        try {
+            foreach ($audios as $audio) {
+                $this->fromAudio($audio);
+            }
 
-        return $this;
+            return $this;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     public function fromVideo(Video $video): self
@@ -123,11 +140,15 @@ class PendingRequest
      */
     public function fromVideos(array $videos): self
     {
-        foreach ($videos as $video) {
-            $this->fromVideo($video);
-        }
+        try {
+            foreach ($videos as $video) {
+                $this->fromVideo($video);
+            }
 
-        return $this;
+            return $this;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     public function fromDocument(Document $document): self
@@ -142,11 +163,15 @@ class PendingRequest
      */
     public function fromDocuments(array $documents): self
     {
-        foreach ($documents as $document) {
-            $this->fromDocument($document);
-        }
+        try {
+            foreach ($documents as $document) {
+                $this->fromDocument($document);
+            }
 
-        return $this;
+            return $this;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     /**
@@ -154,9 +179,13 @@ class PendingRequest
      */
     public function fromContent(array $parts): self
     {
-        $this->contents[] = Content::make($parts);
+        try {
+            $this->contents[] = Content::make($parts);
 
-        return $this;
+            return $this;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     /**
@@ -164,11 +193,15 @@ class PendingRequest
      */
     public function fromContents(array $contents): self
     {
-        foreach ($contents as $content) {
-            $this->fromContent($content);
-        }
+        try {
+            foreach ($contents as $content) {
+                $this->fromContent($content);
+            }
 
-        return $this;
+            return $this;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     /**
@@ -181,26 +214,30 @@ class PendingRequest
 
     public function asEmbeddings(): Response
     {
-        if ($this->contents === []) {
-            throw new PrismException('Embeddings input is required (text, images, audio, video, documents, or content parts)');
-        }
-
-        $request = $this->toRequest();
-
-        $context = Telemetry::start(TelemetryOperation::Embeddings, $this->providerKey(), $request->model(), $request, $this->telemetryUserId, $this->telemetrySessionId);
-
         try {
-            $response = ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): Response => $this->provider->embeddings($request));
+            if ($this->contents === []) {
+                throw new PrismException('Embeddings input is required (text, images, audio, video, documents, or content parts)');
+            }
 
-            Telemetry::completed($context, $response);
+            $request = $this->toRequest();
 
-            return $response;
-        } catch (RequestException $e) {
-            Telemetry::failed($context, $e);
+            $context = Telemetry::start(TelemetryOperation::Embeddings, $this->providerKey(), $request->model(), $request, $this->telemetryUserId, $this->telemetrySessionId);
 
-            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
-        } finally {
-            Telemetry::end($context);
+            try {
+                $response = ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): Response => $this->provider->embeddings($request));
+
+                Telemetry::completed($context, $response);
+
+                return $response;
+            } catch (RequestException $e) {
+                Telemetry::failed($context, $e);
+
+                TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
+            } finally {
+                Telemetry::end($context);
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 

@@ -46,7 +46,7 @@ class CachedContentSends
     {
         return fn (callable $handler): Closure => function (RequestInterface $request, #[\SensitiveParameter] array $options) use ($handler): mixed {
             if ($this->refuses($request)) {
-                throw new PrismCachedContentRefusedException('A cached-content resource Prism derived was not sent: the client no longer has the credential or endpoint it was resolved for.');
+                throw TraceArguments::remove(new PrismCachedContentRefusedException('A cached-content resource Prism derived was not sent: the client no longer has the credential or endpoint it was resolved for.'));
             }
 
             $this->saw($request, $options);

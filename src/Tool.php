@@ -177,11 +177,15 @@ class Tool
      */
     public function needsApproval(array $arguments = []): bool
     {
-        if ($this->requiresApproval instanceof Closure) {
-            return (bool) ($this->requiresApproval)($arguments);
-        }
+        try {
+            if ($this->requiresApproval instanceof Closure) {
+                return (bool) ($this->requiresApproval)($arguments);
+            }
 
-        return $this->requiresApproval;
+            return $this->requiresApproval;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     /**
@@ -211,19 +215,23 @@ class Tool
 
     public function make(string|object $tool): Tool
     {
-        if (is_string($tool)) {
-            $tool = Container::getInstance()->make($tool);
-        }
+        try {
+            if (is_string($tool)) {
+                $tool = Container::getInstance()->make($tool);
+            }
 
-        if ($tool instanceof Tool) {
-            return $tool;
-        }
+            if ($tool instanceof Tool) {
+                return $tool;
+            }
 
-        if ($tool instanceof \Laravel\Mcp\Server\Tool) {
-            return new LaravelMcpTool($tool);
-        }
+            if ($tool instanceof \Laravel\Mcp\Server\Tool) {
+                return new LaravelMcpTool($tool);
+            }
 
-        throw new InvalidArgumentException('Invalid tool provided: '.$tool::class);
+            throw new InvalidArgumentException('Invalid tool provided: '.$tool::class);
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     /**
@@ -264,13 +272,17 @@ class Tool
 
     public function withParameter(Schema $parameter, bool $required = true): self
     {
-        $this->parameters[$parameter->name()] = $parameter;
+        try {
+            $this->parameters[$parameter->name()] = $parameter;
 
-        if ($required) {
-            $this->requiredParameters[] = $parameter->name();
+            if ($required) {
+                $this->requiredParameters[] = $parameter->name();
+            }
+
+            return $this;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
-
-        return $this;
     }
 
     public function withStringParameter(string $name, string $description, bool $required = true): self
@@ -362,9 +374,13 @@ class Tool
      */
     public function parametersAsArray(): array
     {
-        return Arr::mapWithKeys($this->parameters, fn (Schema $schema, string $name): array => [
-            $name => $schema->toArray(),
-        ]);
+        try {
+            return Arr::mapWithKeys($this->parameters, fn (Schema $schema, string $name): array => [
+                $name => $schema->toArray(),
+            ]);
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     /**
@@ -393,24 +409,28 @@ class Tool
      */
     public function parametersAsSchema(bool $requireAllProperties = false): array
     {
-        $strict = (bool) $this->providerOptions('strict');
-        if ($strict && $requireAllProperties) {
-            $optional = array_values(array_diff(array_keys($this->parameters()), $this->requiredParameters()));
-            if ($optional !== []) {
-                throw new PrismException(sprintf(
-                    'Strict tool [%s] has optional parameters [%s]. This provider requires every property to be required. Make them required (nullable if needed) or turn strict off.',
-                    $this->name(),
-                    implode(', ', $optional),
-                ));
+        try {
+            $strict = (bool) $this->providerOptions('strict');
+            if ($strict && $requireAllProperties) {
+                $optional = array_values(array_diff(array_keys($this->parameters()), $this->requiredParameters()));
+                if ($optional !== []) {
+                    throw new PrismException(sprintf(
+                        'Strict tool [%s] has optional parameters [%s]. This provider requires every property to be required. Make them required (nullable if needed) or turn strict off.',
+                        $this->name(),
+                        implode(', ', $optional),
+                    ));
+                }
             }
-        }
 
-        return [
-            'type' => 'object',
-            'properties' => $this->parametersAsObject(),
-            'required' => $this->requiredParameters(),
-            ...($strict ? ['additionalProperties' => false] : []),
-        ];
+            return [
+                'type' => 'object',
+                'properties' => $this->parametersAsObject(),
+                'required' => $this->requiredParameters(),
+                ...($strict ? ['additionalProperties' => false] : []),
+            ];
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     public function name(): string
@@ -426,8 +446,12 @@ class Tool
      */
     public static function assertNamed(string $name): void
     {
-        if (ToolCallIds::isEmpty($name)) {
-            throw new InvalidArgumentException('A tool needs a name with a visible character in it.');
+        try {
+            if (ToolCallIds::isEmpty($name)) {
+                throw new InvalidArgumentException('A tool needs a name with a visible character in it.');
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 
@@ -457,24 +481,28 @@ class Tool
     public function handle(...$args): string|ToolOutput|ToolError
     {
         try {
-            $callable = $this->resolveHandler();
+            try {
+                $callable = $this->resolveHandler();
 
-            $value = call_user_func($callable, ...$this->coerceArguments($callable, $args));
+                $value = call_user_func($callable, ...$this->coerceArguments($callable, $args));
 
-            if (is_string($value)) {
-                return $value;
+                if (is_string($value)) {
+                    return $value;
+                }
+
+                if ($value instanceof ToolOutput) {
+                    return $value;
+                }
+
+                throw PrismException::invalidReturnTypeInTool(
+                    $this->name,
+                    new TypeError('Return value must be of type string or ToolOutput')
+                );
+            } catch (Throwable $e) {
+                return $this->handleToolException(TraceArguments::remove($e), $args);
             }
-
-            if ($value instanceof ToolOutput) {
-                return $value;
-            }
-
-            throw PrismException::invalidReturnTypeInTool(
-                $this->name,
-                new TypeError('Return value must be of type string or ToolOutput')
-            );
-        } catch (Throwable $e) {
-            return $this->handleToolException(TraceArguments::remove($e), $args);
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 

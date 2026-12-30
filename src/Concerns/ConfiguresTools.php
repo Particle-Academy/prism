@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Prism\Prism\Concerns;
 
 use Prism\Prism\Enums\ToolChoice;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Tool;
+use Throwable;
 
 trait ConfiguresTools
 {
@@ -13,10 +15,14 @@ trait ConfiguresTools
 
     public function withToolChoice(string|ToolChoice|Tool $toolChoice): self
     {
-        $this->toolChoice = $toolChoice instanceof Tool
-            ? $toolChoice->name()
-            : $toolChoice;
+        try {
+            $this->toolChoice = $toolChoice instanceof Tool
+                ? $toolChoice->name()
+                : $toolChoice;
 
-        return $this;
+            return $this;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 }

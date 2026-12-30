@@ -71,26 +71,30 @@ class PendingRequest
      */
     public function asText(?callable $callback = null): Response
     {
-        $request = $this->toRequest();
-
-        $context = Telemetry::start(TelemetryOperation::Text, $this->providerKey(), $request->model(), $request, $this->telemetryUserId, $this->telemetrySessionId);
-
         try {
-            $response = ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): Response => $this->provider->text($request));
+            $request = $this->toRequest();
 
-            Telemetry::completed($context, $response, $response->finishReason, $response->usage);
+            $context = Telemetry::start(TelemetryOperation::Text, $this->providerKey(), $request->model(), $request, $this->telemetryUserId, $this->telemetrySessionId);
 
-            if ($callback !== null) {
-                $callback($this, $response);
+            try {
+                $response = ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): Response => $this->provider->text($request));
+
+                Telemetry::completed($context, $response, $response->finishReason, $response->usage);
+
+                if ($callback !== null) {
+                    $callback($this, $response);
+                }
+
+                return $response;
+            } catch (RequestException $e) {
+                Telemetry::failed($context, $e);
+
+                TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
+            } finally {
+                Telemetry::end($context);
             }
-
-            return $response;
-        } catch (RequestException $e) {
-            Telemetry::failed($context, $e);
-
-            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
-        } finally {
-            Telemetry::end($context);
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 
@@ -99,50 +103,54 @@ class PendingRequest
      */
     public function asStream(): Generator
     {
-        $failureUsage = null;
-        $request = $this->toRequest();
-
-        $context = Telemetry::start(TelemetryOperation::Stream, $this->providerKey(), $request->model(), $request, $this->telemetryUserId, $this->telemetrySessionId);
-
         try {
-            $stream = $this->provider->stream($request);
+            $failureUsage = null;
+            $request = $this->toRequest();
 
-            $events = $context instanceof TelemetryContext
-                ? Telemetry::instrumentStream($context, $stream, $request)
-                : $stream;
-            while ($events->valid()) {
-                $key = $events->key();
-                $event = $events->current();
-                if ($event instanceof ErrorEvent && $event->errorType === 'stream_read_failed') {
-                    $failureUsage = $event->failureUsage;
+            $context = Telemetry::start(TelemetryOperation::Stream, $this->providerKey(), $request->model(), $request, $this->telemetryUserId, $this->telemetrySessionId);
+
+            try {
+                $stream = $this->provider->stream($request);
+
+                $events = $context instanceof TelemetryContext
+                    ? Telemetry::instrumentStream($context, $stream, $request)
+                    : $stream;
+                while ($events->valid()) {
+                    $key = $events->key();
+                    $event = $events->current();
+                    if ($event instanceof ErrorEvent && $event->errorType === 'stream_read_failed') {
+                        $failureUsage = $event->failureUsage;
+                    }
+                    try {
+                        $sent = yield $key => $event;
+                    } catch (Throwable $consumerException) { // @phpstan-ignore catch.neverThrown (Generator::throw() injects at yield; covered by published compatibility tests.)
+                        $events->throw($consumerException);
+
+                        continue;
+                    }
+                    $events->send($sent);
                 }
+            } catch (RequestException $e) {
+                Telemetry::failed($context, TraceArguments::remove($e));
+
                 try {
-                    $sent = yield $key => $event;
-                } catch (Throwable $consumerException) { // @phpstan-ignore catch.neverThrown (Generator::throw() injects at yield; covered by published compatibility tests.)
-                    $events->throw($consumerException);
-
-                    continue;
+                    TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
+                } catch (PrismException $mapped) {
+                    throw $mapped->withStreamFailureUsage($failureUsage);
                 }
-                $events->send($sent);
-            }
-        } catch (RequestException $e) {
-            Telemetry::failed($context, TraceArguments::remove($e));
+            } catch (Throwable $failure) {
+                try {
+                    ConnectionErrors::replaceFrom(class_basename($this->provider), static fn () => throw $failure);
+                } catch (Throwable $e) {
+                    Telemetry::failed($context, $e);
 
-            try {
-                TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
-            } catch (PrismException $mapped) {
-                throw $mapped->withStreamFailureUsage($failureUsage);
+                    throw $e;
+                }
+            } finally {
+                Telemetry::end($context);
             }
-        } catch (Throwable $failure) {
-            try {
-                ConnectionErrors::replaceFrom(class_basename($this->provider), static fn () => throw $failure);
-            } catch (Throwable $e) {
-                Telemetry::failed($context, $e);
-
-                throw $e;
-            }
-        } finally {
-            Telemetry::end($context);
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 
@@ -182,55 +190,59 @@ class PendingRequest
 
     public function toRequest(): Request
     {
-        if ($this->messages && $this->hasPrompt()) {
-            throw PrismException::promptOrMessages();
-        }
+        try {
+            if ($this->messages && $this->hasPrompt()) {
+                throw PrismException::promptOrMessages();
+            }
 
-        $messages = [...$this->threadMessages(), ...$this->messages];
+            $messages = [...$this->threadMessages(), ...$this->messages];
 
-        if ($this->hasPrompt()) {
-            $messages[] = new UserMessage($this->prompt, $this->additionalContent);
-        }
+            if ($this->hasPrompt()) {
+                $messages[] = new UserMessage($this->prompt, $this->additionalContent);
+            }
 
-        CacheHints::warnIfMisordered($messages);
+            CacheHints::warnIfMisordered($messages);
 
-        $tools = $this->tools;
+            $tools = $this->tools;
 
-        if (! $this->toolErrorHandlingEnabled && filled($tools)) {
-            $tools = array_map(
-                callback: fn (Tool $tool): Tool => is_null($tool->failedHandler()) ? $tool : $tool->withoutErrorHandling(),
-                array: $tools
+            if (! $this->toolErrorHandlingEnabled && filled($tools)) {
+                $tools = array_map(
+                    callback: fn (Tool $tool): Tool => is_null($tool->failedHandler()) ? $tool : $tool->withoutErrorHandling(),
+                    array: $tools
+                );
+            }
+
+            $request = new Request(
+                model: $this->model,
+                providerKey: $this->providerKey(),
+                systemPrompts: $this->systemPrompts,
+                prompt: $this->prompt,
+                messages: $messages,
+                maxSteps: $this->maxSteps,
+                maxTokens: $this->maxTokens,
+                temperature: $this->temperature,
+                topP: $this->topP,
+                topK: $this->topK,
+                tools: $tools,
+                clientOptions: $this->clientOptions,
+                clientRetry: $this->clientRetry,
+                toolChoice: $this->toolChoice,
+                providerOptions: $this->providerOptions,
+                providerTools: $this->providerTools,
+                reasoningEnabled: $this->reasoningEnabled,
             );
+
+            $request->admitsStepsWith($this->stepAdmission);
+
+            // The request is checked by the key its format pairs a tool result by.
+            if (isset($this->provider)) {
+                $this->provider->markRequestFormat($request);
+                $request->isSentBy($this->providerKey(), ReplayPreflight::handlerOf($this->provider, $request));
+            }
+
+            return $request;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
-
-        $request = new Request(
-            model: $this->model,
-            providerKey: $this->providerKey(),
-            systemPrompts: $this->systemPrompts,
-            prompt: $this->prompt,
-            messages: $messages,
-            maxSteps: $this->maxSteps,
-            maxTokens: $this->maxTokens,
-            temperature: $this->temperature,
-            topP: $this->topP,
-            topK: $this->topK,
-            tools: $tools,
-            clientOptions: $this->clientOptions,
-            clientRetry: $this->clientRetry,
-            toolChoice: $this->toolChoice,
-            providerOptions: $this->providerOptions,
-            providerTools: $this->providerTools,
-            reasoningEnabled: $this->reasoningEnabled,
-        );
-
-        $request->admitsStepsWith($this->stepAdmission);
-
-        // The request is checked by the key its format pairs a tool result by.
-        if (isset($this->provider)) {
-            $this->provider->markRequestFormat($request);
-            $request->isSentBy($this->providerKey(), ReplayPreflight::handlerOf($this->provider, $request));
-        }
-
-        return $request;
     }
 }

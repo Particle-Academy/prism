@@ -13,6 +13,7 @@ use Prism\Prism\Concerns\HasProviderOptions;
 use Prism\Prism\Support\ConnectionErrors;
 use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\ValueObjects\Media\Audio;
+use Throwable;
 
 class PendingRequest
 {
@@ -41,79 +42,103 @@ class PendingRequest
 
     public function asAudio(): AudioResponse
     {
-        $request = $this->toTextToSpeechRequest();
-
         try {
-            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): AudioResponse => $this->provider->textToSpeech($request));
-        } catch (RequestException $e) {
-            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
+            $request = $this->toTextToSpeechRequest();
+
+            try {
+                return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): AudioResponse => $this->provider->textToSpeech($request));
+            } catch (RequestException $e) {
+                TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 
     public function asText(): TextResponse
     {
-        $request = $this->toSpeechToTextRequest();
-
         try {
-            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): TextResponse => $this->provider->speechToText($request));
-        } catch (RequestException $e) {
-            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
+            $request = $this->toSpeechToTextRequest();
+
+            try {
+                return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): TextResponse => $this->provider->speechToText($request));
+            } catch (RequestException $e) {
+                TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 
     public function asTextProviderId(): ProviderIdResponse
     {
-        $request = $this->toSpeechToTextRequest();
-
         try {
-            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): ProviderIdResponse => $this->provider->speechToTextProviderId($request));
-        } catch (RequestException $e) {
-            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
+            $request = $this->toSpeechToTextRequest();
+
+            try {
+                return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): ProviderIdResponse => $this->provider->speechToTextProviderId($request));
+            } catch (RequestException $e) {
+                TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 
     public function asTextAsync(): TextResponse
     {
-        $request = $this->toSpeechToTextAsyncRequest();
-
         try {
-            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): TextResponse => $this->provider->speechToTextAsync($request));
-        } catch (RequestException $e) {
-            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
+            $request = $this->toSpeechToTextAsyncRequest();
+
+            try {
+                return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): TextResponse => $this->provider->speechToTextAsync($request));
+            } catch (RequestException $e) {
+                TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 
     public function toTextToSpeechRequest(): TextToSpeechRequest
     {
-        if (! is_string($this->input)) {
-            throw new InvalidArgumentException('Text-to-speech requires string input');
-        }
+        try {
+            if (! is_string($this->input)) {
+                throw new InvalidArgumentException('Text-to-speech requires string input');
+            }
 
-        return new TextToSpeechRequest(
-            model: $this->model,
-            providerKey: $this->providerKey(),
-            input: $this->input,
-            voice: $this->voice,
-            clientOptions: $this->clientOptions,
-            clientRetry: $this->clientRetry,
-            providerOptions: $this->providerOptions,
-        );
+            return new TextToSpeechRequest(
+                model: $this->model,
+                providerKey: $this->providerKey(),
+                input: $this->input,
+                voice: $this->voice,
+                clientOptions: $this->clientOptions,
+                clientRetry: $this->clientRetry,
+                providerOptions: $this->providerOptions,
+            );
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     public function toSpeechToTextRequest(): SpeechToTextRequest
     {
-        if (! ($this->input instanceof Audio)) {
-            throw new InvalidArgumentException('Speech-to-text requires Audio input');
-        }
+        try {
+            if (! ($this->input instanceof Audio)) {
+                throw new InvalidArgumentException('Speech-to-text requires Audio input');
+            }
 
-        return new SpeechToTextRequest(
-            model: $this->model,
-            providerKey: $this->providerKey(),
-            input: $this->input,
-            clientOptions: $this->clientOptions,
-            clientRetry: $this->clientRetry,
-            providerOptions: $this->providerOptions,
-        );
+            return new SpeechToTextRequest(
+                model: $this->model,
+                providerKey: $this->providerKey(),
+                input: $this->input,
+                clientOptions: $this->clientOptions,
+                clientRetry: $this->clientRetry,
+                providerOptions: $this->providerOptions,
+            );
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     protected function toSpeechToTextAsyncRequest(): SpeechToTextAsyncRequest

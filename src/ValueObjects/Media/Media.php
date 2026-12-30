@@ -25,6 +25,7 @@ use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
 use Prism\Prism\Exceptions\PrismUrlRefused;
 use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Support\BoundedSink;
+use Prism\Prism\Support\ConnectionErrors;
 use Prism\Prism\Support\HostResolver;
 use Prism\Prism\Support\PublicUrl;
 use Prism\Prism\Support\TraceArguments;
@@ -96,62 +97,70 @@ class Media implements Arrayable
 
     public static function fromLocalPath(string $path, ?string $mimeType = null): static
     {
-        if (! is_file($path)) {
-            throw new InvalidArgumentException("$path is not a file");
+        try {
+            if (! is_file($path)) {
+                throw new InvalidArgumentException("$path is not a file");
+            }
+
+            // Not `?: ''` — a file holding just "0" is falsy but not empty.
+            $content = file_get_contents($path);
+
+            if ($content === false || $content === '') {
+                throw new InvalidArgumentException("$path is empty");
+            }
+
+            if (! $mimeType && ! ($mimeType = File::mimeType($path))) {
+                throw new InvalidArgumentException("Could not determine mime type for {$path}");
+            }
+
+            /** @phpstan-ignore-next-line */
+            $instance = new static;
+
+            $instance->localPath = $path;
+            $instance->rawContent = $content;
+            $instance->mimeType = $mimeType;
+
+            return $instance;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
-
-        // Not `?: ''` — a file holding just "0" is falsy but not empty.
-        $content = file_get_contents($path);
-
-        if ($content === false || $content === '') {
-            throw new InvalidArgumentException("$path is empty");
-        }
-
-        if (! $mimeType && ! ($mimeType = File::mimeType($path))) {
-            throw new InvalidArgumentException("Could not determine mime type for {$path}");
-        }
-
-        /** @phpstan-ignore-next-line */
-        $instance = new static;
-
-        $instance->localPath = $path;
-        $instance->rawContent = $content;
-        $instance->mimeType = $mimeType;
-
-        return $instance;
     }
 
     public static function fromStoragePath(string $path, ?string $diskName = null): static
     {
-        /** @var FilesystemAdapter */
-        $disk = Storage::disk($diskName);
+        try {
+            /** @var FilesystemAdapter */
+            $disk = Storage::disk($diskName);
 
-        $diskName ??= 'default';
+            $diskName ??= 'default';
 
-        if (! $disk->exists($path)) {
-            throw new InvalidArgumentException("$path does not exist on the '$diskName' disk");
+            if (! $disk->exists($path)) {
+                throw new InvalidArgumentException("$path does not exist on the '$diskName' disk");
+            }
+
+            $content = $disk->get($path);
+
+            if (! $content) {
+                throw new InvalidArgumentException("$path on the '$diskName' disk is empty.");
+            }
+
+            $mimeType = $disk->mimeType($path);
+
+            if (! $mimeType) {
+                throw new InvalidArgumentException("Could not determine mime type for {$path} on the '$diskName' disk");
+            }
+
+            /** @phpstan-ignore-next-line */
+            $instance = new static;
+
+            $instance->storagePath = $path;
+            $instance->rawContent = $content;
+            $instance->mimeType = $mimeType;
+
+            return $instance;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
-
-        $content = $disk->get($path);
-
-        if (! $content) {
-            throw new InvalidArgumentException("$path on the '$diskName' disk is empty.");
-        }
-
-        $mimeType = $disk->mimeType($path);
-
-        if (! $mimeType) {
-            throw new InvalidArgumentException("Could not determine mime type for {$path} on the '$diskName' disk");
-        }
-
-        /** @phpstan-ignore-next-line */
-        $instance = new static;
-
-        $instance->storagePath = $path;
-        $instance->rawContent = $content;
-        $instance->mimeType = $mimeType;
-
-        return $instance;
     }
 
     public static function fromUrl(#[\SensitiveParameter] string $url, ?string $mimeType = null): static
@@ -319,21 +328,25 @@ class Media implements Arrayable
      */
     public function rawContent(): ?string
     {
-        if ($this->rawContent !== null && $this->rawContent !== '') {
+        try {
+            if ($this->rawContent !== null && $this->rawContent !== '') {
+                return $this->rawContent;
+            }
+            if ($this->localPath) {
+                // Not `?: null` — "0" is falsy but is real file content.
+                $content = file_get_contents($this->localPath);
+
+                $this->rawContent = $content === false ? null : $content;
+            } elseif ($this->storagePath) {
+                $this->rawContent = Storage::get($this->storagePath);
+            } elseif ($this->base64 !== null) {
+                $this->rawContent = base64_decode($this->base64);
+            }
+
             return $this->rawContent;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
-        if ($this->localPath) {
-            // Not `?: null` — "0" is falsy but is real file content.
-            $content = file_get_contents($this->localPath);
-
-            $this->rawContent = $content === false ? null : $content;
-        } elseif ($this->storagePath) {
-            $this->rawContent = Storage::get($this->storagePath);
-        } elseif ($this->base64 !== null) {
-            $this->rawContent = base64_decode($this->base64);
-        }
-
-        return $this->rawContent;
     }
 
     /**
@@ -403,33 +416,37 @@ class Media implements Arrayable
      */
     public function resource()
     {
-        if ($this->localPath) {
-            $resource = fopen($this->localPath, 'r');
-            if ($resource === false) {
-                throw new InvalidArgumentException("Cannot open file: {$this->localPath}");
+        try {
+            if ($this->localPath) {
+                $resource = fopen($this->localPath, 'r');
+                if ($resource === false) {
+                    throw new InvalidArgumentException("Cannot open file: {$this->localPath}");
+                }
+
+                return $resource;
             }
 
-            return $resource;
-        }
+            if ($this->rawContent || $this->base64) {
+                return $this->createStreamFromContent($this->rawContent());
+            }
 
-        if ($this->rawContent || $this->base64) {
-            return $this->createStreamFromContent($this->rawContent());
-        }
+            // A URL is NOT fetched to make a stream. This path used to, and every
+            // audio handler and OpenAI image edits reach it on an ordinary call —
+            // so a request-derived `Audio::fromUrl()` had this process fetch the
+            // URL. Refused with the explicit alternative named, because a caller
+            // who meant to resolve a trusted URL needs to know how.
+            if ($this->url !== null) {
+                throw new InvalidArgumentException(
+                    'Media built from a URL has no bytes to stream, and Prism no longer fetches a URL implicitly. '
+                    .'Call fetchUrlContent() first, with a URL you have decided to trust — reading media bytes used '
+                    .'to fetch them automatically, which made any request-derived URL a server-side fetch.'
+                );
+            }
 
-        // A URL is NOT fetched to make a stream. This path used to, and every
-        // audio handler and OpenAI image edits reach it on an ordinary call —
-        // so a request-derived `Audio::fromUrl()` had this process fetch the
-        // URL. Refused with the explicit alternative named, because a caller
-        // who meant to resolve a trusted URL needs to know how.
-        if ($this->url !== null) {
-            throw new InvalidArgumentException(
-                'Media built from a URL has no bytes to stream, and Prism no longer fetches a URL implicitly. '
-                .'Call fetchUrlContent() first, with a URL you have decided to trust — reading media bytes used '
-                .'to fetch them automatically, which made any request-derived URL a server-side fetch.'
-            );
+            throw new InvalidArgumentException('Cannot create resource from media');
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
-
-        throw new InvalidArgumentException('Cannot create resource from media');
     }
 
     /**
@@ -449,39 +466,43 @@ class Media implements Arrayable
      */
     public function fetchUrlContent(): static
     {
-        if (! $this->url) {
-            return $this;
-        }
-
         try {
-            /** @var Response */
-            $response = Http::get($this->url);
-            $content = $response->body();
-        } catch (ConnectionException|GuzzleException|InvalidArgumentException $failure) {
-            // The new error has no previous one and names no part of the URL.
-            // Only the number cURL gives is kept.
-            $text = preg_match('/^cURL error (\d{1,3}):/', $failure->getMessage(), $matches) === 1
-                ? sprintf('The media URL could not be fetched (cURL error %d).', (int) $matches[1])
-                : 'The media URL could not be fetched.';
+            if (! $this->url) {
+                return $this;
+            }
 
-            throw $failure instanceof ConnectionException ? new ConnectionException($text) : new PrismException($text);
+            try {
+                /** @var Response */
+                $response = Http::withMiddleware(ConnectionErrors::middleware())->get($this->url);
+                $content = $response->body();
+            } catch (ConnectionException|GuzzleException|InvalidArgumentException $failure) {
+                // The new error has no previous one and names no part of the URL.
+                // Only the number cURL gives is kept.
+                $text = preg_match('/^cURL error (\d{1,3}):/', $failure->getMessage(), $matches) === 1
+                    ? sprintf('The media URL could not be fetched (cURL error %d).', (int) $matches[1])
+                    : 'The media URL could not be fetched.';
+
+                throw $failure instanceof ConnectionException ? new ConnectionException($text) : new PrismException($text);
+            }
+
+            $this->refuseErrorStatus($response);
+
+            if (! $content) {
+                throw new InvalidArgumentException('The media URL returned no content.');
+            }
+
+            $mimeType = (new finfo(FILEINFO_MIME_TYPE))->buffer($content);
+
+            if (! $mimeType) {
+                throw new InvalidArgumentException('The mime type of the media could not be determined.');
+            }
+
+            $this->rawContent = $content;
+
+            return $this;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
-
-        $this->refuseErrorStatus($response);
-
-        if (! $content) {
-            throw new InvalidArgumentException('The media URL returned no content.');
-        }
-
-        $mimeType = (new finfo(FILEINFO_MIME_TYPE))->buffer($content);
-
-        if (! $mimeType) {
-            throw new InvalidArgumentException('The mime type of the media could not be determined.');
-        }
-
-        $this->rawContent = $content;
-
-        return $this;
     }
 
     /**
@@ -974,7 +995,7 @@ class Media implements Arrayable
         // Pinned to curl, whatever handler Guzzle would choose by default:
         // only curl bounds the fetch in total.
         $handler = self::CURL_HANDLER;
-        $client = Http::withoutRedirecting()->setHandler(new $handler);
+        $client = Http::withoutRedirecting()->withMiddleware(ConnectionErrors::middleware())->setHandler(new $handler);
         $timeout = self::$testSeams['clientTimeout'] ?? null;
 
         return is_int($timeout) ? $client->timeout($timeout) : $client;

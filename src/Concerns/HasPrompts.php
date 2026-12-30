@@ -6,6 +6,7 @@ namespace Prism\Prism\Concerns;
 
 use Illuminate\Contracts\View\View;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\ValueObjects\Media\Audio;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
@@ -13,6 +14,7 @@ use Prism\Prism\ValueObjects\Media\Media;
 use Prism\Prism\ValueObjects\Media\Text;
 use Prism\Prism\ValueObjects\Media\Video;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
+use Throwable;
 
 trait HasPrompts
 {
@@ -33,35 +35,43 @@ trait HasPrompts
      */
     public function withPrompt(string|View $prompt, array $additionalContent = []): self
     {
-        if (is_string($prompt)) {
-            $this->prompt = $prompt;
-        } else {
-            $renderedPrompt = $prompt->render();
-            $this->prompt = $this->filterLivewireMorphMarkers($renderedPrompt);
+        try {
+            if (is_string($prompt)) {
+                $this->prompt = $prompt;
+            } else {
+                $renderedPrompt = $prompt->render();
+                $this->prompt = $this->filterLivewireMorphMarkers($renderedPrompt);
+            }
+
+            $this->additionalContent = $additionalContent;
+
+            return $this;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
-
-        $this->additionalContent = $additionalContent;
-
-        return $this;
     }
 
     public function withSystemPrompt(string|View|SystemMessage $message): self
     {
-        if ($message instanceof SystemMessage) {
-            $this->systemPrompts[] = $message;
+        try {
+            if ($message instanceof SystemMessage) {
+                $this->systemPrompts[] = $message;
+
+                return $this;
+            }
+
+            if (is_string($message)) {
+                $this->systemPrompts[] = new SystemMessage($message);
+            } else {
+                $renderedMessage = $message->render();
+                $filteredMessage = $this->filterLivewireMorphMarkers($renderedMessage);
+                $this->systemPrompts[] = new SystemMessage($filteredMessage);
+            }
 
             return $this;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
-
-        if (is_string($message)) {
-            $this->systemPrompts[] = new SystemMessage($message);
-        } else {
-            $renderedMessage = $message->render();
-            $filteredMessage = $this->filterLivewireMorphMarkers($renderedMessage);
-            $this->systemPrompts[] = new SystemMessage($filteredMessage);
-        }
-
-        return $this;
     }
 
     /**
@@ -71,16 +81,20 @@ trait HasPrompts
      */
     public function withSystemPrompts(array $messages): self
     {
-        foreach ($messages as $message) {
-            /** @var mixed $message what an app gives is not known here */
-            if (! $message instanceof SystemMessage) {
-                throw new PrismException('withSystemPrompts() takes only SystemMessage objects.');
+        try {
+            foreach ($messages as $message) {
+                /** @var mixed $message what an app gives is not known here */
+                if (! $message instanceof SystemMessage) {
+                    throw new PrismException('withSystemPrompts() takes only SystemMessage objects.');
+                }
             }
+
+            $this->systemPrompts = $messages;
+
+            return $this;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
-
-        $this->systemPrompts = $messages;
-
-        return $this;
     }
 
     /**

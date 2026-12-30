@@ -6,8 +6,10 @@ namespace Prism\Prism\Moderation;
 
 use Illuminate\Contracts\Support\Arrayable;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\ValueObjects\Meta;
 use Prism\Prism\ValueObjects\ModerationResult;
+use Throwable;
 
 /**
  * @implements Arrayable<string, mixed>
@@ -53,19 +55,23 @@ readonly class Response implements Arrayable
      */
     public function flagged(): array
     {
-        if ($this->results === []) {
-            throw new PrismException('The moderation response has no results, so it does not say whether the content was flagged.');
-        }
-
-        $flagged = [];
-
-        foreach ($this->results as $result) {
-            if ($result->flagged) {
-                $flagged[] = $result;
+        try {
+            if ($this->results === []) {
+                throw new PrismException('The moderation response has no results, so it does not say whether the content was flagged.');
             }
-        }
 
-        return $flagged;
+            $flagged = [];
+
+            foreach ($this->results as $result) {
+                if ($result->flagged) {
+                    $flagged[] = $result;
+                }
+            }
+
+            return $flagged;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     /**

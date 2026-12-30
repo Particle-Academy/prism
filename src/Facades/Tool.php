@@ -7,7 +7,9 @@ namespace Prism\Prism\Facades;
 use BadMethodCallException;
 use Closure;
 use Prism\Prism\Contracts\Schema;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Tool as BaseTool;
+use Throwable;
 
 /**
  * @method static BaseTool as(string $name)
@@ -28,12 +30,16 @@ class Tool
     /** @param array<int, mixed> $arguments */
     public static function __callStatic(string $method, array $arguments): BaseTool
     {
-        $instance = new BaseTool;
+        try {
+            $instance = new BaseTool;
 
-        if (method_exists($instance, $method)) {
-            return $instance->$method(...$arguments);
+            if (method_exists($instance, $method)) {
+                return $instance->$method(...$arguments);
+            }
+
+            throw new BadMethodCallException("Method {$method} does not exist.");
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
-
-        throw new BadMethodCallException("Method {$method} does not exist.");
     }
 }

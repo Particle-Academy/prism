@@ -12,6 +12,7 @@ use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Support\ConnectionErrors;
 use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\ValueObjects\Media\Image;
+use Throwable;
 
 class PendingRequest
 {
@@ -27,35 +28,42 @@ class PendingRequest
      */
     public function withInput(string|Image|array ...$inputs): self
     {
-        foreach ($inputs as $input) {
-            if (is_array($input)) {
-                foreach ($input as $item) {
-                    if (! is_string($item) && ! $item instanceof Image) {
-                        throw new PrismException('Array items must be strings or Image instances');
+        try {
+            foreach ($inputs as $input) {
+                if (is_array($input)) {
+                    foreach ($input as $item) {
+                        if (! is_string($item) && ! $item instanceof Image) {
+                            throw new PrismException('Array items must be strings or Image instances');
+                        }
+                        $this->inputs[] = $item;
                     }
-                    $this->inputs[] = $item;
+                } else {
+                    $this->inputs[] = $input;
                 }
-            } else {
-                $this->inputs[] = $input;
             }
-        }
 
-        return $this;
+            return $this;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     public function asModeration(): Response
     {
-
-        if ($this->inputs === []) {
-            throw new PrismException('Moderation input is required');
-        }
-
-        $request = $this->toRequest();
-
         try {
-            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): Response => $this->provider->moderation($request));
-        } catch (RequestException $e) {
-            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
+            if ($this->inputs === []) {
+                throw new PrismException('Moderation input is required');
+            }
+
+            $request = $this->toRequest();
+
+            try {
+                return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): Response => $this->provider->moderation($request));
+            } catch (RequestException $e) {
+                TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 

@@ -18,11 +18,13 @@ use Prism\Prism\Support\CallsWithoutCallId;
 use Prism\Prism\Support\ReplayableMessages;
 use Prism\Prism\Support\StoredEntries;
 use Prism\Prism\Support\ToolCallIds;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Support\UnchangedMessages;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
 use Prism\Prism\ValueObjects\ProviderTool;
 use ReflectionMethod;
+use Throwable;
 
 class Request implements PrismRequest
 {
@@ -161,28 +163,32 @@ class Request implements PrismRequest
      */
     public function messages(): array
     {
-        if ($this->readForResponse) {
-            return $this->allStoredMessages();
-        }
-
-        if ($this->readAsStored) {
-            return StoredEntries::asStored($this->messagesBeforeResume());
-        }
-
         try {
-            return ($this->unchanged ??= new UnchangedMessages)->of(
-                implode(' ', ['sent', $this->toolResultPairing, (int) $this->continuesStoredResponse, (int) $this->userTurnClosesStep, (int) $this->callIdsPerResponse]),
-                $this->messages,
-                fn (array $messages): array => ReplayableMessages::of($messages, $this->toolResultPairing, $this->continuesStoredResponse, $this->userTurnClosesStep, $this->callIdsPerResponse),
-            );
-        } catch (PrismDuplicateToolCallId|PrismUnresolvedToolResult $refusal) {
-            $stored = ReplayableMessages::asStored($this->allStoredMessages(), $this->toolResultPairing);
-
-            if ($this->everyResultPairs || ReplayableMessages::refusedAsStored($stored, $this->toolResultPairing, $this->callIdsPerResponse, $this->callWaits)) {
-                throw $refusal;
+            if ($this->readForResponse) {
+                return $this->allStoredMessages();
             }
 
-            return CallsWithoutCallId::asTheyWere($stored);
+            if ($this->readAsStored) {
+                return StoredEntries::asStored($this->messagesBeforeResume());
+            }
+
+            try {
+                return ($this->unchanged ??= new UnchangedMessages)->of(
+                    implode(' ', ['sent', $this->toolResultPairing, (int) $this->continuesStoredResponse, (int) $this->userTurnClosesStep, (int) $this->callIdsPerResponse]),
+                    $this->messages,
+                    fn (array $messages): array => ReplayableMessages::of($messages, $this->toolResultPairing, $this->continuesStoredResponse, $this->userTurnClosesStep, $this->callIdsPerResponse),
+                );
+            } catch (PrismDuplicateToolCallId|PrismUnresolvedToolResult $refusal) {
+                $stored = ReplayableMessages::asStored($this->allStoredMessages(), $this->toolResultPairing);
+
+                if ($this->everyResultPairs || ReplayableMessages::refusedAsStored($stored, $this->toolResultPairing, $this->callIdsPerResponse, $this->callWaits)) {
+                    throw $refusal;
+                }
+
+                return CallsWithoutCallId::asTheyWere($stored);
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 
@@ -220,11 +226,15 @@ class Request implements PrismRequest
      */
     public function messagesBeforeResume(): array
     {
-        return ($this->unchanged ??= new UnchangedMessages)->of(
-            implode(' ', ['before', $this->toolResultPairing, (int) $this->callIdsPerResponse]),
-            $this->messages,
-            fn (array $messages): array => ReplayableMessages::beforeResume($messages, $this->toolResultPairing, $this->callIdsPerResponse),
-        );
+        try {
+            return ($this->unchanged ??= new UnchangedMessages)->of(
+                implode(' ', ['before', $this->toolResultPairing, (int) $this->callIdsPerResponse]),
+                $this->messages,
+                fn (array $messages): array => ReplayableMessages::beforeResume($messages, $this->toolResultPairing, $this->callIdsPerResponse),
+            );
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     /**
@@ -236,19 +246,23 @@ class Request implements PrismRequest
      */
     public function storedMessages(): array
     {
-        if ((new ReflectionMethod($this, 'messages'))->class === self::class) {
-            return $this->allStoredMessages();
-        }
-
-        $sent = $this->messages;
-        $this->messages = $this->stored ?? $sent;
-        $this->readForResponse = true;
-
         try {
-            return $this->messages();
-        } finally {
-            $this->messages = $sent;
-            $this->readForResponse = false;
+            if ((new ReflectionMethod($this, 'messages'))->class === self::class) {
+                return $this->allStoredMessages();
+            }
+
+            $sent = $this->messages;
+            $this->messages = $this->stored ?? $sent;
+            $this->readForResponse = true;
+
+            try {
+                return $this->messages();
+            } finally {
+                $this->messages = $sent;
+                $this->readForResponse = false;
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 
@@ -260,7 +274,11 @@ class Request implements PrismRequest
      */
     public function allStoredMessages(): array
     {
-        return ReplayableMessages::withoutMalformedArguments($this->stored ?? $this->messages);
+        try {
+            return ReplayableMessages::withoutMalformedArguments($this->stored ?? $this->messages);
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     /**
@@ -295,12 +313,16 @@ class Request implements PrismRequest
      */
     public function whileReadAsStored(callable $read): void
     {
-        $this->readAsStored = true;
-
         try {
-            $read();
-        } finally {
-            $this->readAsStored = false;
+            $this->readAsStored = true;
+
+            try {
+                $read();
+            } finally {
+                $this->readAsStored = false;
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 

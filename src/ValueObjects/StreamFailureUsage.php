@@ -7,6 +7,7 @@ namespace Prism\Prism\ValueObjects;
 use Illuminate\Contracts\Support\Arrayable;
 use InvalidArgumentException;
 use JsonSerializable;
+use Prism\Prism\Support\TraceArguments;
 
 /** @implements Arrayable<string, mixed> */
 readonly class StreamFailureUsage implements Arrayable, JsonSerializable
@@ -24,7 +25,7 @@ readonly class StreamFailureUsage implements Arrayable, JsonSerializable
         public array $reportedFields,
     ) {
         if ($stepIndex < 0 || $reportedFields === [] || ! array_is_list($reportedFields) || count(array_unique($reportedFields)) !== count($reportedFields) || array_diff($reportedFields, array_keys($usage->toArray())) !== []) {
-            throw new InvalidArgumentException('Invalid stream failure usage fields.');
+            throw TraceArguments::remove(new InvalidArgumentException('Invalid stream failure usage fields.'));
         }
 
         $this->status = 'provisional';

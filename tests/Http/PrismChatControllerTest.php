@@ -25,6 +25,19 @@ use Prism\Prism\ValueObjects\Meta;
 use Prism\Prism\ValueObjects\Usage;
 use Throwable;
 
+it('answers a request that names no model with what is wrong', function (): void {
+    $this->postJson('prism/openai/v1/chat/completions', ['messages' => 'no list', 'stream' => 'no yes or no'])
+        ->assertStatus(422)
+        ->assertExactJson([
+            'message' => 'The stream field must be true or false. (and 2 more errors)',
+            'errors' => [
+                'stream' => ['The stream field must be true or false.'],
+                'model' => ['The model field is required.'],
+                'messages' => ['The messages field must be an array.'],
+            ],
+        ]);
+});
+
 it('handles chat requests successfully', function (): void {
     $this->freezeTime();
     $generator = Mockery::mock(PendingRequest::class);

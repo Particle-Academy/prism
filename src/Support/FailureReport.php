@@ -12,7 +12,7 @@ class FailureReport
     public static function send(Throwable $error): void
     {
         try {
-            report($error);
+            report(TraceArguments::remove($error));
         } catch (Throwable) {
             // A failing report must not take the place of the end of the answer.
         }

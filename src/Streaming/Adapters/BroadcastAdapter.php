@@ -48,6 +48,7 @@ use Prism\Prism\Streaming\Events\ToolCallDeltaEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\Events\ToolResultEvent;
 use Prism\Prism\Support\FailureReport;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Text\PendingRequest;
 use Throwable;
 
@@ -67,31 +68,35 @@ class BroadcastAdapter
      */
     public function __invoke(Generator $events, ?PendingRequest $pendingRequest = null, ?callable $callback = null): void
     {
-        /** @var Collection<int, StreamEvent> $collectedEvents */
-        $collectedEvents = new Collection;
-
         try {
-            foreach ($events as $event) {
-                $collectedEvents->push($event);
-                event($this->broadcastEvent($event));
-            }
-        } catch (Throwable $e) {
-            $answer = $this->answerFailure($e, $collectedEvents);
+            /** @var Collection<int, StreamEvent> $collectedEvents */
+            $collectedEvents = new Collection;
 
-            if ($answer instanceof ErrorEvent) {
-                $this->besideTheFailure(fn () => event($this->broadcastEvent($answer)));
+            try {
+                foreach ($events as $event) {
+                    $collectedEvents->push($event);
+                    event($this->broadcastEvent($event));
+                }
+            } catch (Throwable $e) {
+                $answer = $this->answerFailure($e, $collectedEvents);
+
+                if ($answer instanceof ErrorEvent) {
+                    $this->besideTheFailure(fn () => event($this->broadcastEvent($answer)));
+                }
+
+                if ($callback !== null && $pendingRequest instanceof PendingRequest) {
+                    $this->besideTheFailure(fn () => $callback($pendingRequest, $collectedEvents));
+                }
+
+                // Whoever catches it reports it.
+                throw $e;
             }
 
             if ($callback !== null && $pendingRequest instanceof PendingRequest) {
-                $this->besideTheFailure(fn () => $callback($pendingRequest, $collectedEvents));
+                $callback($pendingRequest, $collectedEvents);
             }
-
-            // Whoever catches it reports it.
-            throw $e;
-        }
-
-        if ($callback !== null && $pendingRequest instanceof PendingRequest) {
-            $callback($pendingRequest, $collectedEvents);
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 

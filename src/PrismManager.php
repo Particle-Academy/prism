@@ -30,7 +30,9 @@ use Prism\Prism\Providers\XAI\XAI;
 use Prism\Prism\Providers\Z\Z;
 use Prism\Prism\Support\PerCallUrl;
 use Prism\Prism\Support\ProviderKey;
+use Prism\Prism\Support\TraceArguments;
 use SensitiveParameter;
+use Throwable;
 
 class PrismManager
 {
@@ -88,45 +90,49 @@ class PrismManager
      *
      * @throws InvalidArgumentException
      */
-    public function resolve(ProviderEnum|string $name, #[SensitiveParameter] array $providerConfig = []): Provider
+    public function resolve(#[SensitiveParameter] ProviderEnum|string $name, #[SensitiveParameter] array $providerConfig = []): Provider
     {
-        $name = $this->resolveName($name);
+        try {
+            $name = $this->resolveName($name);
 
-        $compatible = $this->compatibleEntry($name);
+            $compatible = $this->compatibleEntry($name);
 
-        if ($compatible !== null) {
-            return $this->createCompatibleProvider(...$compatible, overrides: $providerConfig);
-        }
-
-        $configured = $this->getConfig($name);
-
-        // Both urls are checked, before anything is built: a padded configured
-        // url is a misconfiguration even when this call overrides it.
-        $this->assertUrlIsClean($configured['url'] ?? null);
-        $this->assertUrlIsClean($providerConfig['url'] ?? null);
-        $this->assertPerCallUrlAllowed($configured, $providerConfig);
-
-        $config = $this->mergeConfig($configured, $providerConfig);
-
-        if (isset($this->customCreators[$name])) {
-            return $this->callCustomCreator($name, $config);
-        }
-
-        $config = $this->withCleanKeys($config);
-
-        $factory = sprintf('create%sProvider', ucfirst($name));
-
-        if (method_exists($this, $factory)) {
-            // A key left behind by a new endpoint is an empty key, not a
-            // misconfiguration. A key set to null still reaches the factory.
-            if ($this->changesEndpoint($configured, $providerConfig) && ! array_key_exists('api_key', $providerConfig)) {
-                $config['api_key'] = '';
+            if ($compatible !== null) {
+                return $this->createCompatibleProvider(...$compatible, overrides: $providerConfig);
             }
 
-            return $this->{$factory}($config);
-        }
+            $configured = $this->getConfig($name);
 
-        throw new InvalidArgumentException("Provider [{$name}] is not supported.");
+            // Both urls are checked, before anything is built: a padded configured
+            // url is a misconfiguration even when this call overrides it.
+            $this->assertUrlIsClean($configured['url'] ?? null);
+            $this->assertUrlIsClean($providerConfig['url'] ?? null);
+            $this->assertPerCallUrlAllowed($configured, $providerConfig);
+
+            $config = $this->mergeConfig($configured, $providerConfig);
+
+            if (isset($this->customCreators[$name])) {
+                return $this->callCustomCreator($name, $config);
+            }
+
+            $config = $this->withCleanKeys($config);
+
+            $factory = sprintf('create%sProvider', ucfirst($name));
+
+            if (method_exists($this, $factory)) {
+                // A key left behind by a new endpoint is an empty key, not a
+                // misconfiguration. A key set to null still reaches the factory.
+                if ($this->changesEndpoint($configured, $providerConfig) && ! array_key_exists('api_key', $providerConfig)) {
+                    $config['api_key'] = '';
+                }
+
+                return $this->{$factory}($config);
+            }
+
+            throw new InvalidArgumentException("Provider [{$name}] is not supported.");
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     /**
@@ -146,25 +152,29 @@ class PrismManager
      */
     public function extend(string $provider, Closure $callback, bool $replace = false): self
     {
-        if (! $this->isValidProviderName($provider)) {
-            throw new InvalidArgumentException(
-                'That is not a valid provider name: a provider name must start with an ASCII letter or digit, contain only ASCII letters, digits, ".", "_" and "-", and be at most 64 characters long.'
-            );
+        try {
+            if (! $this->isValidProviderName($provider)) {
+                throw new InvalidArgumentException(
+                    'That is not a valid provider name: a provider name must start with an ASCII letter or digit, contain only ASCII letters, digits, ".", "_" and "-", and be at most 64 characters long.'
+                );
+            }
+
+            if (! $replace && $this->isRegistered($provider)) {
+                throw new InvalidArgumentException(
+                    "Provider [{$provider}] is already registered. Pass replace: true to replace it."
+                );
+            }
+
+            $this->customCreators[$provider] = $callback;
+
+            if ($replace) {
+                $this->replaced[strtolower($provider)] = true;
+            }
+
+            return $this;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
-
-        if (! $replace && $this->isRegistered($provider)) {
-            throw new InvalidArgumentException(
-                "Provider [{$provider}] is already registered. Pass replace: true to replace it."
-            );
-        }
-
-        $this->customCreators[$provider] = $callback;
-
-        if ($replace) {
-            $this->replaced[strtolower($provider)] = true;
-        }
-
-        return $this;
     }
 
     protected function isRegistered(string $provider): bool

@@ -48,6 +48,8 @@ For a streamed response, `timeout` limits each wait while connecting and receivi
 
 These client options configure the HTTP transport, not the provider's JSON body. Check [Azure streaming](/providers/azure#streaming) before relying on Laravel client settings for that provider's native v1 path. Explicit media fetches have their own behavior; the provider timeout is not a global limit for every operation in your application.
 
+Laravel's `ConnectionFailed` event and Guzzle's `on_stats` option hand your application the request itself, with its headers, so do not write those objects, or the errors in them, to a log.
+
 ## Retries
 
 `withClientRetry()` accepts the Laravel HTTP client's attempt count or delay array, optional delay, retry predicate and throw flag:

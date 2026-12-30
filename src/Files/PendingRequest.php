@@ -10,6 +10,7 @@ use Prism\Prism\Concerns\ConfiguresProviders;
 use Prism\Prism\Concerns\HasProviderOptions;
 use Prism\Prism\Support\ConnectionErrors;
 use Prism\Prism\Support\TraceArguments;
+use Throwable;
 
 class PendingRequest
 {
@@ -19,56 +20,76 @@ class PendingRequest
 
     public function upload(string $content, string $filename, ?string $mimeType = null): FileData
     {
-        $request = $this->toUploadRequest($content, $filename, $mimeType);
-
         try {
-            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): FileData => $this->provider->uploadFile($request));
-        } catch (RequestException $e) {
-            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
+            $request = $this->toUploadRequest($content, $filename, $mimeType);
+
+            try {
+                return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): FileData => $this->provider->uploadFile($request));
+            } catch (RequestException $e) {
+                TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 
     public function list(?int $limit = null, ?string $afterId = null, ?string $beforeId = null): FileListResult
     {
-        $request = $this->toListRequest($limit, $afterId, $beforeId);
-
         try {
-            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): FileListResult => $this->provider->listFiles($request));
-        } catch (RequestException $e) {
-            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
+            $request = $this->toListRequest($limit, $afterId, $beforeId);
+
+            try {
+                return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): FileListResult => $this->provider->listFiles($request));
+            } catch (RequestException $e) {
+                TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 
     public function getMetadata(string $fileId): FileData
     {
-        $request = $this->toGetMetadataRequest($fileId);
-
         try {
-            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): FileData => $this->provider->getFileMetadata($request));
-        } catch (RequestException $e) {
-            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
+            $request = $this->toGetMetadataRequest($fileId);
+
+            try {
+                return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): FileData => $this->provider->getFileMetadata($request));
+            } catch (RequestException $e) {
+                TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 
     public function delete(string $fileId): DeleteFileResult
     {
-        $request = $this->toDeleteRequest($fileId);
-
         try {
-            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): DeleteFileResult => $this->provider->deleteFile($request));
-        } catch (RequestException $e) {
-            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
+            $request = $this->toDeleteRequest($fileId);
+
+            try {
+                return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): DeleteFileResult => $this->provider->deleteFile($request));
+            } catch (RequestException $e) {
+                TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 
     public function download(string $fileId): string
     {
-        $request = $this->toDownloadRequest($fileId);
-
         try {
-            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): string => $this->provider->downloadFile($request));
-        } catch (RequestException $e) {
-            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
+            $request = $this->toDownloadRequest($fileId);
+
+            try {
+                return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): string => $this->provider->downloadFile($request));
+            } catch (RequestException $e) {
+                TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 
