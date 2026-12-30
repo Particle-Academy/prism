@@ -150,7 +150,6 @@ it('runs no call of a completed reply that gives another reason than the token l
     'steered' => ['steered', null, null, 'was steered to another request'],
     'too many messages' => ['max_messages', FinishReason::Length, FinishReason::Length, ''],
     'a new word' => ['a_new_reason', null, FinishReason::Length, 'max tokens exceeded'],
-    'an empty text' => ['', null, FinishReason::Length, 'max tokens exceeded'],
     'zero' => [0, null, FinishReason::Length, 'max tokens exceeded'],
     'false' => [false, null, FinishReason::Length, 'max tokens exceeded'],
     'an empty list' => [[], null, FinishReason::Length, 'max tokens exceeded'],
@@ -181,6 +180,7 @@ it('runs the call of a completed reply that gives no reason or the token limit',
     'no details' => [REASON_BESIDE_LEFT_OUT],
     'details of null' => [null],
     'a reason of null' => [['reason' => null]],
+    'an empty text' => [['reason' => '']],
     'the token limit' => [['reason' => 'max_output_tokens']],
 ]);
 

@@ -193,8 +193,8 @@ class OutputItems
     /**
      * Whether a response that ends as completed, or leaves its status out,
      * holds a function call and gives a reason why it stopped. It ends like an
-     * incomplete one with that reason, so none of its calls runs. The token
-     * limit is no such reason, see namesTokenLimit().
+     * incomplete one with that reason, so none of its calls runs. An empty
+     * text is no reason. The token limit is none either, see namesTokenLimit().
      *
      * @param  array<string, mixed>  $response
      */
@@ -202,7 +202,7 @@ class OutputItems
     {
         return $hasToolCalls
             && ($response['status'] ?? 'completed') === 'completed'
-            && ! in_array(data_get($response, 'incomplete_details.reason'), [null, 'max_output_tokens'], true);
+            && ! in_array(data_get($response, 'incomplete_details.reason'), [null, '', 'max_output_tokens'], true);
     }
 
     /**
