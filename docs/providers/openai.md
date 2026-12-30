@@ -471,11 +471,11 @@ return Prism::text()
 
 A stream ends with exactly one `StreamEndEvent`, whose `finishReason` reflects how OpenAI finished the response:
 
-- `response.completed` maps to `Stop`, `ToolCalls` or `Refusal`
+- `response.completed` maps to `Stop`, `ToolCalls` or `Refusal`. When it holds a function call and gives a reason in `incomplete_details`, it can map to `Length` or `ContentFilter` too
 - `response.incomplete` maps to `Length` (or `ContentFilter`), with the usage OpenAI reported
 - `response.failed` emits an `ErrorEvent` first, then ends with `Error`
 
-`additionalContent` on the `StreamEndEvent` includes the response `status` and any `incomplete_details`. Prism only runs your tools when the turn finished with `ToolCalls`. Tool calls from a refused, truncated or failed turn are never executed. Their `ToolCallEvent`s are still emitted, but the `StepFinishEvent` reports the step's `finishReason` and its `output_items` leave them out, so the `AssistantMessage` `StreamedMessages::fromEvents()` builds for that step has no tool calls to replay.
+`additionalContent` on the `StreamEndEvent` includes the response `status` and any `incomplete_details`. Prism only runs your tools when the turn finished with `ToolCalls`. Tool calls from a refused, incomplete or failed turn are never executed. The same holds for a `completed` response that gives a reason in `incomplete_details`, with one exception: when the reason is `max_output_tokens`, its finished calls run, but not a last call whose arguments did not arrive. When the calls of a turn are not executed, their `ToolCallEvent`s can still have been emitted, but the `StepFinishEvent` reports the step's `finishReason` and its `output_items` leave them out, so the `AssistantMessage` `StreamedMessages::fromEvents()` builds for that step has no tool calls to replay.
 
 A streamed response fails with a `PrismStreamDecodeException`, and none of its tools run, when its final response contradicts the calls that were streamed, or leaves out its `status` and does not end with a finished call. The same happens when the response holds a call but was steered to another request.
 

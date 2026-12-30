@@ -788,7 +788,7 @@ return Prism::text()
     ->asEventStreamResponse();
 ```
 
-Prism only runs your tools when a step actually ends with tool calls. If the model is cut off by `maxTokens`, refuses, or the provider reports a failure partway through a step, any tool calls from that step are not executed.
+Prism only runs your tools when a step actually ends with tool calls. If the model is cut off by `maxTokens`, refuses, or the provider reports a failure partway through a step, any tool calls from that step are not executed. One case differs: in an OpenAI response with the status `completed` that names the token limit, the [finished calls run](/providers/openai#stream-endings).
 
 ### Persisting Streamed Conversations
 
