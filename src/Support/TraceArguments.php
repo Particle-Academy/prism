@@ -30,9 +30,11 @@ use Throwable;
  *
  * A new one of these cleans its error where it leaves.
  *
- * An error PHP itself raises because a value is missing or has the wrong type
- * comes before Prism's code runs, so it can still hold the values of that call.
- * That is why a parameter a provider config can land in is marked as sensitive.
+ * An error raised before a method of Prism starts can still hold the values of
+ * that call: a value is missing or has the wrong type, an object cannot be
+ * turned into text, or the method does not exist. That is why a parameter a
+ * provider config can land in is marked as sensitive: the config is hidden
+ * there, unless more values are given than the method takes.
  *
  * Only the calls Prism made are cleaned, up to the outermost call into Prism.
  * What the app did before that keeps its arguments. The error stays the same

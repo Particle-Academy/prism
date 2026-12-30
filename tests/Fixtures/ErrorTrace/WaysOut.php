@@ -29,6 +29,7 @@ use Prism\Prism\Audio\TextResponse as AudioTextResponse;
 use Prism\Prism\Audio\TextToSpeechRequest;
 use Prism\Prism\Batch\PendingRequest as PendingBatch;
 use Prism\Prism\Concerns\InitializesClient;
+use Prism\Prism\Contracts\Message;
 use Prism\Prism\Contracts\Schema;
 use Prism\Prism\Contracts\Thread;
 use Prism\Prism\Embeddings\PendingRequest as PendingEmbeddings;
@@ -59,6 +60,7 @@ use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response;
 use Prism\Prism\Tool;
 use Prism\Prism\Tools\LaravelMcpTool;
+use Prism\Prism\ValueObjects\AdvertisedTool;
 use Prism\Prism\ValueObjects\Media\Audio;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
@@ -67,8 +69,10 @@ use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
 use Prism\Prism\ValueObjects\Meta;
 use Prism\Prism\ValueObjects\ModerationResult;
+use Prism\Prism\ValueObjects\StreamFailureUsage;
 use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\ToolResult;
+use Prism\Prism\ValueObjects\Usage;
 use RuntimeException;
 use stdClass;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -365,6 +369,11 @@ final class WaysOut
             'toTextToSpeechRequest: the input is no text' => [static fn (): TextToSpeechRequest => Prism::audio()->using('openai', 'm')->withInput(Audio::fromBase64(Attempt::KEY))->toTextToSpeechRequest(), [], ['left InvalidArgumentException']],
             'toSpeechToTextRequest: the input is no audio' => [static fn (): SpeechToTextRequest => Prism::audio()->using('openai', 'm')->withInput(Attempt::KEY)->toSpeechToTextRequest(), [], ['left InvalidArgumentException']],
 
+            // What a built request holds
+            ...self::readingARequest(),
+            'fromArray of a moderation result: it does not say whether it is flagged' => [static fn (): ModerationResult => ModerationResult::fromArray(['categories' => [Attempt::KEY => true]]), [], ['left PrismException']],
+            '__construct of a failure usage: the fields are none of it' => [static fn (): StreamFailureUsage => new StreamFailureUsage(new Usage(1, 1), 0, [Attempt::KEY]), [], ['left InvalidArgumentException']],
+
             // What a response holds
             'toArray of a response: a part of the prompt is no media' => [static fn (): array => self::text()->withPrompt('go', [Attempt::KEY])->asText()->toArray(), $answered, ['left TypeError']],
             'toArray of a step: a part of the prompt is no media' => [static fn (): array => self::text()->withPrompt('go', [Attempt::KEY])->asText()->steps->first()->toArray(), $answered, ['left TypeError']],
@@ -584,6 +593,10 @@ final class WaysOut
 
         return [
             ...$ofBuilders,
+            '__construct of a call' => static fn (): ToolCall => new ToolCall('c1', 'look', self::valueWithoutJson()),
+            'from of an advertised tool' => static fn (): AdvertisedTool => AdvertisedTool::from(self::namelessTool()),
+            'digestOf' => static fn (): string => AdvertisedTool::digestOf(self::namelessTool()),
+            'providerOptions of a built request' => static fn (): mixed => self::text()->withProviderOptions(['key' => Attempt::KEY])->toRequest()->providerOptions('none', static fn () => Seen::fail()),
             'storableArguments' => static fn (): string|array => ToolCall::storableArguments(self::valueWithoutJson()),
             'withTools with a tool of the app' => static fn (): PendingText => self::text()->withTools([self::namelessTool()]),
             'providerOptions' => static fn (): mixed => self::text()->withProviderOptions(['key' => Attempt::KEY])->providerOptions('none', static fn () => Seen::fail()),
@@ -636,6 +649,45 @@ final class WaysOut
             'projectPayload of OpenAI' => static fn (): ?array => Prism::provider('openai')->projectPayload($withSchema()->toRequest(), 'text'),
             'projectPayload of Anthropic' => static fn (): ?array => Prism::provider('anthropic')->projectPayload($withSchema()->toRequest(), 'text'),
         ];
+    }
+
+    /** @return array<string, array{Closure(): mixed, list<Closure>, list<string>}> */
+    private static function readingARequest(): array
+    {
+        $unpaired = [new UserMessage(Attempt::PROMPT), new ToolResultMessage([new ToolResult('c9', 'look', [], 'a')])];
+        $wrong = [new UserMessage(Attempt::PROMPT), Attempt::KEY];
+        $withoutCall = [new UserMessage(Attempt::PROMPT), new AssistantMessage('', [Attempt::KEY]), new ToolResultMessage([new ToolResult('c1', 'look', [], 'a')])];
+        $cases = [];
+
+        foreach ([
+            'text' => static fn (array $messages): Request => self::text()->using('openai', 'm')->withPrompt('')->withMessages($messages)->toRequest(),
+            'structured' => static fn (array $messages): \Prism\Prism\Structured\Request => self::structured()->withPrompt('')->withMessages($messages)->toRequest(),
+        ] as $name => $request) {
+            $cases["messages of {$name}: a result has no call"] = [static fn (): array => $request($unpaired)->messages(), [], ['left PrismInvalidToolCallId']];
+
+            foreach (['messages', 'messagesBeforeResume', 'storedMessages', 'allStoredMessages'] as $method) {
+                $cases["{$method} of {$name}: a call is none"] = [static fn (): array => $request($withoutCall)->{$method}(), [], [$method === 'messages' ? 'left PrismInvalidToolCallId' : 'left TypeError']];
+                $cases["{$method} of {$name}: the app's own code fails"] = [static fn (): array => $request(self::conversationWithoutJson())->{$method}(), [], ['left LogicException']];
+            }
+
+            $cases["copyForAdmission of {$name}: an entry is no message"] = [static fn (): object => $request($wrong)->copyForAdmission(), [], ['left TypeError']];
+            $cases["whileReadAsStored of {$name}: the app's own code fails"] = [static fn () => $request($unpaired)->whileReadAsStored(static fn () => Seen::fail()), [], ['left LogicException']];
+        }
+
+        $cases["storedMessages of a request of the app: the app's own code fails"] = [
+            static fn (): array => (new class('m', messages: [new UserMessage(Attempt::PROMPT)]) extends Request
+            {
+                #[\Override]
+                public function messages(): array
+                {
+                    Seen::fail();
+                }
+            })->storedMessages(),
+            [],
+            ['left LogicException'],
+        ];
+
+        return $cases;
     }
 
     private static function text(): PendingText
@@ -809,6 +861,16 @@ final class WaysOut
                 Seen::fail();
             }
         };
+    }
+
+    /** @return list<Message> a call with arguments that have no JSON, and its result */
+    private static function conversationWithoutJson(): array
+    {
+        return [
+            new UserMessage(Attempt::PROMPT),
+            new AssistantMessage('', [new ToolCall('c1', 'look', ['what' => self::valueWithoutJson()])]),
+            new ToolResultMessage([new ToolResult('c1', 'look', [], 'a')]),
+        ];
     }
 
     private static function unreadableCall(): ToolCall

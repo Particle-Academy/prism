@@ -24,6 +24,7 @@ use Prism\Prism\Structured;
 use Prism\Prism\Text;
 use Prism\Prism\Tool;
 use Prism\Prism\Tools\LaravelMcpTool;
+use Prism\Prism\ValueObjects;
 use Prism\Prism\ValueObjects\Media;
 use Prism\Prism\ValueObjects\Messages;
 use Prism\Prism\ValueObjects\ToolApprovalResponse;
@@ -98,6 +99,16 @@ const WAYS_OUT = [
     ],
     StreamCollector::class => ['collect' => 'collect'],
     StreamedMessages::class => ['fromEvents' => 'fromEvents'],
+    Text\Request::class => [
+        'messages' => 'messages of text', 'messagesBeforeResume' => 'messagesBeforeResume of text', 'storedMessages' => 'storedMessages of text',
+        'allStoredMessages' => 'allStoredMessages of text', 'whileReadAsStored' => 'whileReadAsStored of text',
+        'copyForAdmission' => 'copyForAdmission of text',
+    ],
+    Structured\Request::class => [
+        'messages' => 'messages of structured', 'messagesBeforeResume' => 'messagesBeforeResume of structured', 'storedMessages' => 'storedMessages of structured',
+        'allStoredMessages' => 'allStoredMessages of structured', 'whileReadAsStored' => 'whileReadAsStored of structured',
+        'copyForAdmission' => 'copyForAdmission of structured',
+    ],
     Text\Response::class => ['toArray' => 'toArray of a response'],
     Text\Step::class => ['toArray' => 'toArray of a step'],
     Structured\Response::class => ['toArray' => 'toArray of a structured response'],
@@ -108,13 +119,19 @@ const WAYS_OUT = [
     Messages\SystemMessage::class => ['providerOptions' => 'providerOptions of a message'],
     Messages\ToolResultMessage::class => ['toArray' => 'toArray of a message with results', 'providerOptions' => 'providerOptions of a message'],
     ToolResult::class => ['toArray' => 'toArray of a result'],
+    ValueObjects\ModerationResult::class => ['fromArray' => 'fromArray of a moderation result'],
+    ValueObjects\StreamFailureUsage::class => ['__construct' => '__construct of a failure usage'],
+    ValueObjects\AdvertisedTool::class => ['from' => 'from of an advertised tool', 'digestOf' => 'digestOf'],
     ToolCall::class => [
         'arguments' => 'arguments', 'hasArguments' => 'hasArguments', 'argumentsAsObject' => 'argumentsAsObject', 'argumentsAsJson' => 'argumentsAsJson',
-        'argumentsFailure' => 'argumentsFailure', 'storableArguments' => 'storableArguments', 'hasMalformedArguments' => 'hasMalformedArguments',
+        '__construct' => '__construct of a call', 'argumentsFailure' => 'argumentsFailure', 'storableArguments' => 'storableArguments', 'hasMalformedArguments' => 'hasMalformedArguments',
         'argumentsForResult' => 'argumentsForResult', 'withoutMalformedArguments' => 'withoutMalformedArguments',
         'replayableArgumentsText' => 'replayableArgumentsText', 'toArray' => 'toArray of a call',
     ],
 ];
+
+/** What a built request has from a trait. */
+const WAYS_OUT_OF_A_BUILT_REQUEST = ['providerOptions' => 'providerOptions of a built request'];
 
 /** Every request has these, from a trait. */
 const WAYS_OUT_OF_EVERY_REQUEST = [
@@ -124,7 +141,11 @@ const WAYS_OUT_OF_EVERY_REQUEST = [
 /** What a provider has for the app itself. The rest of its methods are called by the requests above. */
 const WAYS_OUT_OF_A_PROVIDER = ['listModels' => 'listModels', 'projectPayload' => 'projectPayload', 'cache' => 'cache', 'ocr' => 'ocr'];
 
-/** Methods that only keep or read a value: they throw no error of their own and call nothing of the app. What is left are errors PHP itself raises. */
+/**
+ * Methods that only keep or read a value: they throw no error of their own and call nothing of the app. What is left are
+ * errors raised before the method starts, which can still hold the values of that call: a value is missing or has the wrong type, an object
+ * cannot be turned into text, or the method does not exist.
+ */
 const NO_WAY_OUT = [
     Text\PendingRequest::class => [
         'withStepAdmission', 'withClientOptions', 'withClientRetry', 'withMaxSteps', 'withMaxTokens', 'usingTemperature', 'usingTopP', 'usingTopK',
@@ -184,7 +205,41 @@ const NO_WAY_OUT = [
         'setDocumentTitle', 'documentTitle', 'chunks',
     ],
     ToolCall::class => ['appendArgumentFragment', 'fromStreamedArguments'],
+    Text\Request::class => [
+        'toolChoice', 'tools', 'topP', 'topK', 'providerTools', 'temperature', 'maxTokens', 'maxSteps', 'requireEveryResultToPair', 'withWaitingCall', 'everyResultPairs',
+        'replaceLastMessage', 'toolResultPairing', 'callIdsPerResponse', 'pairsToolResultsBy', 'prompt', 'systemPrompts', 'addMessage', 'endsWithAddedMessage',
+        'setMessages', 'setMessagesAndStored', 'resetToolChoice', 'isSentBy', 'sentBy', 'admitsStepsWith', 'stepAdmission', 'nextStepIndex', 'withReasoning', 'reasoningEnabled',
+    ],
+    Structured\Request::class => [
+        'schema', 'mode',
+        'toolChoice', 'tools', 'topP', 'topK', 'providerTools', 'temperature', 'maxTokens', 'maxSteps', 'requireEveryResultToPair', 'withWaitingCall', 'everyResultPairs',
+        'replaceLastMessage', 'toolResultPairing', 'callIdsPerResponse', 'pairsToolResultsBy', 'prompt', 'systemPrompts', 'addMessage', 'endsWithAddedMessage',
+        'setMessages', 'setMessagesAndStored', 'resetToolChoice', 'isSentBy', 'sentBy', 'admitsStepsWith', 'stepAdmission', 'nextStepIndex', 'withReasoning', 'reasoningEnabled',
+    ],
+    Embeddings\Request::class => ['inputs', 'images', 'contents', 'hasImages', 'hasContents', 'hasInputs'],
+    Images\Request::class => ['prompt', 'systemPrompts', 'additionalContent'],
+    Moderation\Request::class => ['inputs'],
+    Fim\Request::class => ['prompt', 'suffix', 'maxTokens', 'temperature', 'topP', 'stop'],
+    Audio\SpeechToTextRequest::class => ['input'],
+    Audio\SpeechToTextAsyncRequest::class => ['input'],
+    Audio\TextToSpeechRequest::class => ['input', 'voice'],
     ToolApprovalResponse::class => ['reasonForModel', 'toArray'],
+    ValueObjects\ToolApprovalRequest::class => ['fromArray', 'argumentsAreAsSent', 'toArray'],
+    ValueObjects\AdvertisedTool::class => ['toArray'],
+    ValueObjects\Artifact::class => ['fromRawContent', 'rawContent', 'toArray'],
+    ValueObjects\Embedding::class => ['fromArray', 'toArray'],
+    ValueObjects\EmbeddingsUsage::class => ['toArray'],
+    ValueObjects\GeneratedAudio::class => ['toArray'],
+    ValueObjects\GeneratedImage::class => ['hasRevisedPrompt', 'toArray'],
+    ValueObjects\Meta::class => ['toArray'],
+    ValueObjects\ModerationResult::class => ['toArray'],
+    ValueObjects\ProviderRateLimit::class => ['toArray'],
+    ValueObjects\ProviderTool::class => ['optionsAsObject'],
+    ValueObjects\ProviderToolCall::class => ['toArray'],
+    ValueObjects\StepRejection::class => ['withResults', 'resultFor'],
+    ValueObjects\StreamFailureUsage::class => ['toArray', 'jsonSerialize'],
+    ValueObjects\ToolOutput::class => ['hasArtifacts'],
+    ValueObjects\Usage::class => ['toArray'],
     Moderation\Response::class => ['toArray'],
     Images\Response::class => ['firstImage', 'hasImages', 'imageCount', 'toArray'],
     Messages\UserMessage::class => ['text', 'images', 'media', 'documents', 'audios', 'videos', 'copyWithProviderOptions', 'withProviderOptions', 'withCacheHint', 'cacheStability', 'cacheTtl'],
@@ -200,6 +255,14 @@ const NO_WAY_OUT = [
 
 const NO_WAY_OUT_OF_EVERY_REQUEST = ['provider', 'model', 'providerKey'];
 
+/** What the built requests have in common, from traits or by habit: they keep a setting or read one. */
+const NO_WAY_OUT_OF_A_BUILT_REQUEST = [
+    'is', 'model', 'provider', 'clientOptions', 'clientRetry', 'withClientOptions', 'withClientRetry', 'withProviderOptions',
+];
+
+/** Of the constructors, these throw an error or run code of the app. The others only keep their values. */
+const CONSTRUCTORS = [LaravelMcpTool::class, ToolCall::class, ValueObjects\StreamFailureUsage::class];
+
 /** The methods of a provider that the requests above call, and its own that only read a value. */
 const CALLED_BY_THE_REQUESTS = [
     'text', 'structured', 'embeddings', 'images', 'moderation', 'textToSpeech', 'speechToText', 'speechToTextProviderId', 'speechToTextAsync', 'fim', 'stream',
@@ -208,13 +271,13 @@ const CALLED_BY_THE_REQUESTS = [
     'usesV1ForModel', 'resolveModelIdentifier',
 ];
 
-/** @return list<string> the public methods Prism's code gives a class, with its constructor when that has a body */
+/** @return list<string> the public methods Prism's code gives a class, with its constructor when that can fail by itself */
 function waysOutMethods(string $class): array
 {
     $source = dirname(__DIR__, 2).DIRECTORY_SEPARATOR.'src'.DIRECTORY_SEPARATOR;
     $methods = array_filter(
         (new ReflectionClass($class))->getMethods(ReflectionMethod::IS_PUBLIC),
-        static fn (ReflectionMethod $method): bool => $method->class === $class && (! $method->isConstructor() || $class === LaravelMcpTool::class) && str_starts_with((string) $method->getFileName(), $source),
+        static fn (ReflectionMethod $method): bool => $method->class === $class && (! $method->isConstructor() || in_array($class, CONSTRUCTORS, true)) && str_starts_with((string) $method->getFileName(), $source),
     );
 
     return array_values(array_map(static fn (ReflectionMethod $method): string => $method->name, $methods));
@@ -270,8 +333,12 @@ test('a provider config that stands in the place of another value is not in the 
 
 test('every public method is tried, or only keeps or reads a value', function (): void {
     $requests = waysOutClasses('*/PendingRequest.php');
+    $built = array_filter(waysOutClasses('*/*Request.php'), static fn (string $class): bool => str_ends_with($class, 'Request')
+        && ! str_ends_with($class, 'PendingRequest') && is_a($class, Throwable::class, true) === false && ! interface_exists($class)
+        && ! str_starts_with($class, 'Prism\Prism\ValueObjects'));
     $classes = array_unique([
         ...$requests,
+        ...$built,
         ...waysOutClasses('Streaming/Adapters/*.php'),
         ...waysOutClasses('Http/Controllers/*.php'),
         ...waysOutClasses('Tools/*.php'),
@@ -281,7 +348,8 @@ test('every public method is tried, or only keeps or reads a value', function ()
         ...waysOutClasses('*/Step.php'),
         ...waysOutClasses('ValueObjects/Messages/*.php'),
         ...waysOutClasses('Facades/*.php'),
-        Tool::class, ToolCall::class, ToolResult::class, StreamCollector::class, StreamedMessages::class,
+        ...array_filter(waysOutClasses('ValueObjects/*.php'), static fn (string $class): bool => ! enum_exists($class)),
+        Tool::class, StreamCollector::class, StreamedMessages::class,
     ]);
     $new = $gone = [];
 
@@ -290,6 +358,7 @@ test('every public method is tried, or only keeps or reads a value', function ()
         $known = [
             ...array_keys(WAYS_OUT[$class] ?? []), ...NO_WAY_OUT[$class] ?? [],
             ...$isRequest ? [...array_keys(WAYS_OUT_OF_EVERY_REQUEST), ...NO_WAY_OUT_OF_EVERY_REQUEST] : [],
+            ...in_array($class, $built, true) ? array_intersect([...NO_WAY_OUT_OF_A_BUILT_REQUEST, ...array_keys(WAYS_OUT_OF_A_BUILT_REQUEST)], waysOutMethods($class)) : [],
             ...str_ends_with($class, 'ServiceProvider') ? ['boot', 'register'] : [],
         ];
         $new[$class] = array_values(array_diff(waysOutMethods($class), $known));
@@ -297,6 +366,7 @@ test('every public method is tried, or only keeps or reads a value', function ()
     }
 
     expect($requests)->toHaveCount(9)
+        ->and(count($built))->toBeGreaterThanOrEqual(19)
         ->and(array_filter($new))->toBe([])
         ->and(array_filter($gone))->toBe([])
         ->and(array_diff([...array_keys(WAYS_OUT), ...array_keys(NO_WAY_OUT)], $classes))->toBe([]);
@@ -318,7 +388,7 @@ test('every way out has its cases', function (): void {
     $cases = array_keys(WaysOut::cases());
     $without = [];
 
-    foreach ([...array_values(WAYS_OUT), WAYS_OUT_OF_EVERY_REQUEST, WAYS_OUT_OF_A_PROVIDER] as $methods) {
+    foreach ([...array_values(WAYS_OUT), WAYS_OUT_OF_EVERY_REQUEST, WAYS_OUT_OF_A_BUILT_REQUEST, WAYS_OUT_OF_A_PROVIDER] as $methods) {
         foreach ($methods as $name) {
             if (preg_grep('/^'.preg_quote($name, '/').'(:| of )/', $cases) === []) {
                 $without[] = $name;
