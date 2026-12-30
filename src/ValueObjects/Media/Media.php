@@ -25,6 +25,7 @@ use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
 use Prism\Prism\Exceptions\PrismUrlRefused;
 use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Support\BoundedSink;
+use Prism\Prism\Support\ConnectionErrors;
 use Prism\Prism\Support\HostResolver;
 use Prism\Prism\Support\PublicUrl;
 use Prism\Prism\Support\TraceArguments;
@@ -456,7 +457,7 @@ class Media implements Arrayable
 
             try {
                 /** @var Response */
-                $response = Http::get($this->url);
+                $response = Http::withMiddleware(ConnectionErrors::middleware())->get($this->url);
                 $content = $response->body();
             } catch (ConnectionException|GuzzleException|InvalidArgumentException $failure) {
                 // The new error has no previous one and names no part of the URL.
@@ -978,7 +979,7 @@ class Media implements Arrayable
         // Pinned to curl, whatever handler Guzzle would choose by default:
         // only curl bounds the fetch in total.
         $handler = self::CURL_HANDLER;
-        $client = Http::withoutRedirecting()->setHandler(new $handler);
+        $client = Http::withoutRedirecting()->withMiddleware(ConnectionErrors::middleware())->setHandler(new $handler);
         $timeout = self::$testSeams['clientTimeout'] ?? null;
 
         return is_int($timeout) ? $client->timeout($timeout) : $client;

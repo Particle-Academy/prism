@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Http;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
 use Prism\Prism\Streaming\StreamDeadline;
+use Prism\Prism\Support\ConnectionErrors;
 
 trait DownloadsOutputs
 {
@@ -86,6 +87,7 @@ trait DownloadsOutputs
     {
         return Http::timeout(30)->connectTimeout(10)->withoutRedirecting()
             ->withMiddleware(StreamDeadline::middleware())
+            ->withMiddleware(ConnectionErrors::middleware())
             ->withOptions([StreamDeadline::OPTION => StreamDeadline::secondsFrom($this->client->getOptions()) ?? 0]);
     }
 

@@ -26,11 +26,10 @@ use Prism\Prism\ValueObjects\Media;
 use Tests\Fixtures\ErrorTrace\Seen;
 use Tests\Fixtures\ErrorTrace\WaysOut;
 
-// An error has no arguments in Prism's part of its stack trace when it leaves a
-// public call of Prism, when Prism reports it, and when Prism gives it to the
-// app, whoever threw it. Every public method of these classes stands here: with
-// the cases that try it, or as one that sends nothing and runs no code of the
-// app. A method that is in neither list fails the test.
+// The rule of TraceArguments, tried: an error has no arguments in Prism's part of
+// its stack trace, whoever threw it. Every public method of these classes stands
+// here: with the cases that try it, or as one that sends nothing and runs no code
+// of the app. A method that is in neither list fails the test.
 
 /** The methods an error can leave, and what the names of their cases begin with. */
 const WAYS_OUT = [

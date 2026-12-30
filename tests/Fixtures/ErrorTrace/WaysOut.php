@@ -6,6 +6,9 @@ namespace Tests\Fixtures\ErrorTrace;
 
 use Closure;
 use Generator;
+use GuzzleHttp\Promise\Create;
+use GuzzleHttp\Promise\PromiseInterface;
+use GuzzleHttp\Psr7\Request as HttpRequest;
 use Illuminate\Broadcasting\Channel;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Event;
@@ -33,6 +36,8 @@ use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Structured\PendingRequest as PendingStructured;
+use Prism\Prism\Support\CachedContentSends;
+use Prism\Prism\Support\ConnectionErrors;
 use Prism\Prism\Support\HostResolver;
 use Prism\Prism\Text\PendingRequest;
 use Prism\Prism\Text\PendingRequest as PendingText;
@@ -323,6 +328,50 @@ final class WaysOut
                 [],
                 ['middleware PrismInvalidStreamDeadlineException', 'left PrismInvalidStreamDeadlineException'],
             ],
+            'middleware: a download has no connection' => [
+                static function (): void {
+                    Seen::watchClients();
+                    Image::fromUrl(Attempt::URL.'/a.png?key='.Attempt::KEY)->fetchUrlContent();
+                },
+                [static fn (): Closure => Factory::failedConnection('cURL error 7: Failed to connect')],
+                ['middleware ConnectException', 'left ConnectionException'],
+            ],
+            'middleware: a checked download has no connection' => [
+                static function (): void {
+                    Seen::watchClients();
+                    self::resolveHostsWith(static fn (): array => ['93.184.216.34']);
+                    Image::fromUrl('https://media.test/a.png?key='.Attempt::KEY)->fetchPublicUrlContent();
+                },
+                [static fn (): Closure => Factory::failedConnection('cURL error 7: Failed to connect')],
+                ['middleware ConnectException', 'left PrismException'],
+            ],
+            'middleware: a download of Replicate has no connection' => [
+                static function (): void {
+                    Seen::watchClients();
+                    Prism::image()->using('replicate', 'm/m', ['api_key' => Attempt::KEY, 'url' => 'https://replicate.test/v1'])->withPrompt(Attempt::PROMPT)->generate();
+                },
+                [
+                    Seen::answer(['id' => 'p', 'status' => 'succeeded', 'output' => ['https://replicate.delivery/a.png?key='.Attempt::KEY], 'metrics' => []]),
+                    static fn (): Closure => Factory::failedConnection('cURL error 7: Failed to connect'),
+                ],
+                ['middleware ConnectException'],
+            ],
+            'middleware: a reason that is no error' => [static fn () => self::rejectWithText(ConnectionErrors::middleware(), []), [], ['left RuntimeException']],
+            'middleware: a reason that is no error, in a stream' => [
+                static fn () => self::rejectWithText(StreamDeadline::middleware(), ['stream' => true, StreamDeadline::OPTION => 5]),
+                [],
+                ['left RuntimeException'],
+            ],
+            'middleware: a cached resource whose credential changed' => [
+                static function (): void {
+                    $sends = new CachedContentSends;
+                    $sends->guard('cachedContents/a', static fn (): bool => false);
+                    $request = new HttpRequest('POST', Attempt::URL, ['x-api-key' => Attempt::KEY], '{"cachedContent":"cachedContents/a"}');
+                    $sends->middleware()(static fn (): PromiseInterface => Create::promiseFor(null))($request, []);
+                },
+                [],
+                ['left PrismCachedContentRefusedException'],
+            ],
             'middleware: no connection' => [
                 static function (): void {
                     Seen::watchClients();
@@ -481,6 +530,13 @@ final class WaysOut
                     ->post(Attempt::URL.'/own');
             }
         };
+    }
+
+    /** @param array<string, mixed> $options */
+    private static function rejectWithText(callable $middleware, array $options): void
+    {
+        $send = $middleware(static fn (): PromiseInterface => Create::rejectionFor('no'));
+        $send(new HttpRequest('GET', Attempt::URL, ['x-api-key' => Attempt::KEY]), $options)->wait();
     }
 
     private static function telemetry(): void
