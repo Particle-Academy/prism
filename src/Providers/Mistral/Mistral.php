@@ -38,9 +38,11 @@ use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Support\ConnectionErrors;
 use Prism\Prism\Support\ProviderKey;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\ValueObjects\Media\Document;
+use Throwable;
 
 class Mistral extends Provider
 {
@@ -55,9 +57,13 @@ class Mistral extends Provider
     #[\Override]
     public function listModels(?ListModelsRequest $request = null): array
     {
-        $request ??= new ListModelsRequest;
+        try {
+            $request ??= new ListModelsRequest;
 
-        return (new Listing($this->client($request->clientOptions(), $request->clientRetry())))->all(nameKey: 'name');
+            return (new Listing($this->client($request->clientOptions(), $request->clientRetry())))->all(nameKey: 'name');
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     #[\Override]
@@ -119,19 +125,23 @@ class Mistral extends Provider
      */
     public function ocr(string $model, Document $document): OCRResponse
     {
-        if (! $document->isUrl()) {
-            throw new PrismException('Document must be based on a URL');
+        try {
+            if (! $document->isUrl()) {
+                throw new PrismException('Document must be based on a URL');
+            }
+
+            $handler = new OCR(
+                client: $this->client([
+                    'timeout' => 120,
+                ]),
+                model: $model,
+                document: $document
+            );
+
+            return ConnectionErrors::replaceFrom(class_basename($this), $handler->handle(...));
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
-
-        $handler = new OCR(
-            client: $this->client([
-                'timeout' => 120,
-            ]),
-            model: $model,
-            document: $document
-        );
-
-        return ConnectionErrors::replaceFrom(class_basename($this), $handler->handle(...));
     }
 
     #[\Override]

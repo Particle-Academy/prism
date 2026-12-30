@@ -12,6 +12,7 @@ use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StreamEndEvent;
 use Prism\Prism\Streaming\Events\TextDeltaEvent;
 use Prism\Prism\Support\FailureReport;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Text\PendingRequest;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\Tool;
@@ -79,24 +80,44 @@ class PrismChatController
         $created = now()->timestamp;
 
         return response()->stream(function () use ($generator, $id, $created, $model): void {
-            $failure = null;
-            $reason = null;
-
             try {
-                foreach ($generator->asStream() as $chunk) {
-                    if ($chunk instanceof ErrorEvent && ! $chunk->recoverable) {
-                        $failure ??= sprintf('[%s] %s', $chunk->errorType, $chunk->message);
-                    } elseif ($chunk instanceof StreamEndEvent) {
-                        $reason = $chunk->finishReason;
+                $failure = null;
+                $reason = null;
+
+                try {
+                    foreach ($generator->asStream() as $chunk) {
+                        if ($chunk instanceof ErrorEvent && ! $chunk->recoverable) {
+                            $failure ??= sprintf('[%s] %s', $chunk->errorType, $chunk->message);
+                        } elseif ($chunk instanceof StreamEndEvent) {
+                            $reason = $chunk->finishReason;
+                        }
+
+                        // A failed reply gets no more text. The rest is still read, so the stream ends as usual.
+                        if ($failure !== null) {
+                            continue;
+                        }
+
+                        if (! $chunk instanceof TextDeltaEvent) {
+                            continue;
+                        }
+
+                        $this->sendEvent([
+                            'id' => $id,
+                            'object' => 'chat.completion.chunk',
+                            'created' => $created,
+                            'model' => $model,
+                            'choices' => [[
+                                'delta' => [
+                                    'role' => 'assistant',
+                                    'content' => $chunk->delta,
+                                ],
+                            ]],
+                        ]);
                     }
 
-                    // A failed reply gets no more text. The rest is still read, so the stream ends as usual.
-                    if ($failure !== null) {
-                        continue;
-                    }
-
-                    if (! $chunk instanceof TextDeltaEvent) {
-                        continue;
+                    // A stream that never says why it ended may be cut short, so it is not given as complete.
+                    if ($failure !== null || ! $reason instanceof FinishReason || $reason === FinishReason::Error) {
+                        throw new PrismServerException(sprintf('The reply of "%s" ended with an error: %s', $model, $failure ?? 'no reason given'));
                     }
 
                     $this->sendEvent([
@@ -105,46 +126,30 @@ class PrismChatController
                         'created' => $created,
                         'model' => $model,
                         'choices' => [[
-                            'delta' => [
-                                'role' => 'assistant',
-                                'content' => $chunk->delta,
-                            ],
+                            'delta' => new stdClass,
+                            'finish_reason' => $this->finishReason($reason),
                         ]],
                     ]);
+                } catch (Throwable $e) {
+                    // The status line is already sent, so a failure goes out as an OpenAI-style error event. It
+                    // must not escape: the exception page would be written into the stream, provider body and all.
+                    FailureReport::send($e);
+
+                    $this->sendEvent(['error' => [
+                        'message' => 'The server could not complete the request.',
+                        'type' => 'server_error',
+                        'code' => null,
+                    ]]);
                 }
 
-                // A stream that never says why it ended may be cut short, so it is not given as complete.
-                if ($failure !== null || ! $reason instanceof FinishReason || $reason === FinishReason::Error) {
-                    throw new PrismServerException(sprintf('The reply of "%s" ended with an error: %s', $model, $failure ?? 'no reason given'));
+                echo "data: [DONE]\n";
+                if (ob_get_level() > 0) {
+                    ob_flush();
                 }
-
-                $this->sendEvent([
-                    'id' => $id,
-                    'object' => 'chat.completion.chunk',
-                    'created' => $created,
-                    'model' => $model,
-                    'choices' => [[
-                        'delta' => new stdClass,
-                        'finish_reason' => $this->finishReason($reason),
-                    ]],
-                ]);
-            } catch (Throwable $e) {
-                // The status line is already sent, so a failure goes out as an OpenAI-style error event. It
-                // must not escape: the exception page would be written into the stream, provider body and all.
-                FailureReport::send($e);
-
-                $this->sendEvent(['error' => [
-                    'message' => 'The server could not complete the request.',
-                    'type' => 'server_error',
-                    'code' => null,
-                ]]);
+                flush();
+            } catch (Throwable $error) {
+                throw TraceArguments::remove($error);
             }
-
-            echo "data: [DONE]\n";
-            if (ob_get_level() > 0) {
-                ob_flush();
-            }
-            flush();
         }, 200, [
             'Content-Type' => 'text/event-stream',
             'X-Accel-Buffering' => 'no',
@@ -185,13 +190,13 @@ class PrismChatController
         $renderer = PrismServer::errorRenderer();
         if ($renderer !== null) {
             try {
-                $rendered = $renderer($e);
+                $rendered = $renderer(TraceArguments::remove($e));
                 if ($rendered instanceof Response) {
                     return $rendered;
                 }
             } catch (Throwable $failure) {
                 // A broken renderer must not turn into a leak: fall back to the safe default below.
-                report($failure);
+                report(TraceArguments::remove($failure));
             }
         }
 
@@ -205,7 +210,7 @@ class PrismChatController
             ], $e->status);
         }
 
-        report($e);
+        report(TraceArguments::remove($e));
 
         return response()->json([
             'error' => [

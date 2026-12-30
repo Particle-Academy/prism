@@ -20,6 +20,7 @@ use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Media\Media;
 use Prism\Prism\ValueObjects\Media\Text;
 use Prism\Prism\ValueObjects\Media\Video;
+use Throwable;
 
 class PendingRequest
 {
@@ -181,26 +182,30 @@ class PendingRequest
 
     public function asEmbeddings(): Response
     {
-        if ($this->contents === []) {
-            throw new PrismException('Embeddings input is required (text, images, audio, video, documents, or content parts)');
-        }
-
-        $request = $this->toRequest();
-
-        $context = Telemetry::start(TelemetryOperation::Embeddings, $this->providerKey(), $request->model(), $request, $this->telemetryUserId, $this->telemetrySessionId);
-
         try {
-            $response = ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): Response => $this->provider->embeddings($request));
+            if ($this->contents === []) {
+                throw new PrismException('Embeddings input is required (text, images, audio, video, documents, or content parts)');
+            }
 
-            Telemetry::completed($context, $response);
+            $request = $this->toRequest();
 
-            return $response;
-        } catch (RequestException $e) {
-            Telemetry::failed($context, $e);
+            $context = Telemetry::start(TelemetryOperation::Embeddings, $this->providerKey(), $request->model(), $request, $this->telemetryUserId, $this->telemetrySessionId);
 
-            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
-        } finally {
-            Telemetry::end($context);
+            try {
+                $response = ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): Response => $this->provider->embeddings($request));
+
+                Telemetry::completed($context, $response);
+
+                return $response;
+            } catch (RequestException $e) {
+                Telemetry::failed($context, $e);
+
+                TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
+            } finally {
+                Telemetry::end($context);
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 

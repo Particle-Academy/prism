@@ -47,7 +47,7 @@ class SameOriginRedirects
 
                 $response->getBody()->close();
 
-                throw new PrismUrlRefused('redirect_refused', 'The endpoint answered with a redirect to a different origin; it was not followed.');
+                throw TraceArguments::remove(new PrismUrlRefused('redirect_refused', 'The endpoint answered with a redirect to a different origin; it was not followed.'));
             }
         );
     }

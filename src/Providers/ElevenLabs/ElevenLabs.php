@@ -20,6 +20,8 @@ use Prism\Prism\Providers\ElevenLabs\Handlers\Audio;
 use Prism\Prism\Providers\Provider;
 use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Support\ProviderKey;
+use Prism\Prism\Support\TraceArguments;
+use Throwable;
 
 class ElevenLabs extends Provider
 {
@@ -34,9 +36,13 @@ class ElevenLabs extends Provider
     #[\Override]
     public function listModels(?ListModelsRequest $request = null): array
     {
-        $request ??= new ListModelsRequest;
+        try {
+            $request ??= new ListModelsRequest;
 
-        return (new Listing($this->client($request->clientOptions(), $request->clientRetry())))->all('elevenlabs');
+            return (new Listing($this->client($request->clientOptions(), $request->clientRetry())))->all('elevenlabs');
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     #[\Override]

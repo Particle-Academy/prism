@@ -48,6 +48,7 @@ use Prism\Prism\Streaming\Events\StreamEvent;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Support\ToolCallIds;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response as TextResponse;
 
@@ -56,7 +57,7 @@ abstract class Provider implements ProjectsRequestPayload
     /** @return list<Model> */
     public function listModels(?ListModelsRequest $request = null): array
     {
-        throw ModelListingException::unsupported(class_basename($this));
+        throw TraceArguments::remove(ModelListingException::unsupported(class_basename($this)));
     }
 
     /**

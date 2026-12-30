@@ -12,6 +12,7 @@ use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Support\ConnectionErrors;
 use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\ValueObjects\Media\Image;
+use Throwable;
 
 class PendingRequest
 {
@@ -45,17 +46,20 @@ class PendingRequest
 
     public function asModeration(): Response
     {
-
-        if ($this->inputs === []) {
-            throw new PrismException('Moderation input is required');
-        }
-
-        $request = $this->toRequest();
-
         try {
-            return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): Response => $this->provider->moderation($request));
-        } catch (RequestException $e) {
-            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
+            if ($this->inputs === []) {
+                throw new PrismException('Moderation input is required');
+            }
+
+            $request = $this->toRequest();
+
+            try {
+                return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): Response => $this->provider->moderation($request));
+            } catch (RequestException $e) {
+                TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 

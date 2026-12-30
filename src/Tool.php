@@ -177,11 +177,15 @@ class Tool
      */
     public function needsApproval(array $arguments = []): bool
     {
-        if ($this->requiresApproval instanceof Closure) {
-            return (bool) ($this->requiresApproval)($arguments);
-        }
+        try {
+            if ($this->requiresApproval instanceof Closure) {
+                return (bool) ($this->requiresApproval)($arguments);
+            }
 
-        return $this->requiresApproval;
+            return $this->requiresApproval;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     /**
@@ -457,24 +461,28 @@ class Tool
     public function handle(...$args): string|ToolOutput|ToolError
     {
         try {
-            $callable = $this->resolveHandler();
+            try {
+                $callable = $this->resolveHandler();
 
-            $value = call_user_func($callable, ...$this->coerceArguments($callable, $args));
+                $value = call_user_func($callable, ...$this->coerceArguments($callable, $args));
 
-            if (is_string($value)) {
-                return $value;
+                if (is_string($value)) {
+                    return $value;
+                }
+
+                if ($value instanceof ToolOutput) {
+                    return $value;
+                }
+
+                throw PrismException::invalidReturnTypeInTool(
+                    $this->name,
+                    new TypeError('Return value must be of type string or ToolOutput')
+                );
+            } catch (Throwable $e) {
+                return $this->handleToolException(TraceArguments::remove($e), $args);
             }
-
-            if ($value instanceof ToolOutput) {
-                return $value;
-            }
-
-            throw PrismException::invalidReturnTypeInTool(
-                $this->name,
-                new TypeError('Return value must be of type string or ToolOutput')
-            );
-        } catch (Throwable $e) {
-            return $this->handleToolException(TraceArguments::remove($e), $args);
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 

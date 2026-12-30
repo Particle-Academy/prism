@@ -26,6 +26,7 @@ use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\Events\ToolResultEvent;
 use Prism\Prism\Support\FailureReport;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Text\PendingRequest;
 use Prism\Prism\ValueObjects\StreamFailureUsage;
 use Prism\Prism\ValueObjects\Usage;
@@ -54,73 +55,77 @@ class DataProtocolAdapter
     public function __invoke(Generator $events, ?PendingRequest $pendingRequest = null, ?callable $callback = null): StreamedResponse
     {
         return response()->stream(function () use ($events, $pendingRequest, $callback): void {
-            $this->startedToolCallIds = [];
-
-            /** @var Collection<int, StreamEvent> $collectedEvents */
-            $collectedEvents = new Collection;
-
             try {
-                foreach ($events as $event) {
-                    $collectedEvents->push($event);
+                $this->startedToolCallIds = [];
 
-                    if ($this->connectionAborted()) {
-                        $this->collectRanToolStep($events, $collectedEvents);
+                /** @var Collection<int, StreamEvent> $collectedEvents */
+                $collectedEvents = new Collection;
 
-                        break;
+                try {
+                    foreach ($events as $event) {
+                        $collectedEvents->push($event);
+
+                        if ($this->connectionAborted()) {
+                            $this->collectRanToolStep($events, $collectedEvents);
+
+                            break;
+                        }
+
+                        $data = $this->handleEventConversion($event);
+
+                        // Skip events that return null
+                        if ($data === null) {
+                            continue;
+                        }
+
+                        echo "data: {$data}\n\n";
+
+                        if (ob_get_level() > 0) {
+                            ob_flush();
+                        }
+                        flush();
                     }
+                } catch (Throwable $e) {
+                    // The app gets the exception itself. The client gets a fixed text, never the exception's own.
+                    FailureReport::send($e);
 
-                    $data = $this->handleEventConversion($event);
+                    $last = $collectedEvents->last();
+                    if (! ($last instanceof ErrorEvent && $last->errorType === 'stream_read_failed')) {
+                        $errorEvent = new ErrorEvent(
+                            id: EventID::generate(),
+                            timestamp: time(),
+                            errorType: $e::class,
+                            message: $e->getMessage(),
+                            recoverable: false,
+                            metadata: [
+                                'code' => $e->getCode(),
+                                'file' => $e->getFile(),
+                                'line' => $e->getLine(),
+                            ],
+                            failureUsage: $e instanceof PrismException ? $e->streamFailureUsage() : null,
+                        );
 
-                    // Skip events that return null
-                    if ($data === null) {
-                        continue;
+                        $collectedEvents->push($errorEvent);
+                        if (! $errorEvent->failureUsage instanceof StreamFailureUsage) {
+                            $this->outputError(self::ERROR_TEXT);
+                        } else {
+                            $this->outputErrorWithUsage(self::ERROR_TEXT, $errorEvent->failureUsage);
+                        }
                     }
-
-                    echo "data: {$data}\n\n";
-
-                    if (ob_get_level() > 0) {
-                        ob_flush();
-                    }
-                    flush();
                 }
-            } catch (Throwable $e) {
-                // The app gets the exception itself. The client gets a fixed text, never the exception's own.
-                FailureReport::send($e);
 
-                $last = $collectedEvents->last();
-                if (! ($last instanceof ErrorEvent && $last->errorType === 'stream_read_failed')) {
-                    $errorEvent = new ErrorEvent(
-                        id: EventID::generate(),
-                        timestamp: time(),
-                        errorType: $e::class,
-                        message: $e->getMessage(),
-                        recoverable: false,
-                        metadata: [
-                            'code' => $e->getCode(),
-                            'file' => $e->getFile(),
-                            'line' => $e->getLine(),
-                        ],
-                        failureUsage: $e instanceof PrismException ? $e->streamFailureUsage() : null,
-                    );
+                echo "data: [DONE]\n\n";
 
-                    $collectedEvents->push($errorEvent);
-                    if (! $errorEvent->failureUsage instanceof StreamFailureUsage) {
-                        $this->outputError(self::ERROR_TEXT);
-                    } else {
-                        $this->outputErrorWithUsage(self::ERROR_TEXT, $errorEvent->failureUsage);
-                    }
+                if (ob_get_level() > 0) {
+                    ob_flush();
                 }
-            }
+                flush();
 
-            echo "data: [DONE]\n\n";
-
-            if (ob_get_level() > 0) {
-                ob_flush();
-            }
-            flush();
-
-            if ($callback !== null && $pendingRequest instanceof PendingRequest) {
-                $callback($pendingRequest, $collectedEvents);
+                if ($callback !== null && $pendingRequest instanceof PendingRequest) {
+                    $callback($pendingRequest, $collectedEvents);
+                }
+            } catch (Throwable $error) {
+                throw TraceArguments::remove($error);
             }
         }, 200, [
             'Content-Type' => 'text/plain; charset=utf-8',

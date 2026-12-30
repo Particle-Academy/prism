@@ -449,39 +449,43 @@ class Media implements Arrayable
      */
     public function fetchUrlContent(): static
     {
-        if (! $this->url) {
-            return $this;
-        }
-
         try {
-            /** @var Response */
-            $response = Http::get($this->url);
-            $content = $response->body();
-        } catch (ConnectionException|GuzzleException|InvalidArgumentException $failure) {
-            // The new error has no previous one and names no part of the URL.
-            // Only the number cURL gives is kept.
-            $text = preg_match('/^cURL error (\d{1,3}):/', $failure->getMessage(), $matches) === 1
-                ? sprintf('The media URL could not be fetched (cURL error %d).', (int) $matches[1])
-                : 'The media URL could not be fetched.';
+            if (! $this->url) {
+                return $this;
+            }
 
-            throw $failure instanceof ConnectionException ? new ConnectionException($text) : new PrismException($text);
+            try {
+                /** @var Response */
+                $response = Http::get($this->url);
+                $content = $response->body();
+            } catch (ConnectionException|GuzzleException|InvalidArgumentException $failure) {
+                // The new error has no previous one and names no part of the URL.
+                // Only the number cURL gives is kept.
+                $text = preg_match('/^cURL error (\d{1,3}):/', $failure->getMessage(), $matches) === 1
+                    ? sprintf('The media URL could not be fetched (cURL error %d).', (int) $matches[1])
+                    : 'The media URL could not be fetched.';
+
+                throw $failure instanceof ConnectionException ? new ConnectionException($text) : new PrismException($text);
+            }
+
+            $this->refuseErrorStatus($response);
+
+            if (! $content) {
+                throw new InvalidArgumentException('The media URL returned no content.');
+            }
+
+            $mimeType = (new finfo(FILEINFO_MIME_TYPE))->buffer($content);
+
+            if (! $mimeType) {
+                throw new InvalidArgumentException('The mime type of the media could not be determined.');
+            }
+
+            $this->rawContent = $content;
+
+            return $this;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
-
-        $this->refuseErrorStatus($response);
-
-        if (! $content) {
-            throw new InvalidArgumentException('The media URL returned no content.');
-        }
-
-        $mimeType = (new finfo(FILEINFO_MIME_TYPE))->buffer($content);
-
-        if (! $mimeType) {
-            throw new InvalidArgumentException('The mime type of the media could not be determined.');
-        }
-
-        $this->rawContent = $content;
-
-        return $this;
     }
 
     /**

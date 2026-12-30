@@ -153,7 +153,7 @@ class StreamDeadline
                         throw $reason;
                     }
 
-                    throw new RuntimeException('The HTTP request was rejected with a '.get_debug_type($reason).'.');
+                    throw TraceArguments::remove(new RuntimeException('The HTTP request was rejected with a '.get_debug_type($reason).'.'));
                 }
             );
         };
@@ -301,7 +301,7 @@ class StreamDeadline
             $close();
         }
 
-        throw new PrismStreamDeadlineExceededException($this->seconds, $elapsed, $previous);
+        throw TraceArguments::remove(new PrismStreamDeadlineExceededException($this->seconds, $elapsed, $previous));
     }
 
     /**
@@ -476,7 +476,7 @@ class StreamDeadline
             || (float) $value > self::MAXIMUM_SECONDS;
 
         if ($invalid) {
-            throw new PrismInvalidStreamDeadlineException($source.' must be a number of seconds from 0.001 to 86400, or zero to turn the total stream deadline off.');
+            throw TraceArguments::remove(new PrismInvalidStreamDeadlineException($source.' must be a number of seconds from 0.001 to 86400, or zero to turn the total stream deadline off.'));
         }
 
         return (float) $value > 0 ? (float) $value : null;

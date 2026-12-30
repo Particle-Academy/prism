@@ -42,6 +42,7 @@ use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
+use Throwable;
 
 class Gemini extends Provider
 {
@@ -57,9 +58,13 @@ class Gemini extends Provider
     #[\Override]
     public function listModels(?ListModelsRequest $request = null): array
     {
-        $request ??= new ListModelsRequest;
+        try {
+            $request ??= new ListModelsRequest;
 
-        return (new Listing($this->client($request->clientOptions(), $request->clientRetry())))->all('gemini', endpoint: rtrim($this->url, '/'));
+            return (new Listing($this->client($request->clientOptions(), $request->clientRetry())))->all('gemini', endpoint: rtrim($this->url, '/'));
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     /**
@@ -167,29 +172,33 @@ class Gemini extends Provider
      */
     public function cache(string $model, array $messages = [], array $systemPrompts = [], ?int $ttl = null): GeminiCachedObject
     {
-        if ($messages === [] && $systemPrompts === []) {
-            throw new PrismException('At least one message or system prompt must be provided');
-        }
-
-        $systemPrompts = array_map(
-            fn (\Prism\Prism\ValueObjects\Messages\SystemMessage|string $prompt): SystemMessage => $prompt instanceof SystemMessage ? $prompt : new SystemMessage($prompt),
-            $systemPrompts
-        );
-
-        $handler = new Cache(
-            client: $this->client(
-                baseUrl: 'https://generativelanguage.googleapis.com/v1beta'
-            ),
-            model: $model,
-            messages: $messages,
-            systemPrompts: $systemPrompts,
-            ttl: $ttl
-        );
-
         try {
-            return ConnectionErrors::replaceFrom(class_basename($this), $handler->handle(...));
-        } catch (RequestException $e) {
-            TraceArguments::fromThrown(fn (): never => $this->handleRequestException($model, $e));
+            if ($messages === [] && $systemPrompts === []) {
+                throw new PrismException('At least one message or system prompt must be provided');
+            }
+
+            $systemPrompts = array_map(
+                fn (\Prism\Prism\ValueObjects\Messages\SystemMessage|string $prompt): SystemMessage => $prompt instanceof SystemMessage ? $prompt : new SystemMessage($prompt),
+                $systemPrompts
+            );
+
+            $handler = new Cache(
+                client: $this->client(
+                    baseUrl: 'https://generativelanguage.googleapis.com/v1beta'
+                ),
+                model: $model,
+                messages: $messages,
+                systemPrompts: $systemPrompts,
+                ttl: $ttl
+            );
+
+            try {
+                return ConnectionErrors::replaceFrom(class_basename($this), $handler->handle(...));
+            } catch (RequestException $e) {
+                TraceArguments::fromThrown(fn (): never => $this->handleRequestException($model, $e));
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 

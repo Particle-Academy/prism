@@ -17,6 +17,10 @@ use Throwable;
  * in the trace, and a request carries its credentials through calls of Laravel
  * and Guzzle that Prism cannot mark as sensitive, in arrays and in objects.
  *
+ * The rule: an error that leaves a public call of Prism, that Prism reports, or
+ * that Prism gives to code of the app has no arguments of Prism's calls,
+ * whoever threw it. A new way out cleans its error where it leaves.
+ *
  * Only the calls Prism made are cleaned, up to the outermost call into Prism.
  * What the app did before that keeps its arguments. The error stays the same
  * object, with its class, message, code, file and line.

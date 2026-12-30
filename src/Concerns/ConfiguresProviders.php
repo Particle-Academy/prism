@@ -8,6 +8,8 @@ use BackedEnum;
 use Prism\Prism\Enums\Provider as ProviderEnum;
 use Prism\Prism\PrismManager;
 use Prism\Prism\Providers\Provider;
+use Prism\Prism\Support\TraceArguments;
+use Throwable;
 
 trait ConfiguresProviders
 {
@@ -56,12 +58,16 @@ trait ConfiguresProviders
 
     public function whenProvider(string|ProviderEnum $provider, callable $callback): self
     {
-        $providerKey = is_string($provider) ? $provider : $provider->value;
+        try {
+            $providerKey = is_string($provider) ? $provider : $provider->value;
 
-        if ($this->providerKey() === $providerKey) {
-            return $callback($this);
+            if ($this->providerKey() === $providerKey) {
+                return $callback($this);
+            }
+
+            return $this;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
-
-        return $this;
     }
 }

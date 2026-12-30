@@ -30,6 +30,7 @@ use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Telemetry\Telemetry;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
+use Throwable;
 
 class PendingRequest
 {
@@ -59,22 +60,26 @@ class PendingRequest
 
     public function asStructured(): Response
     {
-        $request = $this->toRequest();
-
-        $context = Telemetry::start(TelemetryOperation::Structured, $this->providerKey(), $request->model(), $request, $this->telemetryUserId, $this->telemetrySessionId);
-
         try {
-            $response = ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): Response => $this->provider->structured($request));
+            $request = $this->toRequest();
 
-            Telemetry::completed($context, $response, $response->finishReason, $response->usage);
+            $context = Telemetry::start(TelemetryOperation::Structured, $this->providerKey(), $request->model(), $request, $this->telemetryUserId, $this->telemetrySessionId);
 
-            return $response;
-        } catch (RequestException $e) {
-            Telemetry::failed($context, $e);
+            try {
+                $response = ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): Response => $this->provider->structured($request));
 
-            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
-        } finally {
-            Telemetry::end($context);
+                Telemetry::completed($context, $response, $response->finishReason, $response->usage);
+
+                return $response;
+            } catch (RequestException $e) {
+                Telemetry::failed($context, $e);
+
+                TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
+            } finally {
+                Telemetry::end($context);
+            }
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
     }
 
@@ -89,52 +94,56 @@ class PendingRequest
 
     public function toRequest(): Request
     {
-        if ($this->messages && $this->hasPrompt()) {
-            throw PrismException::promptOrMessages();
+        try {
+            if ($this->messages && $this->hasPrompt()) {
+                throw PrismException::promptOrMessages();
+            }
+
+            $messages = [...$this->threadMessages(), ...$this->messages];
+
+            if ($this->hasPrompt()) {
+                $messages[] = new UserMessage($this->prompt, $this->additionalContent);
+            }
+
+            if (! $this->schema instanceof Schema) {
+                throw new PrismException('A schema is required for structured output');
+            }
+
+            CacheHints::warnIfMisordered($messages);
+
+            $request = new Request(
+                systemPrompts: $this->systemPrompts,
+                model: $this->model,
+                providerKey: $this->providerKey(),
+                prompt: $this->prompt,
+                messages: $messages,
+                maxTokens: $this->maxTokens,
+                temperature: $this->temperature,
+                topP: $this->topP,
+                topK: $this->topK,
+                clientOptions: $this->clientOptions,
+                clientRetry: $this->clientRetry,
+                schema: $this->schema,
+                mode: $this->structuredMode,
+                tools: $this->tools,
+                toolChoice: $this->toolChoice,
+                maxSteps: $this->maxSteps,
+                providerOptions: $this->providerOptions,
+                providerTools: $this->providerTools,
+                reasoningEnabled: $this->reasoningEnabled,
+            );
+
+            $request->admitsStepsWith($this->stepAdmission);
+
+            // The request is checked by the key its format pairs a tool result by.
+            if (isset($this->provider)) {
+                $this->provider->markRequestFormat($request);
+                $request->isSentBy($this->providerKey(), ReplayPreflight::handlerOf($this->provider, $request));
+            }
+
+            return $request;
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
         }
-
-        $messages = [...$this->threadMessages(), ...$this->messages];
-
-        if ($this->hasPrompt()) {
-            $messages[] = new UserMessage($this->prompt, $this->additionalContent);
-        }
-
-        if (! $this->schema instanceof Schema) {
-            throw new PrismException('A schema is required for structured output');
-        }
-
-        CacheHints::warnIfMisordered($messages);
-
-        $request = new Request(
-            systemPrompts: $this->systemPrompts,
-            model: $this->model,
-            providerKey: $this->providerKey(),
-            prompt: $this->prompt,
-            messages: $messages,
-            maxTokens: $this->maxTokens,
-            temperature: $this->temperature,
-            topP: $this->topP,
-            topK: $this->topK,
-            clientOptions: $this->clientOptions,
-            clientRetry: $this->clientRetry,
-            schema: $this->schema,
-            mode: $this->structuredMode,
-            tools: $this->tools,
-            toolChoice: $this->toolChoice,
-            maxSteps: $this->maxSteps,
-            providerOptions: $this->providerOptions,
-            providerTools: $this->providerTools,
-            reasoningEnabled: $this->reasoningEnabled,
-        );
-
-        $request->admitsStepsWith($this->stepAdmission);
-
-        // The request is checked by the key its format pairs a tool result by.
-        if (isset($this->provider)) {
-            $this->provider->markRequestFormat($request);
-            $request->isSentBy($this->providerKey(), ReplayPreflight::handlerOf($this->provider, $request));
-        }
-
-        return $request;
     }
 }

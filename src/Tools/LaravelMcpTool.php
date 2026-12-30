@@ -11,7 +11,9 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Support\ValidationMessages;
 use Prism\Prism\Schema\RawSchema;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Tool;
+use Throwable;
 
 class LaravelMcpTool extends Tool
 {
@@ -34,54 +36,58 @@ class LaravelMcpTool extends Tool
      */
     public function __invoke(...$args): string
     {
-        // Set default values for parameters that are not provided
-        $properties = $this->parametersAsArray();
-        foreach ($properties as $name => $property) {
-            if (! isset($args[$name]) && isset($property['default'])) {
-                $args[$name] = $property['default'];
-            }
-        }
-
-        $request = new Request($args);
-
-        $container = Container::getInstance();
-        $hadParentRequest = $container->bound('mcp.request');
-        $parentRequest = $hadParentRequest ? $container->make('mcp.request') : null;
-
-        // Laravel MCP fills the Request subclasses it resolves from this binding
-        $container->instance('mcp.request', $request);
-
         try {
-            // Called through the container like Laravel MCP does, so handle() can type-hint other dependencies
-            /**
-             * @var Response|ResponseFactory|\Generator<Response> $response
-             *
-             * @phpstan-ignore argument.type
-             */
-            $response = Container::getInstance()->call([$this->tool, 'handle'], [Request::class => $request]);
-        } catch (ValidationException $validationException) {
-            $response = Response::error(ValidationMessages::from($validationException));
-        } finally {
-            if ($hadParentRequest) {
-                $container->instance('mcp.request', $parentRequest);
-            } else {
-                $container->forgetInstance('mcp.request');
+            // Set default values for parameters that are not provided
+            $properties = $this->parametersAsArray();
+            foreach ($properties as $name => $property) {
+                if (! isset($args[$name]) && isset($property['default'])) {
+                    $args[$name] = $property['default'];
+                }
             }
-        }
 
-        if ($response instanceof ResponseFactory) {
-            return $response->responses()
-                ->map(fn (Response $response): string => $response->content()->__toString())
-                ->implode("\n");
-        }
+            $request = new Request($args);
 
-        if (is_iterable($response)) {
-            return collect(iterator_to_array($response))
-                ->map(fn (Response $response): string => $response->content()->__toString())
-                ->implode("\n");
-        }
+            $container = Container::getInstance();
+            $hadParentRequest = $container->bound('mcp.request');
+            $parentRequest = $hadParentRequest ? $container->make('mcp.request') : null;
 
-        return $response->content()->__toString();
+            // Laravel MCP fills the Request subclasses it resolves from this binding
+            $container->instance('mcp.request', $request);
+
+            try {
+                // Called through the container like Laravel MCP does, so handle() can type-hint other dependencies
+                /**
+                 * @var Response|ResponseFactory|\Generator<Response> $response
+                 *
+                 * @phpstan-ignore argument.type
+                 */
+                $response = Container::getInstance()->call([$this->tool, 'handle'], [Request::class => $request]);
+            } catch (ValidationException $validationException) {
+                $response = Response::error(ValidationMessages::from($validationException));
+            } finally {
+                if ($hadParentRequest) {
+                    $container->instance('mcp.request', $parentRequest);
+                } else {
+                    $container->forgetInstance('mcp.request');
+                }
+            }
+
+            if ($response instanceof ResponseFactory) {
+                return $response->responses()
+                    ->map(fn (Response $response): string => $response->content()->__toString())
+                    ->implode("\n");
+            }
+
+            if (is_iterable($response)) {
+                return collect(iterator_to_array($response))
+                    ->map(fn (Response $response): string => $response->content()->__toString())
+                    ->implode("\n");
+            }
+
+            return $response->content()->__toString();
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     public function eligibleForRegistration(): bool

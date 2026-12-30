@@ -97,6 +97,14 @@ final readonly class Attempt
         return true;
     }
 
+    /** Whether the error was thrown inside a call into Prism, and the app's own call before that kept its arguments. */
+    public function cameThroughPrism(): bool
+    {
+        return $this->error instanceof Throwable
+            && $this->callsOfPrism($this->error) !== []
+            && ($this->error->getTrace()[$this->appCall($this->error)]['args'][0] ?? null) === self::NOTE;
+    }
+
     /** Whether no call of Prism in the traces has arguments left. */
     public function hasNoArguments(): bool
     {

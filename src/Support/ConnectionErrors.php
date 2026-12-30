@@ -19,7 +19,7 @@ use WeakMap;
  *
  * The library's error is replaced where a request leaves Prism, by a new one
  * with no previous error, so the app's error holds no part of the URL. A retry
- * callback runs earlier and sees the library's.
+ * callback and the app's own middleware run earlier and see the library's.
  *
  * Every error that leaves this way, of whatever kind, has no arguments in its
  * stack trace: see {@see TraceArguments}.
@@ -53,7 +53,7 @@ class ConnectionErrors
                     throw $reason;
                 }
 
-                throw new RuntimeException('The HTTP request was rejected with a '.get_debug_type($reason).'.');
+                throw TraceArguments::remove(new RuntimeException('The HTTP request was rejected with a '.get_debug_type($reason).'.'));
             });
         };
     }

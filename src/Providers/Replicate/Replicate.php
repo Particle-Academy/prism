@@ -35,8 +35,10 @@ use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Support\ProviderKey;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response as TextResponse;
+use Throwable;
 
 class Replicate extends Provider
 {
@@ -55,9 +57,13 @@ class Replicate extends Provider
     #[\Override]
     public function listModels(?ListModelsRequest $request = null): array
     {
-        $request ??= new ListModelsRequest;
+        try {
+            $request ??= new ListModelsRequest;
 
-        return (new Listing($this->client($request->clientOptions(), $request->clientRetry())))->all('replicate', endpoint: rtrim($this->url, '/').'/models');
+            return (new Listing($this->client($request->clientOptions(), $request->clientRetry())))->all('replicate', endpoint: rtrim($this->url, '/').'/models');
+        } catch (Throwable $error) {
+            throw TraceArguments::remove($error);
+        }
     }
 
     #[\Override]
