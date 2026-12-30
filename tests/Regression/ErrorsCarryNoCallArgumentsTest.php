@@ -53,8 +53,8 @@ test('errors carry no call arguments', function (string $provider, string $metho
         }
     }
 
-    expect($notCounted)->toBe([])
-        ->and($notClean)->toBe([])
+    expect($notClean)->toBe([])
+        ->and($notCounted)->toBe([])
         ->and($counted)->toBe($expected);
 })->with(function (): Generator {
     foreach (ERROR_TRACE_CASES as $provider => $methods) {
