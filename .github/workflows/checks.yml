@@ -1,0 +1,155 @@
+name: Checks
+
+# The property tests of this commit: once with the few examples that every push
+# runs, and once as the nightly run does it, with its numbers and its limit.
+# The top commit of this branch holds this file only and goes nowhere else.
+
+on:
+  push:
+    branches: ["checks/property-0.157.0-3"]
+
+permissions:
+  contents: read
+
+jobs:
+  few:
+    name: Few examples, PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ["8.2", "8.4"]
+    steps:
+      - &checkout
+        name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, sqlite, pdo_sqlite, bcmath, soap, intl, gd, exif, iconv, imagick, fileinfo
+          coverage: none
+
+      - &install
+        name: Install dependencies
+        run: composer update --prefer-stable --prefer-dist --no-interaction
+
+      - name: Run the two new files
+        run: vendor/bin/pest tests/Property/RepliesThatEndEarlyPropertyTest.php tests/Property/GuardedFetchPropertyTest.php --log-junit "$RUNNER_TEMP/property.xml"
+
+      # A test counts one assertion for each example it tried.
+      - name: Say how many examples ran
+        if: ${{ !cancelled() }}
+        shell: python
+        run: |
+          import os, xml.etree.ElementTree as ET
+          whole = 0
+          for case in ET.parse(os.environ['RUNNER_TEMP'] + '/property.xml').getroot().iter('testcase'):
+              red = case.find('failure') is not None or case.find('error') is not None
+              whole += int(case.get('assertions') or 0)
+              print('RED' if red else 'ok ', case.get('assertions'), 'assertions', case.get('time'), 's', case.get('name'))
+          print(whole, 'assertions in all')
+
+  nightly:
+    name: As every night
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: 8.4
+          extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, sqlite, pdo_sqlite, bcmath, soap, intl, gd, exif, iconv, imagick, fileinfo
+          coverage: none
+
+      - *install
+
+      # As the nightly workflow chooses it when no seed is given.
+      - name: Choose the seed
+        env:
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          seed=$(( (RUN_ID * 31 + RUN_ATTEMPT) % 2147483647 ))
+          echo "PRISM_PROPERTY_BASE_SEED=$seed" >> "$GITHUB_ENV"
+          echo "PRISM_PROPERTY_EXAMPLES=5000" >> "$GITHUB_ENV"
+          echo "base seed $seed"
+
+      - name: Run the approval-pairing property tests
+        run: vendor/bin/pest tests/Concerns/ApprovalPairingPropertyTest.php
+
+      - name: Run the property tests of replies that end early and of the guarded fetch
+        if: ${{ !cancelled() }}
+        env:
+          PRISM_PROPERTY_EVERY_BYTE: "1"
+          PRISM_PROPERTY_EXAMPLES: "1000"
+          PRISM_PROPERTY_WITHOUT: azure
+        run: vendor/bin/pest tests/Property/RepliesThatEndEarlyPropertyTest.php tests/Property/GuardedFetchPropertyTest.php --log-junit "$RUNNER_TEMP/property.xml"
+
+      # A test counts one assertion for each example it tried.
+      - name: Say how many examples ran
+        if: ${{ !cancelled() }}
+        shell: python
+        run: |
+          import os, xml.etree.ElementTree as ET
+          whole = 0
+          for case in ET.parse(os.environ['RUNNER_TEMP'] + '/property.xml').getroot().iter('testcase'):
+              red = case.find('failure') is not None or case.find('error') is not None
+              whole += int(case.get('assertions') or 0)
+              print('RED' if red else 'ok ', case.get('assertions'), 'assertions', case.get('time'), 's', case.get('name'))
+          print(whole, 'assertions in all')
+
+  azure:
+    name: Azure as every night, part ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["1/3", "2/3", "3/3"]
+    steps:
+      - *checkout
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: 8.4
+          extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, sqlite, pdo_sqlite, bcmath, soap, intl, gd, exif, iconv, imagick, fileinfo
+          coverage: none
+
+      - *install
+
+      - name: Choose the seed
+        env:
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          seed=$(( (RUN_ID * 31 + 1) % 2147483647 ))
+          echo "PRISM_PROPERTY_BASE_SEED=$seed" >> "$GITHUB_ENV"
+          echo "base seed $seed"
+
+      - name: Run the property tests of replies that end early
+        env:
+          PRISM_PROPERTY_EVERY_BYTE: "1"
+          PRISM_PROPERTY_EXAMPLES: "300"
+          PRISM_PROPERTY_ONLY: azure
+          PRISM_PROPERTY_PART: ${{ matrix.part }}
+        run: vendor/bin/pest tests/Property/RepliesThatEndEarlyPropertyTest.php --log-junit "$RUNNER_TEMP/property.xml"
+
+      # A test counts one assertion for each example it tried.
+      - name: Say how many examples ran
+        if: ${{ !cancelled() }}
+        shell: python
+        run: |
+          import os, xml.etree.ElementTree as ET
+          whole = 0
+          for case in ET.parse(os.environ['RUNNER_TEMP'] + '/property.xml').getroot().iter('testcase'):
+              red = case.find('failure') is not None or case.find('error') is not None
+              whole += int(case.get('assertions') or 0)
+              print('RED' if red else 'ok ', case.get('assertions'), 'assertions', case.get('time'), 's', case.get('name'))
+          print(whole, 'assertions in all')
