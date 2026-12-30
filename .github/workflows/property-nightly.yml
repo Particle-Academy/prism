@@ -1,6 +1,7 @@
 name: Property tests (nightly)
 
-# The approval-pairing property tests (tests/Concerns/ApprovalPairingPropertyTest.php)
+# The approval-pairing property tests (tests/Concerns/ApprovalPairingPropertyTest.php),
+# those of replies that end early and those of the guarded fetch (tests/Property)
 # run on every push and pull request with a small fixed-seed set, as part of
 # Tests. This runs ONLY them, with a large example count and a seed taken from
 # the run, so each night explores cases the fixed set does not. A failure prints
@@ -85,6 +86,15 @@ jobs:
 
       - name: Run the property tests
         run: vendor/bin/pest tests/Concerns/ApprovalPairingPropertyTest.php
+
+      # A number of its own: here the examples count per provider, and each of
+      # three streams per provider is broken off at every byte.
+      - name: Run the property tests of replies that end early and of the guarded fetch
+        if: ${{ !cancelled() }}
+        env:
+          PRISM_PROPERTY_EVERY_BYTE: "1"
+          PRISM_PROPERTY_EXAMPLES: "1000"
+        run: vendor/bin/pest tests/Property/RepliesThatEndEarlyPropertyTest.php tests/Property/GuardedFetchPropertyTest.php
 
   third-party:
     name: Third-party dependency allowlist
