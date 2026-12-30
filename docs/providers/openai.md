@@ -596,7 +596,7 @@ Prism::text()
 
 These attributes add fields. They do not replace a field Prism writes, such as `role`, `content` or `type`, and they do not set a field of a tool call or its result: `tool_calls`, `tool_call_id`, `call_id`, `tool_use_id`, `function`, `arguments`, `input` and `output` are left out, in any casing.
 
-A key that holds a control character, or that reads like one of these names because of an invisible character, a space at an end or a look-alike letter, is refused before anything is sent. The exception is a `PrismReservedMessageAttribute`, and its `code()` is `reserved_message_attribute`.
+A key that only looks like one of these names is refused before anything is sent. The exception is a `PrismReservedMessageAttribute`, and its `code()` is `reserved_message_attribute`.
 
 ## Image Generation
 
