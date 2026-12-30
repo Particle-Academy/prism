@@ -13,7 +13,7 @@ namespace Prism\Prism\Providers\Mistral\Support;
  */
 class ErrorText
 {
-    public static function of(mixed $message): ?string
+    public static function of(#[\SensitiveParameter] mixed $message): ?string
     {
         if (! is_array($message)) {
             return is_string($message) ? $message : null;
@@ -46,7 +46,7 @@ class ErrorText
      * @param  array<mixed>  $entry
      * @return array{type?: string, loc?: list<string|int>, msg?: string}
      */
-    protected static function entry(array $entry): array
+    protected static function entry(#[\SensitiveParameter] array $entry): array
     {
         $told = [];
 

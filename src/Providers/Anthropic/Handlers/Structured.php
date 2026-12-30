@@ -67,7 +67,7 @@ class Structured
         $toolCalls = $this->extractToolCalls($data);
 
         // A call that only carries the answer is not one to run.
-        LostToolCall::refuse('Anthropic', data_get($data, 'stop_reason'), $tempResponse->finishReason, $this->hasCustomToolCalls($toolCalls));
+        LostToolCall::refuse('Anthropic', data_get($data, 'stop_reason'), $tempResponse->finishReason, $this->sentToolCall($data, ToolStructuredStrategy::STRUCTURED_OUTPUT_TOOL_NAME));
 
         $reply = new AssistantMessage(
             content: $this->extractText($data),

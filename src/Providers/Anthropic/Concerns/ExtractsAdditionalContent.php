@@ -8,6 +8,7 @@ use Illuminate\Support\Arr;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Providers\Anthropic\Maps\FinishReasonMap;
 use Prism\Prism\Providers\Anthropic\Support\ContentBlocks;
+use Prism\Prism\Support\FinishReasonText;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\ValueObjects\ToolCall;
 
@@ -49,7 +50,7 @@ trait ExtractsAdditionalContent
      */
     protected function withReplaySafeContent(array $data, ?FinishReason $finishReason = null): array
     {
-        $finishReason ??= FinishReasonMap::map((string) data_get($data, 'stop_reason', ''));
+        $finishReason ??= FinishReasonMap::map(FinishReasonText::of(data_get($data, 'stop_reason')) ?? '');
 
         if ($finishReason === FinishReason::ToolCalls || ! is_array($data['content'] ?? null)) {
             return $data;
@@ -99,6 +100,24 @@ trait ExtractsAdditionalContent
             'provider_tool_calls' => $providerToolCalls !== [] ? $providerToolCalls : null,
             'provider_tool_results' => $providerToolResults !== [] ? $providerToolResults : null,
         ]);
+    }
+
+    /**
+     * Whether the serving model sent a client tool call, also in a turn that
+     * did not end in `tool_use`.
+     *
+     * @param  array<string, mixed>  $data
+     * @param  string|null  $except  the name of a tool that does not count
+     */
+    protected function sentToolCall(array $data, ?string $except = null): bool
+    {
+        foreach (ContentBlocks::servingBlocks(data_get($data, 'content') ?? []) as $content) {
+            if (data_get($content, 'type') === 'tool_use' && ($except === null || data_get($content, 'name') !== $except)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

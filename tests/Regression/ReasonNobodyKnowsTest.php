@@ -63,7 +63,7 @@ function reasonReply(string $provider, bool $stream, mixed $reason, bool $call):
 
     $wrap = fn (string $key, array $message, mixed $finish): array => $provider === 'qwen'
         ? ['request_id' => 'r', 'output' => ['choices' => [['message' => $message, 'finish_reason' => $finish]]], 'usage' => ['input_tokens' => 1, 'output_tokens' => 1]]
-        : ['id' => 'c', 'model' => 'm', 'choices' => [['index' => 0, $key => $message, 'finish_reason' => $finish]], ...($key === 'message' ? ['usage' => ['prompt_tokens' => 1, 'completion_tokens' => 1, 'total_tokens' => 2]] : [])];
+        : ['id' => 'c', 'model' => 'm', 'choices' => [['index' => 0, $key => $message, 'finish_reason' => $finish]], ...($key === 'message' || $finish !== null ? ['usage' => ['prompt_tokens' => 1, 'completion_tokens' => 1, 'total_tokens' => 2]] : [])];
 
     return $stream
         ? $sse($wrap('delta', ['content' => $text], null)).($call ? $sse($wrap('delta', $calls, null)) : '').$sse($wrap('delta', ['content' => ''], $reason))
@@ -167,6 +167,10 @@ it('is an error when a whole reply holds a call and gives no finish reason', fun
     }
 })->with('no finish reason');
 
+it('is an error when an Anthropic reply holds a call and its finish reason is no text', function (string $way): void {
+    reasonExpectError(reasonAsk('anthropic', $way, ['end_turn']), 'anthropic', $way, 'ended for an unknown reason');
+})->with(['text', 'structured']);
+
 it('runs the call of a whole xAI reply that gives no finish reason', function (mixed $reason): void {
     expect(reasonAsk('xai', 'text', $reason)['ran'])->toBeGreaterThan(0);
 })->with('no finish reason');
@@ -196,7 +200,7 @@ it('takes a reply without a call that ends for a reason nobody knows', function 
         ->and($asked['sent'])->toBe(1);
 })->with(array_keys(REASON_NAMES));
 
-it('keeps the reason of a reply that says why its call did not run', function (string $provider, string $way, string $reason, FinishReason $end): void {
+it('keeps the reason of a reply that says why its call did not run', function (string $provider, string $reason, FinishReason $end, string $way): void {
     $asked = reasonAsk($provider, $way, $reason);
 
     expect([$asked['end'], $asked['ran'], $asked['sent']])->toBe([$end, 0, 1]);

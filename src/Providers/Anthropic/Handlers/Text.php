@@ -55,7 +55,7 @@ class Text
 
         $this->prepareTempResponse();
 
-        LostToolCall::refuse('Anthropic', data_get($this->received, 'stop_reason'), $this->tempResponse->finishReason, $this->tempResponse->toolCalls !== []);
+        LostToolCall::refuse('Anthropic', data_get($this->received, 'stop_reason'), $this->tempResponse->finishReason, $this->sentToolCall($this->received));
 
         MessageMap::refuseUnsendable(new AssistantMessage($this->tempResponse->text, $this->tempResponse->toolCalls, $this->tempResponse->additionalContent));
 
