@@ -33,6 +33,7 @@ use Prism\Prism\Contracts\Message;
 use Prism\Prism\Contracts\Schema;
 use Prism\Prism\Contracts\Thread;
 use Prism\Prism\Embeddings\PendingRequest as PendingEmbeddings;
+use Prism\Prism\Enums\StructuredMode;
 use Prism\Prism\Events\Broadcasting\StreamStartBroadcast;
 use Prism\Prism\Events\Telemetry\GenerationFailed;
 use Prism\Prism\Events\Telemetry\GenerationStarted;
@@ -674,8 +675,20 @@ final class WaysOut
             $cases["whileReadAsStored of {$name}: the app's own code fails"] = [static fn () => $request($unpaired)->whileReadAsStored(static fn () => Seen::fail()), [], ['left LogicException']];
         }
 
-        $cases["storedMessages of a request of the app: the app's own code fails"] = [
+        $cases["storedMessages of a text request of the app: the app's own code fails"] = [
             static fn (): array => (new class('m', messages: [new UserMessage(Attempt::PROMPT)]) extends Request
+            {
+                #[\Override]
+                public function messages(): array
+                {
+                    Seen::fail();
+                }
+            })->storedMessages(),
+            [],
+            ['left LogicException'],
+        ];
+        $cases["storedMessages of a structured request of the app: the app's own code fails"] = [
+            static fn (): array => (new class(systemPrompts: [], model: 'm', providerKey: 'openai', prompt: null, messages: [new UserMessage(Attempt::PROMPT)], maxTokens: null, temperature: null, topP: null, topK: null, clientOptions: [], clientRetry: [0], schema: new ObjectSchema('a', 'b', []), mode: StructuredMode::Auto, tools: [], toolChoice: null, maxSteps: 1) extends \Prism\Prism\Structured\Request
             {
                 #[\Override]
                 public function messages(): array
@@ -932,9 +945,9 @@ final class WaysOut
     /** @param Closure(): list<string> $addresses */
     private static function resolveHostsWith(Closure $addresses): void
     {
-        app()->instance(HostResolver::class, new readonly class($addresses) implements HostResolver
+        app()->instance(HostResolver::class, new class($addresses) implements HostResolver
         {
-            public function __construct(private Closure $addresses) {}
+            public function __construct(private readonly Closure $addresses) {}
 
             public function resolve(string $host): array
             {
