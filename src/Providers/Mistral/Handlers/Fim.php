@@ -72,7 +72,7 @@ class Fim
     {
         return match (data_get($data, 'choices.0.finish_reason')) {
             'stop' => FinishReason::Stop,
-            'length' => FinishReason::Length,
+            'length', 'model_length' => FinishReason::Length,
             default => FinishReason::Unknown,
         };
     }

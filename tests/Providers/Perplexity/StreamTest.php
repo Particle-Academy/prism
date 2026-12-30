@@ -5,9 +5,11 @@ declare(strict_types=1);
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
+use Prism\Prism\Enums\Citations\CitationSourceType;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Streaming\Events\CitationEvent;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
 use Prism\Prism\Streaming\Events\StepStartEvent;
@@ -58,7 +60,11 @@ it('can generate text with a basic stream', function (): void {
         ->and(collect($events)->whereInstanceOf(StepStartEvent::class))->toHaveCount(1)
         ->and(collect($events)->whereInstanceOf(StepFinishEvent::class)->sole()->finishReason)->toBe(FinishReason::Stop)
         ->and(collect($events)->whereInstanceOf(StepFinishEvent::class)->sole()->usage->toArray())->toBe($lastEvent->usage->toArray())
-        ->and($text)->not->toBeEmpty();
+        ->and($text)->not->toBeEmpty()
+        ->and($lastEvent->citations)->toHaveCount(1)
+        ->and($lastEvent->citations[0]->outputText)->toBe($text)
+        ->and($lastEvent->citations[0]->citations[0]->source)->toBe('https://www.simpplr.com/glossary/ai-assistant/')
+        ->and(collect($events)->whereInstanceOf(CitationEvent::class))->toHaveCount(count($lastEvent->citations[0]->citations));
 
     Http::assertSent(static function (Request $request): bool {
         $body = json_decode($request->body(), true);
@@ -130,7 +136,7 @@ it('ends the stream once when more than one chunk carries a finish reason', func
         ->and($events->last())->toBeInstanceOf(StreamEndEvent::class);
 });
 
-it('ends with a step finish and Stop when the stream closes without a finish reason', function (): void {
+it('ends with a step finish and Error when the stream closes without a finish reason', function (): void {
     Http::fake([
         '*' => Http::response(perplexityStreamSse(
             perplexityStreamChunk('I am'),
@@ -142,8 +148,8 @@ it('ends with a step finish and Stop when the stream closes without a finish rea
 
     expect($events->whereInstanceOf(TextDeltaEvent::class)->map->delta->implode(''))->toBe('I am Sonar.')
         ->and($events->whereInstanceOf(TextCompleteEvent::class))->toHaveCount(1)
-        ->and($events->whereInstanceOf(StepFinishEvent::class)->sole()->finishReason)->toBe(FinishReason::Stop)
-        ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::Stop)
+        ->and($events->whereInstanceOf(StepFinishEvent::class)->sole()->finishReason)->toBe(FinishReason::Error)
+        ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::Error)
         ->and($events->last())->toBeInstanceOf(StreamEndEvent::class);
 });
 
@@ -223,4 +229,122 @@ it('keeps Error when a finish reason arrives after an unrecoverable error chunk'
     expect($events->whereInstanceOf(StepFinishEvent::class)->sole()->finishReason)->toBe(FinishReason::Error)
         ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::Error)
         ->and($events->last())->toBeInstanceOf(StreamEndEvent::class);
+});
+
+it('uses the latest citation list and joins source details by URL', function (): void {
+    $first = 'https://sources.example/first';
+    $second = 'https://sources.example/second';
+    $text = 'First [1], second [2].';
+    Http::fake([
+        '*' => Http::response(perplexityStreamSse(
+            [...perplexityStreamChunk($text), 'citations' => [$first]],
+            [...perplexityStreamChunk('', 'stop'), 'citations' => [$first, $second]],
+            [
+                ...perplexityStreamChunk('', 'stop', 'chat.completion.done'),
+                'citations' => [$first, $second],
+                'search_results' => [
+                    ['url' => $second, 'title' => 'Second result', 'snippet' => 'Second excerpt'],
+                    ['url' => $first, 'title' => 'First result'],
+                ],
+            ],
+        ), 200, ['Content-Type' => 'text/event-stream']),
+    ])->preventStrayRequests();
+
+    $events = perplexityStream();
+    $citationEvents = $events->whereInstanceOf(CitationEvent::class)->values();
+    $textComplete = $events->whereInstanceOf(TextCompleteEvent::class)->sole();
+    $end = $events->whereInstanceOf(StreamEndEvent::class)->sole();
+
+    expect($citationEvents)->toHaveCount(2)
+        ->and($citationEvents[0]->messageId)->toBe($textComplete->messageId)
+        ->and($citationEvents[0]->citation->sourceType)->toBe(CitationSourceType::Url)
+        ->and($citationEvents[0]->citation->source)->toBe($first)
+        ->and($citationEvents[0]->citation->sourceTitle)->toBe('First result')
+        ->and($citationEvents[0]->citation->additionalContent)->toBe(['citationIndex' => 1])
+        ->and($citationEvents[1]->citation->source)->toBe($second)
+        ->and($citationEvents[1]->citation->sourceTitle)->toBe('Second result')
+        ->and($citationEvents[1]->citation->sourceText)->toBe('Second excerpt')
+        ->and($citationEvents[1]->citation->additionalContent)->toBe(['citationIndex' => 2])
+        ->and($end->citations[0]->outputText)->toBe($text)
+        ->and($end->citations[0]->citations)->toBe($citationEvents->pluck('citation')->all());
+});
+
+it('uses search result positions when there is no explicit citation list', function (): void {
+    Http::fake([
+        '*' => Http::response(perplexityStreamSse([
+            ...perplexityStreamChunk('According to [2].', 'stop'),
+            'search_results' => [
+                ['title' => 'No URL'],
+                ['url' => 'https://sources.example/second', 'title' => 'Second result'],
+            ],
+        ]), 200, ['Content-Type' => 'text/event-stream']),
+    ])->preventStrayRequests();
+
+    $events = perplexityStream();
+    $citation = $events->whereInstanceOf(CitationEvent::class)->sole()->citation;
+
+    expect($citation->source)->toBe('https://sources.example/second')
+        ->and($citation->additionalContent)->toBe(['citationIndex' => 2]);
+});
+
+it('reads the sources of the Agent API from the terminal run', function (): void {
+    Http::fake([
+        '*' => Http::response(perplexityStreamSse(
+            ['type' => 'response.output_text.delta', 'delta' => 'First [3].'],
+            ['type' => 'response.completed', 'response' => [
+                'status' => 'completed',
+                'output' => [
+                    ['type' => 'search_results', 'results' => [
+                        ['id' => 3, 'url' => 'https://sources.example/third', 'title' => 'Third', 'snippet' => 'Excerpt'],
+                        ['id' => 4, 'title' => 'No URL'],
+                        'not a result',
+                    ]],
+                    ['type' => 'search_results', 'results' => 'not a list'],
+                    ['type' => 'message', 'content' => [['type' => 'output_text', 'text' => 'First [3].']]],
+                ],
+            ]],
+        ), 200, ['Content-Type' => 'text/event-stream']),
+    ])->preventStrayRequests();
+
+    $events = perplexityStream();
+    $citation = $events->whereInstanceOf(CitationEvent::class)->sole()->citation;
+
+    expect($citation->source)->toBe('https://sources.example/third')
+        ->and($citation->sourceTitle)->toBe('Third')
+        ->and($citation->sourceText)->toBe('Excerpt')
+        ->and($citation->additionalContent)->toBe(['citationIndex' => 3])
+        ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->citations[0]->citations)->toBe([$citation]);
+});
+
+it('returns no citations when the answer has no sources or ends with an error', function (array $last): void {
+    Http::fake([
+        '*' => Http::response(perplexityStreamSse(
+            [...perplexityStreamChunk('Hi'), 'citations' => []],
+            $last,
+        ), 200, ['Content-Type' => 'text/event-stream']),
+    ])->preventStrayRequests();
+
+    $events = perplexityStream();
+
+    expect($events->whereInstanceOf(CitationEvent::class))->toBeEmpty()
+        ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->citations)->toBeNull();
+})->with([
+    'no sources' => [['type' => 'response.completed', 'response' => ['status' => 'completed', 'output' => []]]],
+    'an error' => [['error' => ['type' => 'server_error', 'message' => 'Failed'], 'citations' => ['https://sources.example/first']]],
+]);
+
+it('passes the stream option to the HTTP client', function (): void {
+    $options = [];
+
+    Http::fake(function (Request $request, array $requestOptions) use (&$options) {
+        $options = $requestOptions;
+
+        return Http::response(perplexityStreamSse(
+            perplexityStreamChunk('I am Sonar.', 'stop'),
+        ), 200, ['Content-Type' => 'text/event-stream']);
+    })->preventStrayRequests();
+
+    perplexityStream();
+
+    expect($options['stream'] ?? false)->toBeTrue();
 });

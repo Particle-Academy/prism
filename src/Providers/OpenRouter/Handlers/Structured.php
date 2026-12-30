@@ -10,19 +10,20 @@ use Prism\Prism\Concerns\CallsTools;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismStructuredDecodingException;
-use Prism\Prism\Providers\DeepSeek\Maps\ToolCallMap;
 use Prism\Prism\Providers\OpenRouter\Concerns\BuildsRequestOptions;
 use Prism\Prism\Providers\OpenRouter\Concerns\ExtractsReasoning;
 use Prism\Prism\Providers\OpenRouter\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\OpenRouter\Concerns\MapsUsage;
 use Prism\Prism\Providers\OpenRouter\Concerns\ValidatesResponses;
 use Prism\Prism\Providers\OpenRouter\Maps\MessageMap;
+use Prism\Prism\Providers\OpenRouter\Maps\ToolCallMap;
 use Prism\Prism\Providers\OpenRouter\ResponseBuilders\StructuredResponseBuilder as ResponseBuilder;
 use Prism\Prism\Providers\OpenRouter\ValueObjects\Billing;
 use Prism\Prism\Streaming\ToolCallPieces;
 use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Structured\Step;
+use Prism\Prism\Support\LostToolCall;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -55,6 +56,8 @@ class Structured
         $this->validateResponse($data);
 
         $finishReason = $this->mapFinishReason($data);
+
+        LostToolCall::refuse('OpenRouter', data_get($data, 'choices.0.finish_reason'), $finishReason, ToolCallPieces::holdsCall(data_get($data, 'choices.0.message.tool_calls')));
 
         return match (ToolCallPieces::endWith($finishReason, data_get($data, 'choices.0.message.tool_calls')) ? FinishReason::ToolCalls : $finishReason) {
             FinishReason::ToolCalls => $this->handleToolCalls($data, $request),

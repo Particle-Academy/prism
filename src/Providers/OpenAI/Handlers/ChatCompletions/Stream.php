@@ -36,6 +36,7 @@ use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Streaming\ToolCallId;
 use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\FinishReasonText;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\MessagePartWithCitations;
@@ -93,6 +94,8 @@ class Stream
         $refusal = '';
         $toolCalls = [];
         $failed = false;
+        $stepFinishReason = null;
+        $endedAs = null;
         $lateUsage = null;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
@@ -140,6 +143,11 @@ class Stream
                 continue;
             }
 
+            if (FinishReasonText::of(data_get($data, 'choices.0.finish_reason')) !== null) {
+                $stepFinishReason = $this->mapFinishReason($data);
+                $endedAs = data_get($data, 'choices.0.finish_reason');
+            }
+
             $refusalDelta = data_get($data, 'choices.0.delta.refusal');
             if (is_string($refusalDelta)) {
                 $refusal .= $refusalDelta;
@@ -147,7 +155,7 @@ class Stream
 
             // Earlier deltas remain provisional. Refuse before completing text
             // or executing tools, while retaining all refusal fragments.
-            if ($refusal !== '' && data_get($data, 'choices.0.finish_reason') !== null) {
+            if ($refusal !== '' && FinishReasonText::of(data_get($data, 'choices.0.finish_reason')) !== null) {
                 throw (new PrismRefusalException($refusal))->withStreamFailureUsage($this->streamFailureUsage());
             }
 
@@ -156,7 +164,7 @@ class Stream
 
                 // Some servers send the last fragment and the finish reason in
                 // one chunk; that chunk must still reach the finish handling.
-                if (data_get($data, 'choices.0.finish_reason') === null) {
+                if (FinishReasonText::of(data_get($data, 'choices.0.finish_reason')) === null) {
                     continue;
                 }
             }
@@ -214,7 +222,7 @@ class Stream
             }
 
             // Only emit completion events when we actually have a finish reason (not null)
-            $rawFinishReason = data_get($data, 'choices.0.finish_reason');
+            $rawFinishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
             if ($rawFinishReason !== null) {
                 $finishReason = $this->mapFinishReason($data);
 
@@ -250,17 +258,24 @@ class Stream
             throw (new PrismRefusalException($refusal))->withStreamFailureUsage($this->streamFailureUsage());
         }
 
-        $failed = $failed || (yield from $this->otherChoicesOnly('OpenAI')) instanceof FinishReason;
+        yield from $this->completeFailedBlocks($this->state);
 
         if ($failed) {
-            yield from $this->completeFailedBlocks($this->state);
-
             if ($lateUsage instanceof Usage) {
                 $this->state->addUsage($lateUsage);
             }
 
-            $this->state->withFinishReason(FinishReason::Error);
+            $stepFinishReason = FinishReason::Error;
         }
+
+        if (! $stepFinishReason instanceof FinishReason) {
+            $stepFinishReason = yield from $this->endWithoutReason('OpenAI', $toolCalls !== []);
+            $failed = $stepFinishReason === FinishReason::Error;
+        }
+
+        $this->refuseLostCall('OpenAI', $endedAs, $stepFinishReason, $toolCalls !== []);
+
+        $this->state->withFinishReason($stepFinishReason);
 
         // Emit step finish before stream end
         $this->state->markStepFinished();
@@ -300,7 +315,13 @@ class Stream
 
         $line = trim(substr($line, strlen('data:')));
 
-        if ($line === '' || $line === '[DONE]') {
+        if ($line === '') {
+            return null;
+        }
+
+        if ($line === '[DONE]') {
+            $this->state->noteEndMark();
+
             return null;
         }
 
@@ -438,7 +459,7 @@ class Stream
      */
     protected function mapFinishReason(array $data): FinishReason
     {
-        return ChatCompletionsFinishReasonMap::map(data_get($data, 'choices.0.finish_reason'));
+        return ChatCompletionsFinishReasonMap::map(FinishReasonText::of(data_get($data, 'choices.0.finish_reason')));
     }
 
     /**
@@ -478,7 +499,8 @@ class Stream
             if ($e->response->getStatusCode() === 429) {
                 throw (new PrismRateLimitedException(
                     $this->processRateLimits($e->response),
-                    (int) $e->response->header('retry-after')
+                    (int) $e->response->header('retry-after'),
+                    $e
                 ))->withStreamFailureUsage($this->streamFailureUsage());
             }
 

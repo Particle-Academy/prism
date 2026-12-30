@@ -1,5 +1,6 @@
 <?php
 
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Moderation\Response;
 use Prism\Prism\ValueObjects\Meta;
 use Prism\Prism\ValueObjects\ModerationResult;
@@ -39,11 +40,11 @@ describe('isFlagged', function (): void {
         expect($response->isFlagged())->toBeFalse();
     });
 
-    it('returns false when results array is empty', function (): void {
+    it('throws when results array is empty', function (): void {
         $meta = new Meta(id: 'modr-4913', model: 'omni-moderation-latest');
         $response = new Response(results: [], meta: $meta);
 
-        expect($response->isFlagged())->toBeFalse();
+        expect(fn (): bool => $response->isFlagged())->toThrow(PrismException::class, 'has no results');
     });
 
     it('works with results created from real API response data', function (): void {
@@ -112,11 +113,11 @@ describe('firstFlagged', function (): void {
         expect($response->firstFlagged())->toBeNull();
     });
 
-    it('returns null when results array is empty', function (): void {
+    it('throws when results array is empty', function (): void {
         $meta = new Meta(id: 'modr-4913', model: 'omni-moderation-latest');
         $response = new Response(results: [], meta: $meta);
 
-        expect($response->firstFlagged())->toBeNull();
+        expect(fn (): ?ModerationResult => $response->firstFlagged())->toThrow(PrismException::class, 'has no results');
     });
 });
 
@@ -174,14 +175,11 @@ describe('flagged', function (): void {
         expect($flagged)->toHaveCount(0);
     });
 
-    it('returns empty array when results array is empty', function (): void {
+    it('throws when results array is empty', function (): void {
         $meta = new Meta(id: 'modr-4913', model: 'omni-moderation-latest');
         $response = new Response(results: [], meta: $meta);
 
-        $flagged = $response->flagged();
-
-        expect($flagged)->toBeArray();
-        expect($flagged)->toHaveCount(0);
+        expect(fn (): array => $response->flagged())->toThrow(PrismException::class, 'has no results');
     });
 
     it('returns all results when all are flagged', function (): void {
@@ -204,4 +202,22 @@ describe('flagged', function (): void {
         expect($flagged[0]->flagged)->toBeTrue();
         expect($flagged[1]->flagged)->toBeTrue();
     });
+});
+
+describe('a result from an array', function (): void {
+    it('needs a flagged of true or false', function (array $data): void {
+        expect(fn (): ModerationResult => ModerationResult::fromArray($data))
+            ->toThrow(PrismException::class, 'does not say whether the content was flagged');
+    })->with([
+        'missing' => [['categories' => ['violence' => true]]],
+        'null' => [['flagged' => null]],
+        'a text' => [['flagged' => 'false']],
+        'a number' => [['flagged' => 0]],
+    ]);
+
+    it('keeps what a stored result says', function (bool $flagged): void {
+        $stored = (new ModerationResult($flagged, ['hate' => $flagged], ['hate' => 0.5]))->toArray();
+
+        expect(ModerationResult::fromArray(json_decode((string) json_encode($stored), true))->flagged)->toBe($flagged);
+    })->with([true, false]);
 });

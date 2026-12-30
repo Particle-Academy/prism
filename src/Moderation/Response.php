@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prism\Prism\Moderation;
 
 use Illuminate\Contracts\Support\Arrayable;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\ValueObjects\Meta;
 use Prism\Prism\ValueObjects\ModerationResult;
 
@@ -25,39 +26,37 @@ readonly class Response implements Arrayable
 
     /**
      * Check if any of the results are flagged
+     *
+     * @throws PrismException when there are no results
      */
     public function isFlagged(): bool
     {
-        foreach ($this->results as $result) {
-            if ($result->flagged) {
-                return true;
-            }
-        }
-
-        return false;
+        return $this->firstFlagged() instanceof ModerationResult;
     }
 
     /**
      * Get the first flagged result, if any
+     *
+     * @throws PrismException when there are no results
      */
     public function firstFlagged(): ?ModerationResult
     {
-        foreach ($this->results as $result) {
-            if ($result->flagged) {
-                return $result;
-            }
-        }
-
-        return null;
+        return $this->flagged()[0] ?? null;
     }
 
     /**
      * Get all flagged results
      *
-     * @return ModerationResult[]
+     * @return array<int, ModerationResult>
+     *
+     * @throws PrismException when there are no results: that is content nobody checked, not clean content
      */
     public function flagged(): array
     {
+        if ($this->results === []) {
+            throw new PrismException('The moderation response has no results, so it does not say whether the content was flagged.');
+        }
+
         $flagged = [];
 
         foreach ($this->results as $result) {

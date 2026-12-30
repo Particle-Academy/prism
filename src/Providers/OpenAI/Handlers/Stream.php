@@ -9,6 +9,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Concerns\ReportsStreamErrors;
 use Prism\Prism\Concerns\TracksStreamFailureUsage;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
@@ -19,11 +20,13 @@ use Prism\Prism\Providers\OpenAI\Concerns\BuildsRequestBody;
 use Prism\Prism\Providers\OpenAI\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\OpenAI\Concerns\MapsUsage;
 use Prism\Prism\Providers\OpenAI\Concerns\ProcessRateLimits;
+use Prism\Prism\Providers\OpenAI\Maps\CitationsMapper;
 use Prism\Prism\Providers\OpenAI\Maps\MessageMap;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
 use Prism\Prism\Providers\OpenAI\Support\ResponsesEvent;
 use Prism\Prism\Providers\OpenAI\ValueObjects\OpenAIStreamState;
 use Prism\Prism\Streaming\EventID;
+use Prism\Prism\Streaming\Events\CitationEvent;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\ProviderToolEvent;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
@@ -42,6 +45,7 @@ use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Text\Request;
+use Prism\Prism\ValueObjects\MessagePartWithCitations;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\ToolCall;
@@ -57,6 +61,7 @@ class Stream
     use MapsFinishReason;
     use MapsUsage;
     use ProcessRateLimits;
+    use ReportsStreamErrors;
     use TracksStreamFailureUsage;
 
     /** Methods this handler had: a subclass that still defines one relies on a call that no longer comes. */
@@ -159,6 +164,8 @@ class Stream
 
                 continue;
             }
+
+            yield from $this->emitCitations($data);
 
             if ($this->isRefusalEvent($data)) {
                 $this->captureRefusal($data);
@@ -300,6 +307,13 @@ class Stream
 
         $this->refuseUnsendable([]);
 
+        // Only the terminal event of the response says that it is whole.
+        if (! $this->state->finishReason() instanceof FinishReason) {
+            $this->state->withFinishReason(FinishReason::Error);
+
+            yield $this->incompleteStreamEvent('OpenAI');
+        }
+
         $this->state->markStepFinished();
         yield new StepFinishEvent(
             id: EventID::generate(),
@@ -359,12 +373,14 @@ class Stream
     protected function emitStreamEndEvent(): StreamEndEvent
     {
         $terminalResponse = $this->state->terminalResponse();
+        $citations = $this->state->citations();
 
         return new StreamEndEvent(
             id: EventID::generate(),
             timestamp: time(),
             finishReason: $this->state->finishReason() ?? FinishReason::Stop,
             usage: $this->state->usage() ?? new Usage(0, 0),
+            citations: $citations === [] ? null : $citations,
             additionalContent: Arr::whereNotNull([
                 'response_id' => $this->state->metadata()['response_id'] ?? null,
                 'reasoningSummaries' => $this->state->thinkingSummaries() === [] ? null : $this->state->thinkingSummaries(),
@@ -402,6 +418,73 @@ class Stream
     }
 
     /**
+     * @param  array<string, mixed>  $event
+     * @return Generator<CitationEvent>
+     */
+    protected function emitCitations(array $event): Generator
+    {
+        $outputIndex = (int) ($event['output_index'] ?? 0);
+        $items = match ($event['type']) {
+            'response.content_part.done' => [$outputIndex => [
+                'type' => 'message',
+                'content' => [(int) ($event['content_index'] ?? 0) => $event['part'] ?? []],
+            ]],
+            'response.output_item.done' => [$outputIndex => $event['item'] ?? []],
+            'response.completed', 'response.incomplete', 'response.failed' => data_get($event, 'response.output', []),
+            default => [],
+        };
+
+        if (! is_array($items)) {
+            return;
+        }
+
+        foreach ($items as $itemIndex => $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+
+            if (($item['type'] ?? null) !== 'message') {
+                continue;
+            }
+
+            foreach ((array) ($item['content'] ?? []) as $partIndex => $part) {
+                if (! is_array($part)) {
+                    continue;
+                }
+
+                if (($part['annotations'] ?? []) === []) {
+                    continue;
+                }
+
+                $citedPart = CitationsMapper::mapFromOpenAI($part);
+
+                if (! $citedPart instanceof MessagePartWithCitations) {
+                    continue;
+                }
+
+                if ($citedPart->citations === []) {
+                    continue;
+                }
+
+                if (! $this->state->addCitedPart((int) $itemIndex, (int) $partIndex, $citedPart)) {
+                    continue;
+                }
+
+                foreach ($citedPart->citations as $citation) {
+                    yield new CitationEvent(
+                        id: EventID::generate(),
+                        timestamp: time(),
+                        citation: $citation,
+                        messageId: $this->state->messageId(),
+                        blockIndex: (int) $partIndex,
+                        metadata: ['output_index' => (int) $itemIndex],
+                    );
+                }
+            }
+        }
+    }
+
+    /**
      * @param  array<string, mixed>  $data
      */
     protected function isTerminalEvent(array $data): bool
@@ -432,8 +515,15 @@ class Stream
             $this->state->addUsage($stepUsage);
         }
 
-        if (OutputItems::isUnfinished($response['status'] ?? null) && ($this->state->functionCalls()->inOrder() !== [] || OutputItems::hasFunctionCall(is_array($response['output'] ?? null) ? $response['output'] : []))) {
+        $hasToolCalls = $this->holdsCalls($response);
+
+        if (OutputItems::isUnfinished($response['status'] ?? null) && $hasToolCalls) {
             throw PrismStreamDecodeException::unfinishedToolCall('OpenAI')->withStreamFailureUsage($this->streamFailureUsage());
+        }
+
+        if (OutputItems::steeredAwayFromCalls($response, $hasToolCalls)) {
+            throw (new PrismStreamDecodeException('OpenAI', reason: 'the response was steered to another request before its calls could run, so none of them ran'))
+                ->withStreamFailureUsage($this->streamFailureUsage());
         }
 
         $completed = data_get($data, 'type') === 'response.completed' && ($response['status'] ?? 'completed') === 'completed';
@@ -458,11 +548,26 @@ class Stream
     }
 
     /**
+     * Whether the stream or its final response holds a function call.
+     *
+     * @param  array<string, mixed>  $response
+     */
+    protected function holdsCalls(array $response): bool
+    {
+        if ($this->state->functionCalls()->inOrder() !== []) {
+            return true;
+        }
+
+        return OutputItems::hasFunctionCall(is_array($response['output'] ?? null) ? $response['output'] : []);
+    }
+
+    /**
      * Every call of a completed response is finished, or the stream fails. In
      * one that leaves its status out, each needs a finished item of its own,
      * and a completed call must be listed last. One in which the model declined
      * or that names the token limit has only the finished calls and, with a
-     * status, those it lists.
+     * status, those it lists. One that stopped for another reason gives none,
+     * but it is checked in the same way.
      *
      * @param  array<string, mixed>  $response
      * @return list<ToolCall> the calls that were not reported before
@@ -472,12 +577,13 @@ class Stream
         $calls = $this->state->functionCalls();
         $output = is_array($response['output'] ?? null) ? $response['output'] : [];
         $endedEarly = $this->state->refusal() !== null || OutputItems::refusal($output) !== null || OutputItems::namesTokenLimit($response);
+        $stopped = OutputItems::stoppedBeforeCalls($response, $this->holdsCalls($response));
 
         try {
             // Without a status of the response, the item it lists last says
             // whether its calls are finished, and each by its own item.
             $statusLeftOut = ($response['status'] ?? null) === null;
-            $given = ! $statusLeftOut || $this->mapFinishReason($response) === FinishReason::ToolCalls;
+            $given = ! $statusLeftOut || $stopped || $this->mapFinishReason($response) === FinishReason::ToolCalls;
 
             if (! $given && ! $endedEarly) {
                 $calls->refuseOpened();
@@ -497,7 +603,9 @@ class Stream
                 $calls->cutOffLast();
             }
 
-            return $given ? $calls->settle() : [];
+            $settled = $given ? $calls->settle() : [];
+
+            return $stopped ? [] : $settled;
         } catch (PrismException $e) {
             throw $e->withStreamFailureUsage($this->streamFailureUsage());
         }
@@ -508,6 +616,11 @@ class Stream
      */
     protected function mapTerminalFinishReason(array $response, bool $completed): FinishReason
     {
+        // The calls can stand in the stream alone, so the reason is read here.
+        if (OutputItems::stoppedBeforeCalls($response, $this->holdsCalls($response))) {
+            return $this->mapFinishReason([...$response, 'status' => 'incomplete']);
+        }
+
         // Some servers leave the status out; the event itself says it then.
         $statusLeftOut = $completed && ($response['status'] ?? null) === null;
         $finishReason = $this->mapFinishReason($response);

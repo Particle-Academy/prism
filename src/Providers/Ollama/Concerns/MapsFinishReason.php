@@ -6,6 +6,7 @@ namespace Prism\Prism\Providers\Ollama\Concerns;
 
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Providers\Ollama\Maps\FinishReasonMap;
+use Prism\Prism\Support\FinishReasonText;
 
 trait MapsFinishReason
 {
@@ -14,7 +15,7 @@ trait MapsFinishReason
      */
     protected function mapFinishReason(array $data): FinishReason
     {
-        return FinishReasonMap::map(data_get($data, 'done_reason', ''));
+        return FinishReasonMap::map(FinishReasonText::of(data_get($data, 'done_reason')) ?? '');
     }
 
     protected function isToolCallFinish(FinishReason $finishReason): bool

@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
 use Prism\Prism\Streaming\Events\StreamEndEvent;
 use Prism\Prism\Streaming\Events\StreamStartEvent;
@@ -22,6 +23,19 @@ beforeEach(function (): void {
 });
 
 describe('Streaming for Vertex', function (): void {
+    it('reports a blocked prompt and a filtered reply as ContentFilter', function (array $reply): void {
+        Http::fake(['*' => Http::response('data: '.json_encode([...$reply, 'usageMetadata' => ['promptTokenCount' => 7, 'totalTokenCount' => 7], 'modelVersion' => 'gemini-2.5-flash'])."\n\n", 200, ['Content-Type' => 'text/event-stream'])])->preventStrayRequests();
+
+        $events = collect(iterator_to_array(Prism::text()->using(Provider::Vertex, 'gemini-2.5-flash')->withPrompt('Hello')->asStream(), false));
+
+        expect($events->whereInstanceOf(ErrorEvent::class))->toBeEmpty()
+            ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::ContentFilter)
+            ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->usage->promptTokens)->toBe(7);
+    })->with([
+        'the prompt is blocked' => [['promptFeedback' => ['blockReason' => 'PROHIBITED_CONTENT']]],
+        'the reply is filtered' => [['candidates' => [['finishReason' => 'SAFETY']]]],
+    ]);
+
     it('can stream text responses', function (): void {
         FixtureResponse::fakeStreamResponses('*', 'vertex/stream-basic');
 

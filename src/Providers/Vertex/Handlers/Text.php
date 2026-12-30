@@ -18,6 +18,7 @@ use Prism\Prism\Providers\Gemini\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolMap;
 use Prism\Prism\Providers\Vertex\Concerns\CachesStablePrefix;
 use Prism\Prism\Providers\Vertex\Concerns\ValidatesResponse;
+use Prism\Prism\Support\LostToolCall;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\Text\ResponseBuilder;
@@ -42,7 +43,7 @@ class Text
         protected PendingRequest $client,
         protected string $model,
         /** The provider's base URL: it knows the project and region a cached resource hangs off. */
-        protected string $baseUrl = '',
+        #[\SensitiveParameter] protected string $baseUrl = '',
         /** @var array{header: string, identity: string}|null The authorization value the provider minted, and the stable identity it was minted from. */
         #[\SensitiveParameter] protected ?array $mintedCredential = null,
     ) {
@@ -61,14 +62,13 @@ class Text
 
         $isToolCall = $this->hasToolCalls($data);
 
-        $finishReason = FinishReasonMap::map(
-            data_get($data, 'candidates.0.finishReason'),
-            $isToolCall
-        );
+        $finishReason = FinishReasonMap::fromResponse($data, $isToolCall);
+
+        LostToolCall::refuse('Vertex', data_get($data, 'candidates.0.finishReason'), $finishReason, $isToolCall);
 
         return match ($finishReason) {
             FinishReason::ToolCalls => $this->handleToolCalls($data, $request),
-            FinishReason::Stop, FinishReason::Length => $this->handleStop($data, $request, $finishReason),
+            FinishReason::Stop, FinishReason::Length, FinishReason::ContentFilter => $this->handleStop($data, $request, $finishReason),
             default => throw new PrismException('Vertex: unhandled finish reason'),
         };
     }

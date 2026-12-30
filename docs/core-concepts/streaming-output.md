@@ -431,7 +431,7 @@ The `finish_reason` on `stream_end` reports why the model really stopped, so wat
 Every stream that isn't cut short by an exception ends with exactly one `stream_end`. Just before it comes the `step_finish` of the last step, except on Azure and Replicate, which send no `step_finish`. A few cases worth knowing:
 
 - If `maxSteps` runs out on a step that ended with tool calls, Prism runs those tools and stops there. That step's `step_finish` and the `stream_end` both report `ToolCalls`, just like `$response->finishReason` on a non-streaming request.
-- If the connection closes before the provider sends a finish reason, Anthropic, Azure, Qwen and Vertex give you an `error` event with the type `incomplete_stream`, and `stream_end` reports `Error`. On other providers the stream can still end with `Stop`, so `Stop` alone doesn't prove that you got the whole reply.
+- If a stream closes before the provider sends a finish reason, you get an `error` event with the type `incomplete_stream`, and `stream_end` reports `Error`. No tool of that reply runs. There are three exceptions. A server can send its end mark (`[DONE]`, or `done` on Ollama) without a finish reason: on DeepSeek, Groq, Mistral, OpenAI Chat Completions, OpenRouter, Perplexity, Requesty, xAI and Z a reply without a tool call then ends with `Stop`, and on Ollama with `Unknown`. On Gemini, a reply that holds a tool call but no finish reason throws a `PrismStreamDecodeException`. On Replicate, a stream that closes early can still end with `Stop`.
 - If the provider repeats its finish reason across several chunks, you still get one `stream_end`.
 - If Anthropic, Azure, DeepSeek, Gemini, Groq, Mistral, Ollama, OpenAI Chat Completions, OpenRouter, Perplexity, Qwen, Requesty, Vertex, xAI or Z reports an error partway through (other than the rate limits covered below), or an OpenAI response fails (`response.failed`), you get an `error` event with `recoverable` set to `false`. The step stops there, and the `stream_end` reports `Error`, as does the step's `step_finish` (Azure sends none), so partial output never looks like a finished answer. Any tool calls the step streamed don't run.
 - Every `text_start` and `thinking_start` gets its matching `text_complete` or `thinking_complete` before any `tool_call` event that follows it and before its step's `step_finish`, even when the connection closes early.
@@ -454,9 +454,12 @@ try {
 }
 ```
 
-`asDataStreamResponse()` already catches these for you. The client gets an `error` part with a fixed, general text before the stream closes, and the original exception goes to your application's exception handler. The callback you pass to `asDataStreamResponse()` still gets an `ErrorEvent` with the full message, so do not send that message on to a client.
+The three outputs answer such an exception for you. The client gets one error with a fixed, general text: an `error` part from `asDataStreamResponse()`, and an `error` event with the `error_type` `stream_failed` from `asEventStreamResponse()` and `asBroadcast()`. It says nothing about the exception itself. What happens to the exception differs:
 
-Only `asDataStreamResponse()` catches exceptions. With `asEventStreamResponse()` and `asBroadcast()` the exception goes on to your application: the client gets no `error` event for it, and your callback is not called.
+- `asDataStreamResponse()` and `asEventStreamResponse()` hand it to your application's exception handler, and the response ends.
+- `asBroadcast()` throws it on, so a queued job fails as usual. If the job is tried again, the client gets one `error` event and your callback runs once for each try that fails.
+
+The callback you pass to any of them runs after a failure too, and its last event is an `ErrorEvent`. That event can hold the full message, so do not send it on to a client. See [Streaming Response Callbacks](#streaming-response-callbacks) for what that means when you save a reply.
 
 > [!WARNING]
 > An `error` event carries the provider's own message, and all three outputs (`asEventStreamResponse()`, `asDataStreamResponse()` and `asBroadcast()`) send it to the client as it came. The fixed text is only for exceptions. If your clients should not read the provider's messages, go through `asStream()` yourself and send your own text for an `ErrorEvent`.
@@ -703,6 +706,9 @@ The callback receives:
 
 This works with all streaming methods: `asEventStreamResponse()`, `asDataStreamResponse()`, and `asBroadcast()`.
 
+> [!IMPORTANT]
+> The callback also runs when the stream failed, and then the events hold only the part of the reply that arrived. Look for an `ErrorEvent` before you save a reply as complete: `$events->contains(fn (StreamEvent $event) => $event instanceof ErrorEvent)`.
+
 #### Using Invokable Classes
 
 For better organization, use invokable classes as callbacks:
@@ -782,7 +788,7 @@ return Prism::text()
     ->asEventStreamResponse();
 ```
 
-Prism only runs your tools when a step actually ends with tool calls. If the model is cut off by `maxTokens`, refuses, or the provider reports a failure partway through a step, any tool calls from that step are not executed.
+Prism only runs your tools when a step actually ends with tool calls. If the model is cut off by `maxTokens`, refuses, or the provider reports a failure partway through a step, any tool calls from that step are not executed. One case differs: in an OpenAI response with the status `completed`, or without a status and with a finished call as its last item, that names the token limit, the [finished calls run](/providers/openai#stream-endings).
 
 ### Persisting Streamed Conversations
 
@@ -930,7 +936,7 @@ Limits:
 - One deadline covers a request and the redirects it follows, including the redirect hops of `fetchPublicUrlContent()`. A redirect hop that would start after the deadline is not sent.
 - Each separate request has its own deadline, so a tool-calling stream that makes several requests can run longer in total. On the built-in providers, `withClientRetry()` never retries a request that ended at its deadline, or one with an invalid deadline value, whatever its `when` callback returns. Other failures are retried as before. A [custom provider](/advanced/custom-providers) that applies `withClientRetry()` settings should pass them through `Prism\Prism\Streaming\StreamDeadline::retryArguments()` to get the same behaviour.
 - The same deadline applies to other streamed downloads. Anthropic batch results and Replicate output downloads use the `stream_deadline` client option of their request, or `prism.stream_deadline` raised to a longer `timeout` set on the request. `fetchPublicUrlContent()` media fetches take no client options and use `prism.stream_deadline`.
-- `fetchPublicUrlContent()` is bounded in total, including the wait for the response headers. It needs the curl PHP extension for that, with a libcurl Guzzle can use (7.34.0 or later with SSL on Guzzle 8, 7.21.2 or later on Guzzle 7), and always sends through curl, whatever handler Guzzle would choose by default. A stricter `timeout` on the HTTP client wins over the deadline. Without curl it refuses to fetch, throwing a `PrismException` before any request. It refuses a declared `Content-Length` over its byte cap as soon as the headers arrive. A fetch that receives less than 1 byte a second for 30 seconds is stopped, or sooner when less of the deadline is left. This applies with the deadline on or off. With the deadline turned off, `fetchPublicUrlContent()` is bounded in total by the HTTP client's own `timeout` (Laravel's 30 seconds by default), or by 300 seconds when the client has no timeout. A redirect's body is discarded as it arrives, and the hops of one fetch share its byte cap. This is tested with Guzzle 7.19.1 and 8.8.1.
+- `fetchPublicUrlContent()` is bounded in total, including the wait for the response headers. It needs the curl PHP extension for that, with libcurl 7.59.0 or later (with SSL on Guzzle 8), and always sends through curl, whatever handler Guzzle would choose by default. A stricter `timeout` on the HTTP client wins over the deadline. Without curl it refuses to fetch, throwing a `PrismException` before any request. It refuses a declared `Content-Length` over its byte cap as soon as the headers arrive. A fetch that receives less than 1 byte a second for 30 seconds is stopped, or sooner when less of the deadline is left. This applies with the deadline on or off. With the deadline turned off, `fetchPublicUrlContent()` is bounded in total by the HTTP client's own `timeout` (Laravel's 30 seconds by default), or by 300 seconds when the client has no timeout. A redirect's body is discarded as it arrives, and the hops of one fetch share its byte cap. This is tested with Guzzle 7.19.1 and 8.8.1.
 - **A provider stream has no total bound on its header phase.** Until the first byte of the body arrives, a streamed provider request is limited only per wait by `timeout`, so the time to the first byte is not capped by the deadline. From the first read of the body, the total deadline applies, including the time already spent. The same applies to Anthropic batch results and Replicate output downloads, which use the same stream deadline.
 - The Azure v1 native stream ends with a `PrismException` if a read waits out its whole timeout, or after 100 empty reads in a row, even with the deadline turned off.
 - Perplexity deep research (`sonar-deep-research` and the `medium`, `high`, `xhigh` and `wide-research` tiers) has a stream deadline of at least its [deep-research timeout](/providers/perplexity#server-tools-and-request-options), or the request's `timeout` when that is longer, and at most 86400 seconds. This does not apply when the request sets `stream_deadline` or `prism.stream_deadline` is `0`.

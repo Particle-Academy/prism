@@ -15,8 +15,8 @@ const SENSITIVE_ARRAYS = [
     'clientOptions', 'config', 'configured', 'credentials', 'entry', 'headers', 'minted', 'mintedCredential', 'options', 'override', 'overrides', 'providerConfig',
 ];
 
-/** Keys and tokens, where the type takes a string. */
-const SENSITIVE_STRINGS = ['accessToken', 'apiKey', 'key', 'password', 'secret', 'token'];
+/** Keys and tokens, and urls, which can hold a user and a password, where the type takes a string. */
+const SENSITIVE_STRINGS = ['accessToken', 'apiKey', 'baseUrl', 'endpoint', 'key', 'location', 'password', 'secret', 'token', 'url'];
 
 /** What has one of these names and is something else. A closure is named {closure}. */
 const SENSITIVE_NOT = [

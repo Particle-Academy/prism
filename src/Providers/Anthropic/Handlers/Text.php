@@ -20,6 +20,8 @@ use Prism\Prism\Providers\Anthropic\Concerns\ResolvesThinking;
 use Prism\Prism\Providers\Anthropic\Maps\FinishReasonMap;
 use Prism\Prism\Providers\Anthropic\Maps\MessageMap;
 use Prism\Prism\Providers\Anthropic\Maps\RequestPayloadMap;
+use Prism\Prism\Support\FinishReasonText;
+use Prism\Prism\Support\LostToolCall;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response;
 use Prism\Prism\Text\ResponseBuilder;
@@ -52,6 +54,8 @@ class Text
         $this->readResponse();
 
         $this->prepareTempResponse();
+
+        LostToolCall::refuse('Anthropic', data_get($this->received, 'stop_reason'), $this->tempResponse->finishReason, $this->sentToolCall($this->received));
 
         MessageMap::refuseUnsendable(new AssistantMessage($this->tempResponse->text, $this->tempResponse->toolCalls, $this->tempResponse->additionalContent));
 
@@ -168,7 +172,7 @@ class Text
         $this->tempResponse = new Response(
             steps: new Collection,
             text: $this->extractText($data),
-            finishReason: FinishReasonMap::map(data_get($data, 'stop_reason', '')),
+            finishReason: FinishReasonMap::map(FinishReasonText::of(data_get($data, 'stop_reason')) ?? ''),
             toolCalls: $this->extractToolCalls($data),
             toolResults: [],
             usage: new Usage(

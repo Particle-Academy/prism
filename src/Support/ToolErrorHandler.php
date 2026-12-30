@@ -28,7 +28,10 @@ class ToolErrorHandler
         }
         try {
             $message = $handler($error, $tool, $params);
-        } catch (Throwable) {
+        } catch (Throwable $failure) {
+            ToolFailureReport::send($failure);
+            ToolFailureReport::send($error);
+
             return 'The tool failed.';
         }
 

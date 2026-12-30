@@ -8,6 +8,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
 use Prism\Prism\Contracts\Message;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\Gemini\Maps\MessageMap;
 use Prism\Prism\Providers\Gemini\ValueObjects\GeminiCachedObject;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
@@ -34,6 +35,8 @@ class Cache
 
     /**
      * @return array<string, mixed>
+     *
+     * @throws PrismException
      */
     protected function sendRequest(): array
     {
@@ -46,6 +49,12 @@ class Cache
         /** @var Response $response */
         $response = $this->client->post('/cachedContents', $request);
 
-        return $response->json();
+        $data = $response->json();
+
+        if (! is_array($data)) {
+            throw PrismException::providerResponseError('Gemini Error: [unknown] unknown');
+        }
+
+        return $data;
     }
 }

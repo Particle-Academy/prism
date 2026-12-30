@@ -12,6 +12,7 @@ use Prism\Prism\Prism;
 use Prism\Prism\Telemetry\Telemetry;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\ToolCall;
+use Tests\Fixtures\AppToolError\ToldFailure;
 use Tests\Fixtures\ToolFailure\Caller;
 
 ini_set('display_errors', 'stderr');
@@ -50,8 +51,12 @@ if (config('probe.policy') === 'runtime-only') {
     Prism::handleToolErrorsUsing(fn (): string => 'Parent-only app failure.');
 }
 $tool = (new Tool)->as('probe')->for('Process probe')->withStringParameter('query', 'Query')->concurrent()
-    ->using(static fn (string $query) => throw new RuntimeException('synthetic-provider-billing-secret'));
-$call = new ToolCall('call', 'probe', ['query' => 'public-input']);
+    ->using(match (config('probe.policy')) {
+        'type-error' => static fn (string $query) => throw new TypeError('synthetic-provider-billing-secret'),
+        'for-the-model' => static fn (string $query) => throw new ToldFailure('Written for the model.', 0, new RuntimeException('synthetic-provider-billing-secret')),
+        default => static fn (string $query) => throw new RuntimeException('synthetic-provider-billing-secret'),
+    });
+$call = new ToolCall('call', 'probe', ['query' => config('probe.policy') === 'argument' ? ['a list'] : 'public-input']);
 $results = [];
 $stream = (new Caller)->stream([$tool], [$call], $results);
 echo json_encode(['parent' => $parent, 'child' => $child, 'results' => array_map(fn ($result): string => $result->result, $results),

@@ -37,7 +37,7 @@ class Qwen extends Provider
 
     public function __construct(
         #[\SensitiveParameter] public readonly string $apiKey,
-        public readonly string $url,
+        #[\SensitiveParameter] public readonly string $url,
     ) {}
 
     /** @return list<Model> */
@@ -124,7 +124,7 @@ class Qwen extends Provider
             $errorCode === 'DataInspectionFailed' || $errorCode === 'data_inspection_failed' => throw PrismException::providerResponseError(
                 sprintf('Qwen Content Moderation Failed: %s', data_get($data, 'message', 'Unknown error'))
             ),
-            $statusCode === 429 => throw PrismRateLimitedException::make([]),
+            $statusCode === 429 => throw PrismRateLimitedException::make([], previous: $e),
             $statusCode === 503 => throw PrismProviderOverloadedException::make('Qwen'),
             default => $this->handleResponseErrors($e),
         };

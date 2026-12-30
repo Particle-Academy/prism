@@ -602,7 +602,7 @@ describe('tool execution gating', function (): void {
     })->with([
         'length after the tool call' => [[zGatingToolChunk(), zGatingFinishChunk('length')], FinishReason::Length],
         'length on the tool call chunk' => [[zGatingToolChunk('length')], FinishReason::Length],
-        'stream ends without a finish reason' => [[zGatingToolChunk()], FinishReason::Stop],
+        'stream ends without a finish reason' => [[zGatingToolChunk()], FinishReason::Error],
     ]);
 
     it('runs tool calls once when the step finishes with tool calls', function (array $chunks): void {

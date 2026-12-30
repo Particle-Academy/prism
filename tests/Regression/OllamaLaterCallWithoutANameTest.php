@@ -43,6 +43,7 @@ it('refuses an ollama stream when a later call has an empty name', function (str
     'an empty name, runs by itself' => ['', 1, false, ['invalid_tool_call_id', [], 0, 1]],
     'an empty name, needs approval' => ['', 1, true, ['invalid_tool_call_id', [], 0, 1]],
     'an empty name without an index' => ['', null, false, ['invalid_tool_call_id', [], 0, 1]],
+    'an empty name at a used index' => ['', 0, false, ['invalid_tool_call_id', [], 0, 1]],
     // The controls: the same reply with the name.
     'a name, runs by itself' => ['mail', 1, false, [null, ['Ann', 'Bob'], 0, 2]],
     'a name, needs approval' => ['mail', 1, true, [null, [], 2, 1]],

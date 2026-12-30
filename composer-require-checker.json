@@ -10,6 +10,8 @@
         "GuzzleHttp\\Client",
         "GuzzleHttp\\Cookie\\CookieJar",
         "GuzzleHttp\\Exception\\GuzzleException",
-        "GuzzleHttp\\Handler\\CurlHandler"
+        "GuzzleHttp\\Handler\\CurlHandler",
+        "GuzzleHttp\\Psr7\\Uri",
+        "GuzzleHttp\\Psr7\\UriResolver"
     ]
 }

@@ -11,6 +11,7 @@ use Prism\Prism\Events\Telemetry\GenerationFailed;
 use Prism\Prism\Exceptions\PrismRateLimitedException;
 use Prism\Prism\Exceptions\PrismRunException;
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Streaming\Events\CitationEvent;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
 use Prism\Prism\Streaming\Events\StepStartEvent;
 use Prism\Prism\Streaming\Events\StreamEndEvent;
@@ -99,14 +100,14 @@ it('ends a successful stream once with usage from its terminal snapshot', functi
 
     expect(array_map(fn (StreamEvent $event): string => $event::class, $events))->toBe([
         StreamStartEvent::class, StepStartEvent::class, TextStartEvent::class, TextDeltaEvent::class,
-        TextCompleteEvent::class, StepFinishEvent::class, StreamEndEvent::class,
+        TextCompleteEvent::class, CitationEvent::class, StepFinishEvent::class, StreamEndEvent::class,
     ]);
-    expect($events[6]->finishReason)->toBe(FinishReason::Stop)
-        ->and($events[6]->usage->promptTokens)->toBe(12)
-        ->and($events[6]->usage->completionTokens)->toBe(8)
-        ->and($events[6]->usage->cost)->toBe(0.01)
-        ->and($events[5]->finishReason)->toBe(FinishReason::Stop)
-        ->and($events[5]->usage->cost)->toBe(0.01);
+    expect($events[7]->finishReason)->toBe(FinishReason::Stop)
+        ->and($events[7]->usage->promptTokens)->toBe(12)
+        ->and($events[7]->usage->completionTokens)->toBe(8)
+        ->and($events[7]->usage->cost)->toBe(0.01)
+        ->and($events[6]->finishReason)->toBe(FinishReason::Stop)
+        ->and($events[6]->usage->cost)->toBe(0.01);
 })->with(['nested', 'flat']);
 
 it('ends an unknown non-progress status with Unknown rather than dropping the ending', function (bool $nested): void {

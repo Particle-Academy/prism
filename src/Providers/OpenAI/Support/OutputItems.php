@@ -153,7 +153,8 @@ class OutputItems
     /**
      * A response that leaves its status out gives its calls only when a
      * completed call is the last item. Otherwise they are not left out without
-     * a sign, unless the model declined or stopped at the token limit.
+     * a sign, unless the model declined or stopped at the token limit. The same
+     * holds for the calls of a response that was steered to another request.
      *
      * @param  array<string, mixed>  $response
      *
@@ -161,11 +162,47 @@ class OutputItems
      */
     public static function refuseLostCalls(array $response, FinishReason $finishReason): void
     {
-        $says = ($response['status'] ?? null) !== null || in_array($finishReason, [FinishReason::ToolCalls, FinishReason::Refusal], true) || self::namesTokenLimit($response);
+        $hasToolCalls = is_array($response['output'] ?? null) && self::hasFunctionCall($response['output']);
 
-        if (! $says && is_array($response['output'] ?? null) && self::hasFunctionCall($response['output'])) {
+        if (self::steeredAwayFromCalls($response, $hasToolCalls)) {
+            throw new PrismException('OpenAI: the response was steered to another request before its calls could run, so none of them ran.');
+        }
+
+        $says = ($response['status'] ?? null) !== null
+            || in_array($finishReason, [FinishReason::ToolCalls, FinishReason::Refusal], true)
+            || self::namesTokenLimit($response)
+            || self::stoppedBeforeCalls($response, $hasToolCalls);
+
+        if (! $says && $hasToolCalls) {
             throw new PrismException('OpenAI: the response leaves its status out and does not end with a completed function call, so none of its calls ran.');
         }
+    }
+
+    /**
+     * Whether a response ended for a newer request before its calls could run.
+     *
+     * @param  array<string, mixed>  $response
+     */
+    public static function steeredAwayFromCalls(array $response, bool $hasToolCalls): bool
+    {
+        return $hasToolCalls
+            && in_array($response['status'] ?? null, [null, 'completed', 'incomplete'], true)
+            && data_get($response, 'incomplete_details.reason') === 'steered';
+    }
+
+    /**
+     * Whether a response that ends as completed, or leaves its status out,
+     * holds a function call and gives a reason why it stopped. It ends like an
+     * incomplete one with that reason, so none of its calls runs. An empty
+     * text is no reason. The token limit is none either, see namesTokenLimit().
+     *
+     * @param  array<string, mixed>  $response
+     */
+    public static function stoppedBeforeCalls(array $response, bool $hasToolCalls): bool
+    {
+        return $hasToolCalls
+            && ($response['status'] ?? 'completed') === 'completed'
+            && ! in_array(data_get($response, 'incomplete_details.reason'), [null, '', 'max_output_tokens'], true);
     }
 
     /**

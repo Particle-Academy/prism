@@ -13,6 +13,7 @@ use Prism\Prism\Exceptions\PrismStoredContentRefused;
 use Prism\Prism\Exceptions\PrismUnresolvedToolResult;
 use Prism\Prism\Providers\OpenAI\Support\OutputItems;
 use Prism\Prism\Providers\OpenAI\Support\ResponsesEvent;
+use Prism\Prism\Providers\OpenAI\Support\ResultsBeforeTheirCall;
 use Prism\Prism\Support\CallsWithoutCallId;
 use Prism\Prism\Support\MessageFields;
 use Prism\Prism\Support\ReplayGuards;
@@ -66,7 +67,10 @@ class MessageMap
 
         $this->refuseOutputsAnsweringNoCall($this->mappedMessages);
 
-        return $this->mappedMessages;
+        // A result before its call can answer one the stored response holds.
+        return $this->continuesStoredResponse
+            ? $this->mappedMessages
+            : ResultsBeforeTheirCall::leftOut($this->mappedMessages);
     }
 
     /**
@@ -398,9 +402,10 @@ class MessageMap
             }
 
             /** @var array<string, mixed> $item */
-            // An item says what it is, whose it is and which call it is once:
-            // a second spelling could be read in place of the first.
-            if (MessageFields::respells($item, [...MessageFields::RESERVED, 'call_id']) || ! ResponsesEvent::isItem($item)) {
+            // An item says what it is, whose it is, which call it is and what
+            // that call does once: a second spelling could be read in place of
+            // the first.
+            if (MessageFields::respells($item, [...MessageFields::RESERVED, 'call_id', ...MessageFields::WHAT_A_CALL_DOES]) || ! ResponsesEvent::isItem($item)) {
                 throw new PrismStoredContentRefused;
             }
 

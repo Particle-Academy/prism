@@ -17,6 +17,7 @@ use Prism\Prism\Providers\XAI\Maps\MessageMap;
 use Prism\Prism\Providers\XAI\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\XAI\Maps\ToolMap;
 use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\LostToolCall;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response as TextResponse;
@@ -56,6 +57,8 @@ class Text
         $this->handleRefusal(data_get($data, 'choices.0.message', []));
 
         $finishReason = $this->mapFinishReason($data);
+
+        LostToolCall::refuse('XAI', data_get($data, 'choices.0.finish_reason'), $finishReason, ToolCallPieces::holdsCall(data_get($data, 'choices.0.message.tool_calls')));
 
         return match (ToolCallPieces::endWith($finishReason, data_get($data, 'choices.0.message.tool_calls')) ? FinishReason::ToolCalls : $finishReason) {
             FinishReason::ToolCalls => $this->handleToolCalls($data, $request),

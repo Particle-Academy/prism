@@ -60,7 +60,7 @@ class Stream
         protected PendingRequest $client,
         protected string $model,
         /** The provider's base URL: it knows the project and region a cached resource hangs off. */
-        protected string $baseUrl = '',
+        #[\SensitiveParameter] protected string $baseUrl = '',
         /** @var array{header: string, identity: string}|null The authorization value the provider minted, and the stable identity it was minted from. */
         #[\SensitiveParameter] protected ?array $mintedCredential = null,
     ) {
@@ -95,6 +95,7 @@ class Stream
         }
 
         $stepFinishReason = null;
+        $reasonText = null;
         $failed = false;
         $thinkingOpen = false;
 
@@ -149,8 +150,9 @@ class Stream
 
             $this->state->withUsage($this->extractUsage($data));
 
-            if (is_string($reason = data_get($data, 'candidates.0.finishReason')) && $reason !== '') {
+            if (is_string($reason = data_get($data, 'candidates.0.finishReason') ?? data_get($data, 'promptFeedback.blockReason')) && $reason !== '') {
                 $stepFinishReason = $this->mapFinishReason($data);
+                $reasonText = $reason;
             }
 
             if ($this->hasToolCalls($data)) {
@@ -261,6 +263,10 @@ class Stream
                     'grounding_metadata' => $this->extractGroundingMetadata($data),
                 ]);
             }
+        }
+
+        if (! $failed && $stepFinishReason instanceof FinishReason) {
+            $this->refuseLostCall('Vertex', $reasonText, $stepFinishReason, $this->state->hasToolCalls());
         }
 
         // Only a reply the server finished is acted on.
@@ -487,7 +493,7 @@ class Stream
      */
     protected function mapFinishReason(array $data): FinishReason
     {
-        $finishReason = data_get($data, 'candidates.0.finishReason');
+        $finishReason = data_get($data, 'candidates.0.finishReason') ?? data_get($data, 'promptFeedback.blockReason');
 
         if (! $finishReason) {
             return FinishReason::Unknown;
@@ -495,7 +501,7 @@ class Stream
 
         $isToolCall = $this->hasToolCalls($data);
 
-        return FinishReasonMap::map($finishReason, $isToolCall);
+        return FinishReasonMap::fromResponse($data, $isToolCall);
     }
 
     protected function sendRequest(Request $request): Response

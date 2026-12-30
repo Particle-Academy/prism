@@ -62,7 +62,7 @@ class Stream
         protected PendingRequest $client,
         #[\SensitiveParameter] protected string $apiKey,
         /** The provider's base URL: the endpoint a cached resource is created on and scoped to. */
-        protected string $baseUrl = '',
+        #[\SensitiveParameter] protected string $baseUrl = '',
     ) {
         $this->state = new StreamState;
     }
@@ -96,6 +96,7 @@ class Stream
         }
 
         $stepFinishReason = null;
+        $reasonText = null;
         $this->stepUsage = null;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
@@ -148,6 +149,8 @@ class Stream
 
                 continue;
             }
+
+            $reasonText = data_get($data, 'candidates.0.finishReason') ?? $reasonText;
 
             // Process tool calls, after any text or thinking that shares their chunk
             if ($this->hasToolCalls($data)) {
@@ -217,6 +220,13 @@ class Stream
             yield from $this->handleToolCalls($request, $depth);
 
             return;
+        }
+
+        $this->refuseLostCall('Gemini', $reasonText, $stepFinishReason ?? FinishReason::Unknown, $this->state->hasToolCalls());
+
+        // Gemini has no end mark: only a finish reason says that the reply is whole.
+        if (in_array($reasonText, [null, ''], true)) {
+            $stepFinishReason ??= yield from $this->endWithoutReason('Gemini', false);
         }
 
         $this->state->withFinishReason($stepFinishReason ?? FinishReason::Stop);
@@ -560,7 +570,7 @@ class Stream
      */
     protected function mapFinishReason(array $data): FinishReason
     {
-        $finishReason = data_get($data, 'candidates.0.finishReason');
+        $finishReason = data_get($data, 'candidates.0.finishReason') ?? data_get($data, 'promptFeedback.blockReason');
 
         if (! $finishReason) {
             return FinishReason::Unknown;
@@ -568,7 +578,7 @@ class Stream
 
         $isToolCall = $this->hasToolCalls($data) || $this->state->hasToolCalls();
 
-        return FinishReasonMap::map($finishReason, $isToolCall);
+        return FinishReasonMap::fromResponse($data, $isToolCall);
     }
 
     protected function sendRequest(Request $request): Response

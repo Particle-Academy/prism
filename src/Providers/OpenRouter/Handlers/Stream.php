@@ -17,6 +17,7 @@ use Prism\Prism\Providers\OpenRouter\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\OpenRouter\Concerns\MapsUsage;
 use Prism\Prism\Providers\OpenRouter\Concerns\ValidatesResponses;
 use Prism\Prism\Providers\OpenRouter\Maps\MessageMap;
+use Prism\Prism\Providers\OpenRouter\Maps\ToolCallMap;
 use Prism\Prism\Providers\OpenRouter\ValueObjects\OpenRouterStreamState;
 use Prism\Prism\Streaming\EventID;
 use Prism\Prism\Streaming\Events\ErrorEvent;
@@ -35,6 +36,7 @@ use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\ToolCallId;
 use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\FinishReasonText;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -89,6 +91,7 @@ class Stream
         $text = '';
         $toolCalls = [];
         $stepFinishReason = null;
+        $endedAs = null;
         $usageSnapshot = null;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
@@ -192,8 +195,10 @@ class Stream
                 $toolCalls = $this->extractToolCalls($data, $toolCalls);
             }
 
-            if (data_get($data, 'choices.0.finish_reason') !== null) {
+            $rawFinishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
+            if ($rawFinishReason !== null) {
                 $stepFinishReason = $this->mapFinishReason($data);
+                $endedAs = $rawFinishReason;
 
                 yield from $this->completeOpenBlocks();
 
@@ -213,8 +218,9 @@ class Stream
             return;
         }
 
-        $stepFinishReason ??= yield from $this->otherChoicesOnly('OpenRouter');
-        $this->state->withFinishReason($stepFinishReason ?? FinishReason::Stop);
+        $stepFinishReason ??= yield from $this->endWithoutReason('OpenRouter', $toolCalls !== []);
+        $this->refuseLostCall('OpenRouter', $endedAs, $stepFinishReason, $toolCalls !== []);
+        $this->state->withFinishReason($stepFinishReason);
         $this->state->markStepFinished();
         // The step's own usage, null when it reported none (upstream #1043).
         // Advancing the snapshot keeps the fork's HITL finish in CallsTools,
@@ -314,6 +320,8 @@ class Stream
         $line = trim(substr($line, strlen('data:')));
 
         if ($line === '[DONE]') {
+            $this->state->noteEndMark();
+
             return null;
         }
 
@@ -449,7 +457,7 @@ class Stream
      */
     protected function extractFinishReason(array $data): FinishReason
     {
-        $finishReason = data_get($data, 'choices.0.finish_reason');
+        $finishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
 
         if ($finishReason === null) {
             return FinishReason::Unknown;
@@ -540,7 +548,7 @@ class Stream
     {
         return collect($toolCalls)
             ->map(function ($toolCall): ToolCall {
-                $arguments = data_get($toolCall, 'function.arguments', '');
+                $arguments = ToolCallMap::decodedOnce(data_get($toolCall, 'function.arguments', ''));
 
                 if (is_string($arguments) && $arguments !== '') {
                     $arguments = ToolCall::fromStreamedArguments($arguments);

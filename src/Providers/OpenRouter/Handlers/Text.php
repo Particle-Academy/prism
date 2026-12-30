@@ -18,6 +18,7 @@ use Prism\Prism\Providers\OpenRouter\Maps\ToolCallMap;
 use Prism\Prism\Providers\OpenRouter\ResponseBuilders\TextResponseBuilder as ResponseBuilder;
 use Prism\Prism\Providers\OpenRouter\ValueObjects\Billing;
 use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\LostToolCall;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response as TextResponse;
@@ -53,6 +54,8 @@ class Text
         $this->validateResponse($data);
 
         $finishReason = $this->mapFinishReason($data);
+
+        LostToolCall::refuse('OpenRouter', data_get($data, 'choices.0.finish_reason'), $finishReason, ToolCallPieces::holdsCall(data_get($data, 'choices.0.message.tool_calls')));
 
         return match (ToolCallPieces::endWith($finishReason, data_get($data, 'choices.0.message.tool_calls')) ? FinishReason::ToolCalls : $finishReason) {
             FinishReason::ToolCalls => $this->handleToolCalls($data, $request),

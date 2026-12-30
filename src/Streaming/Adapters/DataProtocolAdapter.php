@@ -25,6 +25,7 @@ use Prism\Prism\Streaming\Events\ThinkingEvent;
 use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\Events\ToolResultEvent;
+use Prism\Prism\Support\FailureReport;
 use Prism\Prism\Text\PendingRequest;
 use Prism\Prism\ValueObjects\StreamFailureUsage;
 use Prism\Prism\ValueObjects\Usage;
@@ -84,7 +85,7 @@ class DataProtocolAdapter
                 }
             } catch (Throwable $e) {
                 // The app gets the exception itself. The client gets a fixed text, never the exception's own.
-                report($e);
+                FailureReport::send($e);
 
                 $last = $collectedEvents->last();
                 if (! ($last instanceof ErrorEvent && $last->errorType === 'stream_read_failed')) {

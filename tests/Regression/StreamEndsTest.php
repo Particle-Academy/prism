@@ -9,6 +9,9 @@ use Prism\Prism\Facades\Tool;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
 use Prism\Prism\Streaming\Events\StreamEndEvent;
+use Prism\Prism\Streaming\Events\TextCompleteEvent;
+use Prism\Prism\Streaming\Events\TextDeltaEvent;
+use Prism\Prism\Streaming\Events\TextStartEvent;
 use Prism\Prism\Streaming\Events\ToolApprovalRequestEvent;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
 
@@ -25,7 +28,7 @@ const STREAM_ENDS_ERRORS = [
     'qwen' => 'InternalError', 'requesty' => 'server_error', 'vertex' => 'UNAVAILABLE', 'xai' => 'server_error', 'z' => 'server_error',
 ];
 
-/** One part of a streamed reply: `text`, `call`, `error`, `rate limit`, `429`, or `finish after a call` or `after a text`. */
+/** One part of a streamed reply: `text`, `call`, `error`, `rate limit`, `429`, `finish after a call` or `after a text`, an `empty finish` reason, or the `end mark` without a finish reason. */
 function streamEndsPart(string $provider, string $part): string
 {
     $sse = fn (array $data): string => (isset($data['type']) ? "event: {$data['type']}\n" : '').'data: '.json_encode($data)."\n\n";
@@ -42,6 +45,8 @@ function streamEndsPart(string $provider, string $part): string
                 : ['error' => ['type' => 'rate_limit_exceeded', 'message' => 'Slow down']]),
             'finish after a call' => $chunk([], 'tool_calls'),
             'finish after a text' => $chunk([], 'stop'),
+            'empty finish' => $chunk([], ''),
+            'end mark' => "data: [DONE]\n\n",
         };
     }
 
@@ -55,6 +60,7 @@ function streamEndsPart(string $provider, string $part): string
             'rate limit' => $sse(['error' => ['status' => 'rate_limit_exceeded', 'message' => 'Slow down']]),
             '429' => $sse(['error' => ['code' => 429, 'message' => 'Slow down', 'status' => 'RESOURCE_EXHAUSTED']]),
             'finish after a call', 'finish after a text' => $chunk(['text' => ''], 'STOP'),
+            'finish for an unknown reason' => $chunk(['text' => ''], 'ANOTHER_REASON'),
         };
     }
 
@@ -68,6 +74,9 @@ function streamEndsPart(string $provider, string $part): string
             'rate limit' => $sse(['code' => 'rate_limit_exceeded', 'message' => 'Slow down', 'request_id' => 'r']),
             'finish after a call' => $chunk(['content' => ''], 'tool_calls'),
             'finish after a text' => $chunk(['content' => ''], 'stop'),
+            'empty finish' => $chunk(['content' => ''], ''),
+            // Qwen has none.
+            'end mark' => '',
         };
     }
 
@@ -80,6 +89,9 @@ function streamEndsPart(string $provider, string $part): string
             'error' => json_encode(['error' => 'Down'])."\n",
             'rate limit' => json_encode(['error' => 'rate_limit_exceeded'])."\n",
             'finish after a call', 'finish after a text' => $line([], true),
+            'end mark' => json_encode(['model' => 'm', 'message' => ['role' => 'assistant', 'content' => ''], 'done' => true])."\n",
+            'null finish' => json_encode(['model' => 'm', 'message' => ['role' => 'assistant', 'content' => ''], 'done' => true, 'done_reason' => null])."\n",
+            'empty finish' => json_encode(['model' => 'm', 'message' => ['role' => 'assistant', 'content' => ''], 'done' => true, 'done_reason' => ''])."\n",
         };
     }
 
@@ -131,9 +143,10 @@ function streamEndsPart(string $provider, string $part): string
  * Asks once, with these parts as the reply; a further reply is a text.
  *
  * @param  list<string>  $parts
- * @return array{ran: int, asked: int, sent: int, errors: list<string>, last: string, step: ?string, end: ?string, thrown: ?string}
+ * @param  list<string>  $later
+ * @return array{ran: int, asked: int, sent: int, errors: list<string>, last: string, step: ?string, end: ?string, thrown: ?string, open: int, texts: int}
  */
-function streamEndsPlay(string $provider, array $parts, ?bool $approval = null): array
+function streamEndsPlay(string $provider, array $parts, ?bool $approval = null, array $later = ['text', 'finish after a text']): array
 {
     $name = $provider === 'openai chat' ? 'openai' : $provider;
     config()->set("prism.providers.{$name}.api_key", 'k');
@@ -147,13 +160,13 @@ function streamEndsPlay(string $provider, array $parts, ?bool $approval = null):
     $sent = $ran = 0;
     // Fakes add up, so each reply starts with its own.
     Http::swap(new Factory);
-    Http::fake(function ($request) use (&$sent, $body, $parts) {
+    Http::fake(function ($request) use (&$sent, $body, $parts, $later) {
         // Replicate is asked for a prediction first, and that names the stream.
         if (str_ends_with((string) $request->url(), '/predictions')) {
             return Http::response(['id' => 'p', 'status' => 'starting', 'urls' => ['stream' => 'https://streaming.api.replicate.com/v1/streams/p']]);
         }
 
-        return Http::response($body(++$sent === 1 ? $parts : ['text', 'finish after a text']), 200, ['Content-Type' => 'text/event-stream']);
+        return Http::response($body(++$sent === 1 ? $parts : $later), 200, ['Content-Type' => 'text/event-stream']);
     });
     // Perplexity takes only the id of a model with its maker.
     $pending = Prism::text()->using($name, $name === 'perplexity' ? 'perplexity/sonar' : 'm')->withMaxSteps(3)->withMessages([new UserMessage('go')]);
@@ -192,6 +205,9 @@ function streamEndsPlay(string $provider, array $parts, ?bool $approval = null):
         'step' => $steps === [] ? null : end($steps)->finishReason?->name,
         'end' => count($ends) === 1 ? $ends[0]->finishReason->name : count($ends).' ends',
         'thrown' => $thrown,
+        // The texts that were started and not completed.
+        'open' => count($of(TextStartEvent::class)) - count($of(TextCompleteEvent::class)),
+        'texts' => count($of(TextDeltaEvent::class)),
     ];
 }
 
@@ -253,6 +269,58 @@ it('has handed the calls of an openai chat reply over when an error follows its 
 it('reports a stream that ends without a finish as incomplete_stream', function (string $provider, array $parts, bool $approval): void {
     streamEndsExpect(streamEndsPlay($provider, $parts, $approval), streamEndsFailed($provider, 'incomplete_stream'));
 })->with(['anthropic', 'azure', 'qwen', 'vertex'])->with(['after a text' => [['text']], 'after a whole call' => [['text', 'call']]])->with($approvals);
+
+// These have an end mark of their own. Only that mark says that a reply without a finish reason is whole.
+$marked = ['deepseek', 'groq', 'mistral', 'ollama', 'openai chat', 'openrouter', 'requesty', 'xai', 'z'];
+
+it('reports a stream that breaks off as incomplete_stream', function (string $provider, array $parts, bool $approval): void {
+    streamEndsExpect(streamEndsPlay($provider, $parts, $approval), [...streamEndsFailed($provider, 'incomplete_stream'), 'open' => 0]);
+})->with([...$marked, 'openai'])->with(['after a text' => [['text']], 'after a whole call' => [['text', 'call']]])->with($approvals);
+
+it('reports a text stream that breaks off as incomplete_stream', function (string $provider): void {
+    streamEndsExpect(streamEndsPlay($provider, ['text']), [...streamEndsFailed($provider, 'incomplete_stream'), 'open' => 0]);
+})->with(['gemini', 'perplexity']);
+
+it('reports a call that stands before an end mark without a finish reason, and does not run it', function (string $provider, bool $approval): void {
+    streamEndsExpect(streamEndsPlay($provider, ['text', 'call', 'end mark'], $approval), [...streamEndsFailed($provider, 'incomplete_stream'), 'open' => 0]);
+})->with($marked)->with($approvals);
+
+it('ends a text before an end mark without a finish reason as a whole reply', function (string $provider): void {
+    streamEndsExpect(streamEndsPlay($provider, ['text', 'end mark']), ['errors' => [], 'last' => 'StepFinishEvent, StreamEndEvent', 'end' => $provider === 'ollama' ? 'Unknown' : 'Stop', 'thrown' => null, 'open' => 0]);
+})->with([...$marked, 'perplexity']);
+
+// An empty finish reason says nothing: it is read as if the chunk gave none.
+it('reports a call that stands before an empty finish reason, and does not run it', function (string $provider, array $end, bool $approval): void {
+    streamEndsExpect(streamEndsPlay($provider, ['text', 'call', 'empty finish', ...$end], $approval), [...streamEndsFailed($provider, 'incomplete_stream'), 'open' => 0]);
+})->with([...array_diff(STREAM_ENDS_CHUNKS, ['perplexity']), 'qwen', 'ollama'])->with(['the stream ends' => [[]], 'an end mark follows' => [['end mark']]])->with($approvals);
+
+it('reads a finish reason of null in an Ollama stream as none', function (bool $approval): void {
+    streamEndsExpect(streamEndsPlay('ollama', ['text', 'call', 'null finish'], $approval), [...streamEndsFailed('ollama', 'incomplete_stream'), 'open' => 0]);
+    streamEndsExpect(streamEndsPlay('ollama', ['text', 'null finish']), ['errors' => [], 'end' => 'Unknown', 'thrown' => null, 'open' => 0]);
+})->with($approvals);
+
+it('reports a text that breaks off after an empty finish reason', function (string $provider): void {
+    streamEndsExpect(streamEndsPlay($provider, ['text', 'empty finish']), [...streamEndsFailed($provider, 'incomplete_stream'), 'open' => 0]);
+})->with([...STREAM_ENDS_CHUNKS, 'qwen']);
+
+it('ends a text with an empty finish reason and an end mark as a whole reply', function (string $provider): void {
+    streamEndsExpect(streamEndsPlay($provider, ['text', 'empty finish', 'end mark']), ['errors' => [], 'last' => 'StepFinishEvent, StreamEndEvent', 'end' => 'Stop', 'thrown' => null, 'open' => 0]);
+})->with(array_values(array_diff(STREAM_ENDS_CHUNKS, ['azure'])));
+
+it('keeps the text that comes after an empty finish reason', function (string $provider): void {
+    streamEndsExpect(streamEndsPlay($provider, ['text', 'empty finish', 'text', 'finish after a text']), ['errors' => [], 'end' => 'Stop', 'thrown' => null, 'open' => 0, 'texts' => 2]);
+})->with([...STREAM_ENDS_CHUNKS, 'qwen']);
+
+it('does not take the end of one step for the end of the next', function (string $provider): void {
+    streamEndsExpect(
+        streamEndsPlay($provider, ['text', 'call', 'finish after a call', ...(in_array($provider, ['ollama', 'openai'], true) ? [] : ['end mark'])], false, ['text']),
+        ['ran' => 1, 'sent' => 2, 'errors' => ['incomplete_stream'], 'last' => 'StepFinishEvent, StreamEndEvent', 'step' => 'Error', 'end' => 'Error', 'thrown' => null],
+    );
+})->with([...$marked, 'openai']);
+
+it('does not report a gemini reply that ends for an unknown reason as incomplete', function (): void {
+    streamEndsExpect(streamEndsPlay('gemini', ['text', 'finish for an unknown reason']), ['errors' => [], 'end' => 'Other', 'thrown' => null]);
+});
 
 it('throws for a rate limit in the middle of the stream', function (string $provider, string $part): void {
     streamEndsExpect(streamEndsPlay($provider, ['text', $part]), ['errors' => [], 'end' => '0 ends', 'thrown' => 'PrismRateLimitedException']);

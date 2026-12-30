@@ -12,6 +12,7 @@ use Prism\Prism\Concerns\HasTelemetryMetadata;
 use Prism\Prism\Enums\TelemetryOperation;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Support\ConnectionErrors;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Telemetry\Telemetry;
 use Prism\Prism\ValueObjects\Media\Audio;
 use Prism\Prism\ValueObjects\Media\Document;
@@ -197,7 +198,7 @@ class PendingRequest
         } catch (RequestException $e) {
             Telemetry::failed($context, $e);
 
-            $this->provider->handleRequestException($request->model(), $e);
+            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
         } finally {
             Telemetry::end($context);
         }

@@ -61,7 +61,7 @@ class SameOriginRedirects
      * @param  array{string, string, int|null}  $from
      * @return array{string, string, int|null}|null
      */
-    protected static function targetOrigin(array $from, string $location): ?array
+    protected static function targetOrigin(array $from, #[\SensitiveParameter] string $location): ?array
     {
         $parts = self::parse($location);
 
@@ -87,7 +87,7 @@ class SameOriginRedirects
      *
      * @return array{scheme: string|null, host: string|null, port: int|null, user: string|null}|null
      */
-    protected static function parse(string $location): ?array
+    protected static function parse(#[\SensitiveParameter] string $location): ?array
     {
         $prefix = '';
 

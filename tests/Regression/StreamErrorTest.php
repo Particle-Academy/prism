@@ -318,9 +318,12 @@ it('asks azure again when a stream holds nothing at all', function (): void {
 });
 
 it('leaves the calls of a reply that was cut off', function (string $provider, string $finish, bool $approval): void {
+    // A call in a reply that ended for another reason is lost, and that is an error.
+    $lost = $finish === 'another';
+
     streamErrorExpect(
         streamErrorPlay($provider, [['text' => 'Hello'], ['call' => 'whole'], ['finish' => $finish]], $approval)['seen'],
-        ['ran' => [], 'asked' => [], 'errors' => [], 'finish' => ['length' => 'Length', 'content_filter' => 'ContentFilter', 'another' => $provider === 'vertex' ? 'Other' : 'Unknown'][$finish], 'sent' => 1, 'thrown' => null, 'text' => 'Hello'],
+        ['ran' => [], 'asked' => [], 'errors' => [], 'finish' => $lost ? null : ['length' => 'Length', 'content_filter' => 'ContentFilter'][$finish], 'sent' => 1, 'thrown' => $lost ? 'PrismStreamDecodeException' : null, 'text' => 'Hello'],
     );
 })->with(array_keys(STREAM_ERROR_FINISH_NEEDED))->with(['length', 'content_filter', 'another'])->with($approvals);
 

@@ -152,6 +152,95 @@ it('can generate text using tools with streaming', function (): void {
     expect($stepUsage)->toBe([[218, 306], [263, 152], [306, 188]]);
 });
 
+it('runs every tool call of a streamed step, each sent in its own chunk', function (): void {
+    FixtureResponse::fakeStreamResponses('api/chat', 'ollama/stream-with-two-tool-calls');
+
+    $tools = [
+        Tool::as('weather')
+            ->for('useful when you need to search for current weather conditions')
+            ->withStringParameter('city', 'The city that you want the weather for')
+            ->using(fn (string $city): string => "The weather will be 75° and sunny in {$city}"),
+
+        Tool::as('search')
+            ->for('useful for searching current events or data')
+            ->withStringParameter('query', 'The detailed search query')
+            ->using(fn (string $query): string => 'The tigers game is at 3pm today'),
+    ];
+
+    $events = iterator_to_array(Prism::text()
+        ->using('ollama', 'qwen3:14b')
+        ->withTools($tools)
+        ->withMaxSteps(3)
+        ->withPrompt('What time is the tigers game today in Detroit and should I wear a coat?')
+        ->asStream(), false);
+
+    $toolResults = collect($events)->whereInstanceOf(ToolResultEvent::class)->values();
+
+    expect($toolResults->map(fn (ToolResultEvent $event): string => $event->toolResult->toolName)->all())
+        ->toBe(['weather', 'search']);
+
+    Http::assertSentCount(2);
+
+    $toolMessages = collect(Http::recorded()[1][0]->data()['messages'])->where('role', 'tool');
+    expect($toolMessages)->toHaveCount(2);
+});
+
+it('runs both tool calls when Ollama numbers each of them 0', function (bool $sharedChunk): void {
+    $call = fn (string $name, array $arguments): array => ['function' => ['index' => 0, 'name' => $name, 'arguments' => $arguments]];
+    $chunk = fn (array ...$toolCalls): string => json_encode([
+        'model' => 'qwen3:14b',
+        'message' => [
+            'role' => 'assistant',
+            'content' => '',
+            'tool_calls' => $toolCalls,
+        ],
+        'done' => false,
+    ])."\n";
+    $done = json_encode([
+        'model' => 'qwen3:14b',
+        'message' => ['role' => 'assistant', 'content' => ''],
+        'done_reason' => 'stop',
+        'done' => true,
+    ])."\n";
+
+    $weather = $call('weather', ['city' => 'Detroit']);
+    $search = $call('search', ['query' => 'tigers game time']);
+
+    Http::fakeSequence()
+        ->push(($sharedChunk ? $chunk($weather, $search) : $chunk($weather).$chunk($search)).$done)
+        ->push($done);
+
+    $events = iterator_to_array(Prism::text()
+        ->using('ollama', 'qwen3:14b')
+        ->withTools([
+            Tool::as('weather')
+                ->for('useful when you need to search for current weather conditions')
+                ->withStringParameter('city', 'The city that you want the weather for')
+                ->using(fn (string $city): string => "Sunny in {$city}"),
+            Tool::as('search')
+                ->for('useful for searching current events or data')
+                ->withStringParameter('query', 'The detailed search query')
+                ->using(fn (string $query): string => "Results for {$query}"),
+        ])
+        ->withMaxSteps(2)
+        ->withPrompt('What time is the tigers game and what is the weather?')
+        ->asStream(), false);
+
+    $results = collect($events)
+        ->whereInstanceOf(ToolResultEvent::class)
+        ->map(fn (ToolResultEvent $event): array => [$event->toolResult->toolName, $event->toolResult->result])
+        ->values()
+        ->all();
+
+    expect($results)->toBe([
+        ['weather', 'Sunny in Detroit'],
+        ['search', 'Results for tigers game time'],
+    ]);
+})->with([
+    'a chunk for each call' => [false],
+    'both calls in one chunk' => [true],
+]);
+
 it('throws a PrismRateLimitedException with a 429 response code', function (): void {
     Http::fake([
         '*' => Http::response(
@@ -542,8 +631,8 @@ describe('tool execution gating', function (): void {
     })->with([
         'length after the tool call' => [[ollamaGatingToolChunk(), ollamaGatingDoneChunk('length')], FinishReason::Length],
         'length on the tool call chunk' => [[ollamaGatingToolChunk('length')], FinishReason::Length],
-        'done without a reason' => [[ollamaGatingToolChunk(), ollamaGatingDoneChunk(null)], FinishReason::Unknown],
-        'stream ends before done' => [[ollamaGatingToolChunk()], FinishReason::Stop],
+        'done without a reason' => [[ollamaGatingToolChunk(), ollamaGatingDoneChunk(null)], FinishReason::Error],
+        'stream ends before done' => [[ollamaGatingToolChunk()], FinishReason::Error],
         'length on a thinking chunk' => [[ollamaGatingToolChunk(), ollamaGatingThinkingDoneChunk('length')], FinishReason::Length],
     ]);
 
@@ -692,11 +781,11 @@ describe('content blocks', function (): void {
         ],
         'thinking when the stream closes early' => [
             [[ollamaMessageChunk(['thinking' => 'Thinking it over.'])]],
-            ['StreamStartEvent', 'StepStartEvent', 'ThinkingStartEvent', 'ThinkingEvent', 'ThinkingCompleteEvent', 'StepFinishEvent', 'StreamEndEvent'],
+            ['StreamStartEvent', 'StepStartEvent', 'ThinkingStartEvent', 'ThinkingEvent', 'ThinkingCompleteEvent', 'ErrorEvent', 'StepFinishEvent', 'StreamEndEvent'],
         ],
         'text when the stream closes early' => [
             [[ollamaMessageChunk(['content' => 'Sunny.'])]],
-            ['StreamStartEvent', 'StepStartEvent', 'TextStartEvent', 'TextDeltaEvent', 'TextCompleteEvent', 'StepFinishEvent', 'StreamEndEvent'],
+            ['StreamStartEvent', 'StepStartEvent', 'TextStartEvent', 'TextDeltaEvent', 'TextCompleteEvent', 'ErrorEvent', 'StepFinishEvent', 'StreamEndEvent'],
         ],
     ]);
 });

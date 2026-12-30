@@ -13,7 +13,7 @@ class FinishReasonMap
         return match ($reason) {
             'stop', => FinishReason::Stop,
             'tool_calls' => FinishReason::ToolCalls,
-            'length' => FinishReason::Length,
+            'length', 'model_length' => FinishReason::Length,
             'content_filter' => FinishReason::ContentFilter,
             default => FinishReason::Unknown,
         };

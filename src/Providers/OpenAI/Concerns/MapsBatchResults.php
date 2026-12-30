@@ -58,7 +58,23 @@ trait MapsBatchResults
             );
         }
 
-        $body = data_get($response, 'body', []);
+        $body = data_get($response, 'body');
+        $body = is_array($body) ? $body : [];
+        $state = $body['status'] ?? null;
+
+        if ($state === 'cancelled') {
+            return self::itemWithoutAnswer($customId, $body, BatchResultStatus::Canceled);
+        }
+
+        if ($state === 'failed') {
+            $code = data_get($body, 'error.code');
+
+            return self::itemWithoutAnswer($customId, $body, BatchResultStatus::Errored, is_string($code) && $code !== '' ? $code : 'response_failed', 'The provider could not finish this request.');
+        }
+
+        if ($state !== 'incomplete' && ! self::holdsAnswer($body)) {
+            return self::itemWithoutAnswer($customId, $body, BatchResultStatus::Errored, 'no_answer', 'The provider sent no answer for this request.');
+        }
 
         return new BatchResultItem(
             customId: $customId,
@@ -67,6 +83,43 @@ trait MapsBatchResults
             usage: self::extractUsage($body),
             messageId: data_get($body, 'id'),
             model: data_get($body, 'model'),
+        );
+    }
+
+    /**
+     * What an answer stands under: `output` of a response, `choices` of a chat
+     * or text completion, `data` of embeddings and images, `results` of a
+     * moderation. A call or a refusal in it is an answer too, reasoning alone
+     * is none.
+     *
+     * @param  array<string, mixed>  $body
+     */
+    protected static function holdsAnswer(array $body): bool
+    {
+        foreach (['choices', 'data', 'results'] as $key) {
+            if (is_array($body[$key] ?? null) && $body[$key] !== []) {
+                return true;
+            }
+        }
+
+        $output = is_array($body['output'] ?? null) ? $body['output'] : [];
+
+        return array_filter($output, fn (mixed $item): bool => data_get($item, 'type') !== 'reasoning') !== [];
+    }
+
+    /**
+     * @param  array<string, mixed>  $body
+     */
+    protected static function itemWithoutAnswer(string $customId, array $body, BatchResultStatus $status, ?string $errorType = null, ?string $errorMessage = null): BatchResultItem
+    {
+        return new BatchResultItem(
+            customId: $customId,
+            status: $status,
+            usage: is_array($body['usage'] ?? null) ? self::extractUsage($body) : null,
+            messageId: data_get($body, 'id'),
+            model: data_get($body, 'model'),
+            errorType: $errorType,
+            errorMessage: $errorMessage,
         );
     }
 
@@ -92,7 +145,8 @@ trait MapsBatchResults
 
         $choices = data_get($body, 'choices', []);
         if (! empty($choices)) {
-            return data_get($choices, '0.message.content', '');
+            // Null beside a call or a refusal.
+            return data_get($choices, '0.message.content') ?? '';
         }
 
         return '';

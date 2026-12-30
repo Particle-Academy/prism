@@ -9,6 +9,8 @@ use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Mockery;
 use Prism\Prism\Enums\FinishReason;
+use Prism\Prism\Enums\Provider;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismServerException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\PrismServer;
@@ -299,6 +301,44 @@ it('still answers a malformed request with 422', function (): void {
     $response = $this->postJson('prism/openai/v1/chat/completions', ['messages' => 'nope']);
 
     $response->assertUnprocessable();
+});
+
+it('hides provider error details from the caller and reports the exception', function (): void {
+    Exceptions::fake();
+    Http::preventStrayRequests();
+    Http::fake(['*' => Http::response([
+        'error' => ['type' => 'authentication_error', 'message' => 'internal provider detail'],
+    ], 401)]);
+
+    PrismServer::register(
+        'nyx',
+        fn () => Prism::text()->using(Provider::Anthropic, 'claude', ['api_key' => 'secret'])
+    );
+
+    /** @var TestResponse */
+    $response = $this->postJson('prism/openai/v1/chat/completions', [
+        'model' => 'nyx',
+        'messages' => [['role' => 'user', 'content' => 'Who are you?']],
+    ]);
+
+    $response->assertServerError()->assertExactJson([
+        'error' => ['message' => 'The server could not complete the request.', 'type' => 'server_error', 'code' => null],
+    ]);
+
+    Exceptions::assertReported(
+        fn (PrismException $e): bool => str_contains($e->getMessage(), 'internal provider detail')
+    );
+});
+
+it('does not report a request for an unregistered model', function (): void {
+    Exceptions::fake();
+
+    $this->postJson('prism/openai/v1/chat/completions', [
+        'model' => 'nyx',
+        'messages' => [['role' => 'user', 'content' => 'Who are you?']],
+    ])->assertNotFound();
+
+    Exceptions::assertNothingReported();
 });
 
 it('handles multimodal messages with image URL', function (): void {

@@ -1,6 +1,7 @@
 name: Property tests (nightly)
 
-# The approval-pairing property tests (tests/Concerns/ApprovalPairingPropertyTest.php)
+# The approval-pairing property tests (tests/Concerns/ApprovalPairingPropertyTest.php),
+# those of replies that end early and those of the guarded fetch (tests/Property)
 # run on every push and pull request with a small fixed-seed set, as part of
 # Tests. This runs ONLY them, with a large example count and a seed taken from
 # the run, so each night explores cases the fixed set does not. A failure prints
@@ -85,6 +86,72 @@ jobs:
 
       - name: Run the property tests
         run: vendor/bin/pest tests/Concerns/ApprovalPairingPropertyTest.php
+
+      # A number of its own: here the examples count per provider, and each of
+      # three streams per provider is broken off at every byte. Azure has a job of
+      # its own below.
+      - name: Run the property tests of replies that end early and of the guarded fetch
+        if: ${{ !cancelled() }}
+        env:
+          PRISM_PROPERTY_EVERY_BYTE: "1"
+          PRISM_PROPERTY_EXAMPLES: "1000"
+          PRISM_PROPERTY_WITHOUT: azure
+        run: vendor/bin/pest tests/Property/RepliesThatEndEarlyPropertyTest.php tests/Property/GuardedFetchPropertyTest.php
+
+  # The Azure client waits about 1.5 seconds at the end of each stream, so its
+  # replies that end early have a job of their own: one stream broken off at every
+  # byte and 300 other ends. The three parts share them out; none is left out.
+  property-azure:
+    name: Property tests of Azure (${{ matrix.ref }}, part ${{ matrix.part }})
+    runs-on: ubuntu-latest
+    needs: third-party
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [main]
+        part: ["1/3", "2/3", "3/3"]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: 8.4
+          extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, sqlite, pdo_sqlite, bcmath, soap, intl, gd, exif, iconv, imagick, fileinfo
+          coverage: none
+
+      - name: Install dependencies
+        run: composer update --prefer-stable --prefer-dist --no-interaction
+
+      # The same seed in each part, or the parts would not make one whole.
+      - name: Choose the seed
+        env:
+          INPUT_SEED: ${{ github.event.inputs.seed }}
+          RUN_ID: ${{ github.run_id }}
+          REF: ${{ matrix.ref }}
+          PART: ${{ matrix.part }}
+        run: |
+          seed="$INPUT_SEED"
+          case "$seed" in
+            '') seed=$(( (RUN_ID * 31 + 1) % 2147483647 )) ;;
+            *[!0-9]*|??????????*) echo "::error::seed must be a whole number of at most 9 digits"; exit 1 ;;
+          esac
+          echo "PRISM_PROPERTY_BASE_SEED=$seed" >> "$GITHUB_ENV"
+          echo "Property run of Azure: ref $REF, base seed $seed, part $PART"
+
+      - name: Run the property tests of replies that end early
+        env:
+          PRISM_PROPERTY_EVERY_BYTE: "1"
+          PRISM_PROPERTY_EXAMPLES: "300"
+          PRISM_PROPERTY_ONLY: azure
+          PRISM_PROPERTY_PART: ${{ matrix.part }}
+        run: vendor/bin/pest tests/Property/RepliesThatEndEarlyPropertyTest.php
 
   third-party:
     name: Third-party dependency allowlist

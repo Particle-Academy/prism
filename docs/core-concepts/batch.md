@@ -208,6 +208,8 @@ foreach ($results as $result) {
 | `errorType` | `?string` | Error code if failed |
 | `errorMessage` | `?string` | Human-readable error detail |
 
+On OpenAI, `Succeeded` means that the model gave an answer, not that the answer is whole. A reply that hit the token limit (`incomplete`, or `length` in a chat completion) is `Succeeded` too, with the text up to that point, and the item doesn't say so. If you need whole answers, leave room in `maxTokens` and check the text. An answer can also be a tool call or a refusal, and then `text` is empty. A request that OpenAI marks as failed, or for which it sends no answer, is `Errored`, and a cancelled one is `Canceled`.
+
 ## Listing Batches
 
 Browse previously created batches with optional pagination:

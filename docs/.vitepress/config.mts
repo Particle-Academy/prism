@@ -18,17 +18,9 @@ export default defineConfig({
         src: "https://cdn.tailwindcss.com",
       },
     ],
-    [
-      "script",
-      {
-        defer: "",
-        src: "https://analytics.echolabs.dev/script.js",
-        "data-website-id": "38989bda-90b5-47af-81ab-57a823480b9e",
-      },
-    ],
     // OpenGraph / Facebook
     ["meta", { property: "og:type", content: "website" }],
-    ["meta", { property: "og:url", content: "https://prismphp.com" }],
+    ["meta", { property: "og:url", content: "https://ai.particle.academy/docs" }],
     ["meta", { property: "og:title", content: "Prism" }],
     [
       "meta",
@@ -42,14 +34,14 @@ export default defineConfig({
       "meta",
       {
         property: "og:image",
-        content: "https://prismphp.com/assets/og-image.png?v=3",
+        content: "https://ai.particle.academy/og/prism.png",
       },
     ],
 
     // Twitter
     ["meta", { name: "twitter:card", content: "summary_large_image" }],
-    ["meta", { property: "twitter:domain", content: "prism.echolabs.dev" }],
-    ["meta", { property: "twitter:url", content: "https://prismphp.com" }],
+    ["meta", { property: "twitter:domain", content: "ai.particle.academy" }],
+    ["meta", { property: "twitter:url", content: "https://ai.particle.academy/docs" }],
     ["meta", { name: "twitter:title", content: "Prism" }],
     [
       "meta",
@@ -63,7 +55,7 @@ export default defineConfig({
       "meta",
       {
         name: "twitter:image",
-        content: "https://prismphp.com/assets/og-image.png?v=3",
+        content: "https://ai.particle.academy/og/prism.png",
       },
     ],
   ],
@@ -345,7 +337,7 @@ export default defineConfig({
     },
 
     socialLinks: [
-      { icon: "github", link: "https://github.com/echolabsdev/prism" },
+      { icon: "github", link: "https://github.com/Particle-Academy/prism" },
     ],
     footer: {
       message: "Released under the MIT License.",

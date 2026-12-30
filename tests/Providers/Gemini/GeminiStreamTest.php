@@ -9,8 +9,10 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
+use Prism\Prism\Exceptions\PrismStreamDecodeException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
+use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
 use Prism\Prism\Streaming\Events\StepStartEvent;
 use Prism\Prism\Streaming\Events\StreamEndEvent;
@@ -221,6 +223,38 @@ it('can generate text stream using tools ', function (): void {
     // Verify the HTTP request
     Http::assertSent(fn (Request $request): bool => str_contains($request->url(), 'streamGenerateContent?alt=sse')
         && isset($request->data()['contents']));
+});
+
+it('ends the step with an error when Gemini sends an error chunk mid-stream', function (): void {
+    FixtureResponse::fakeResponseSequence('*', 'gemini/stream-error-mid-stream');
+
+    $events = iterator_to_array(Prism::text()
+        ->using(Provider::Gemini, 'gemini-2.5-flash')
+        ->withPrompt('Explain how AI works')
+        ->asStream(), false);
+
+    $error = collect($events)->first(fn (StreamEvent $event): bool => $event instanceof ErrorEvent);
+    expect($error)->toBeInstanceOf(ErrorEvent::class);
+    expect($error->errorType)->toBe('UNAVAILABLE');
+    expect($error->message)->toBe('The model is overloaded. Please try again later.');
+
+    $lastEvent = end($events);
+    expect($lastEvent)->toBeInstanceOf(StreamEndEvent::class);
+    expect($lastEvent->finishReason)->toBe(FinishReason::Error);
+});
+
+it('reports a blocked prompt as ContentFilter', function (): void {
+    FixtureResponse::fakeResponseSequence('*', 'gemini/stream-blocked-prompt');
+
+    $events = collect(iterator_to_array(Prism::text()
+        ->using(Provider::Gemini, 'gemini-2.5-flash')
+        ->withPrompt('A prompt Gemini blocks')
+        ->asStream(), false));
+
+    expect($events->whereInstanceOf(TextDeltaEvent::class))->toBeEmpty();
+    expect($events->whereInstanceOf(StepFinishEvent::class)->sole()->finishReason)->toBe(FinishReason::ContentFilter);
+    expect($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::ContentFilter);
+    expect($events->whereInstanceOf(StreamEndEvent::class)->sole()->usage->promptTokens)->toBe(7);
 });
 
 it('can generate text stream using file_search provider tool with options', function (): void {
@@ -636,8 +670,22 @@ describe('tool execution gating', function (): void {
         'MAX_TOKENS on the function call chunk' => [[geminiGatingFunctionCallChunk('MAX_TOKENS')], FinishReason::Length],
         'SAFETY after the function call' => [[geminiGatingFunctionCallChunk(), geminiGatingChunk([['text' => '']], 'SAFETY')], FinishReason::ContentFilter],
         'MALFORMED_FUNCTION_CALL on the function call chunk' => [[geminiGatingFunctionCallChunk('MALFORMED_FUNCTION_CALL')], FinishReason::ContentFilter],
-        'stream ends without a finish reason' => [[geminiGatingFunctionCallChunk()], FinishReason::Stop],
     ]);
+
+    it('never runs function calls when the stream ends without a finish reason', function (): void {
+        Http::fake([
+            '*' => Http::response(geminiGatingSse(geminiGatingFunctionCallChunk()), 200, ['Content-Type' => 'text/event-stream']),
+        ])->preventStrayRequests();
+
+        $calls = 0;
+
+        expect(function () use (&$calls): void {
+            geminiGatingStream($calls);
+        })->toThrow(PrismStreamDecodeException::class, 'the reply holds a function call but gives no finish reason, so none of its calls ran')
+            ->and($calls)->toBe(0);
+
+        Http::assertSentCount(1);
+    });
 
     it('runs function calls once when the turn completes normally', function (array $chunks): void {
         Http::fake([
@@ -771,11 +819,12 @@ describe('content blocks', function (): void {
             StreamStartEvent::class,
             StepStartEvent::class,
             ...$blockEvents,
+            ErrorEvent::class,
             StepFinishEvent::class,
             StreamEndEvent::class,
         ])
-            ->and($events->whereInstanceOf(StepFinishEvent::class)->sole()->finishReason)->toBe(FinishReason::Stop)
-            ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::Stop);
+            ->and($events->whereInstanceOf(StepFinishEvent::class)->sole()->finishReason)->toBe(FinishReason::Error)
+            ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason)->toBe(FinishReason::Error);
     })->with([
         'inside text' => [
             [

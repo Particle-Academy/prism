@@ -61,7 +61,7 @@ Currently, Prism supports audio processing through:
 | [Mistral](/providers/mistral#audio-processing) | No | Yes |
 | [Replicate](/providers/replicate#supported-features) | Yes | Yes |
 
-Select models and voices from the provider guide. Initialize TTS requests with `withVoice()` even when a provider reads its model voice from provider options. ElevenLabs TTS also requires `model_id` in provider options; Replicate's voice input must be set there too.
+Select models and voices from the provider guide. Initialize TTS requests with `withVoice()` even when a provider reads its model voice from provider options. ElevenLabs uses the model given to `using()`, unless you set `model_id` in provider options. Replicate's voice input must be set there too.
 
 ## Basic Usage
 

@@ -44,7 +44,7 @@ class Replicate extends Provider
 
     public function __construct(
         #[\SensitiveParameter] public readonly string $apiKey,
-        public readonly string $url,
+        #[\SensitiveParameter] public readonly string $url,
         public readonly ?string $webhookUrl = null,
         public readonly bool $useSyncMode = true,
         public readonly int $pollingInterval = 1000,
@@ -161,7 +161,7 @@ class Replicate extends Provider
     public function handleRequestException(string $model, RequestException $e): never
     {
         match ($e->response->getStatusCode()) {
-            429 => throw PrismRateLimitedException::make([]),
+            429 => throw PrismRateLimitedException::make([], previous: $e),
             529 => throw PrismProviderOverloadedException::make(ProviderName::Replicate),
             413 => throw PrismRequestTooLargeException::make(ProviderName::Replicate),
             default => throw PrismException::providerRequestError($model, $e),
@@ -172,7 +172,7 @@ class Replicate extends Provider
      * @param  array<string, mixed>  $options
      * @param  array<mixed>  $retry
      */
-    protected function client(#[\SensitiveParameter] array $options = [], array $retry = [], ?string $baseUrl = null): PendingRequest
+    protected function client(#[\SensitiveParameter] array $options = [], array $retry = [], #[\SensitiveParameter] ?string $baseUrl = null): PendingRequest
     {
         return $this->baseClient()
             ->withToken(ProviderKey::clean($this->apiKey))

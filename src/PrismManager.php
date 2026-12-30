@@ -346,7 +346,7 @@ class PrismManager
         return $value === '' ? null : $value;
     }
 
-    protected function isAbsoluteHttpUrl(string $url): bool
+    protected function isAbsoluteHttpUrl(#[SensitiveParameter] string $url): bool
     {
         $parts = parse_url($url);
 
@@ -460,7 +460,7 @@ class PrismManager
         return $a !== null && $a === $b;
     }
 
-    protected function normalizeEndpoint(string $url): ?string
+    protected function normalizeEndpoint(#[SensitiveParameter] string $url): ?string
     {
         $parts = parse_url($url);
 
@@ -754,7 +754,7 @@ class PrismManager
      *
      * @throws InvalidArgumentException
      */
-    protected function assertUrlIsClean(mixed $url): void
+    protected function assertUrlIsClean(#[SensitiveParameter] mixed $url): void
     {
         if (! is_string($url)) {
             return;

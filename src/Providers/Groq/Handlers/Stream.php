@@ -39,6 +39,7 @@ use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Streaming\ToolCallId;
 use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\FinishReasonText;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -96,6 +97,7 @@ class Stream
         $text = '';
         $toolCalls = [];
         $stepFinishReason = null;
+        $endedAs = null;
         $this->stepUsage = null;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
@@ -182,7 +184,7 @@ class Stream
             }
 
             // Only emit completion events when we actually have a finish reason (not null)
-            $rawFinishReason = data_get($data, 'choices.0.finish_reason');
+            $rawFinishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
             if ($rawFinishReason !== null) {
                 $finishReason = $this->mapFinishReason($data);
 
@@ -190,14 +192,16 @@ class Stream
 
                 $this->state->withFinishReason($finishReason);
                 $stepFinishReason = $finishReason;
+                $endedAs = $rawFinishReason;
             }
         }
 
         yield from $this->completeText();
 
         $this->recordStepUsage();
-        $stepFinishReason ??= yield from $this->otherChoicesOnly('Groq');
-        $this->state->withFinishReason($stepFinishReason ?? FinishReason::Stop);
+        $stepFinishReason ??= yield from $this->endWithoutReason('Groq', $toolCalls !== []);
+        $this->refuseLostCall('Groq', $endedAs, $stepFinishReason, $toolCalls !== []);
+        $this->state->withFinishReason($stepFinishReason);
 
         // Emit step finish before stream end
         $this->state->markStepFinished();
@@ -262,7 +266,13 @@ class Stream
 
         $line = trim(substr($line, strlen('data:')));
 
-        if ($line === '' || $line === '[DONE]') {
+        if ($line === '') {
+            return null;
+        }
+
+        if ($line === '[DONE]') {
+            $this->state->noteEndMark();
+
             return null;
         }
 
@@ -418,7 +428,7 @@ class Stream
      */
     protected function mapFinishReason(array $data): FinishReason
     {
-        return FinishReasonMap::map(data_get($data, 'choices.0.finish_reason'));
+        return FinishReasonMap::map(FinishReasonText::of(data_get($data, 'choices.0.finish_reason')));
     }
 
     /**
@@ -489,7 +499,8 @@ class Stream
             if ($e->response->getStatusCode() === 429) {
                 throw (new PrismRateLimitedException(
                     $this->processRateLimits($e->response),
-                    (int) $e->response->header('retry-after')
+                    (int) $e->response->header('retry-after'),
+                    $e
                 ))->withStreamFailureUsage($this->streamFailureUsage());
             }
 

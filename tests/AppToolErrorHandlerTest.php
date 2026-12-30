@@ -17,14 +17,14 @@ afterEach(function (): void {
     Prism::handleToolErrorsUsing(null);
 });
 
-it('keeps legacy failure bytes until a handler is registered and restores them after reset', function (): void {
+it('gives the fixed text until a handler is registered and again after reset', function (): void {
     $tool = (new Tool)->as('probe')->using(fn () => throw new RuntimeException('synthetic-private-host'));
-    $legacy = 'Tool execution error: synthetic-private-host. This error occurred during tool execution, not due to invalid parameters.';
-    expect($tool->handle()->message)->toBe($legacy);
+    $fixed = 'Tool execution error: the tool failed and gave no result. It may already have done part of its work. Trying again with the same input may not help.';
+    expect($tool->handle()->message)->toBe($fixed);
     PrismFacade::handleToolErrorsUsing(fn (): string => 'Service unavailable.');
     expect($tool->handle()->message)->toBe('Service unavailable.');
     Prism::handleToolErrorsUsing(null);
-    expect($tool->handle()->message)->toBe($legacy);
+    expect($tool->handle()->message)->toBe($fixed);
 });
 
 it('passes the original exception tool and supplied parameters to the current application handler', function (bool $named): void {

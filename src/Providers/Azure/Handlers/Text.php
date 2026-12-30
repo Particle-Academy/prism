@@ -53,6 +53,7 @@ class Text
         $data = $this->sendRequest($request);
 
         $this->validateResponse($data);
+        $this->throwOnRefusal($data);
 
         $finishReason = $this->mapFinishReason($data);
 
@@ -141,7 +142,9 @@ class Text
                     ]))
                 );
 
-            return $response->json();
+            $data = $response->json();
+
+            return is_array($data) ? $data : [];
         } catch (RequestException $e) {
             $this->provider->handleRequestException($request->model(), $e);
         }

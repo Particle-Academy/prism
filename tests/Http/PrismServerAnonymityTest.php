@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Http;
 
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -18,6 +19,7 @@ use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\Meta;
 use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\Usage;
+use RuntimeException;
 
 /*
  * G-315: a Prism Server response reveals nothing about the provider or model behind a registered prism.
@@ -363,6 +365,23 @@ it('ends a failed stream with a generic error event, revealing no provider', fun
 
     Exceptions::assertReportedCount(1);
 })->with(['openai', 'anthropic']);
+
+it('ends a failed stream with the generic error event even when reporting fails', function (): void {
+    $handler = Mockery::mock(ExceptionHandler::class);
+    $handler->shouldReceive('report')->once()->andThrow(new RuntimeException('log is gone'));
+    app()->instance(ExceptionHandler::class, $handler);
+    Http::fake(['*' => Http::response(['error' => ['type' => 'overloaded_error', 'message' => 'Down']], 500)])->preventStrayRequests();
+    registerAnon('anthropic');
+
+    $body = $this->postJson('prism/openai/v1/chat/completions', [
+        'model' => 'team-brain',
+        'messages' => [['role' => 'user', 'content' => 'Hi']],
+        'stream' => true,
+    ])->streamedContent();
+
+    expect(anonChunks($body))->toBe([['error' => ['message' => 'The server could not complete the request.', 'type' => 'server_error', 'code' => null]]])
+        ->and($body)->toEndWith("data: [DONE]\n");
+});
 
 it('answers a failed completion with the generic error, revealing no provider', function (string $provider): void {
     Exceptions::fake();

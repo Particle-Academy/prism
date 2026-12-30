@@ -17,6 +17,7 @@ use Prism\Prism\Providers\DeepSeek\Maps\ToolCallMap;
 use Prism\Prism\Providers\DeepSeek\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\DeepSeek\Maps\ToolMap;
 use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\LostToolCall;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response as TextResponse;
@@ -51,6 +52,8 @@ class Text
         $this->validateResponse($data);
 
         $finishReason = $this->mapFinishReason($data);
+
+        LostToolCall::refuse('DeepSeek', data_get($data, 'choices.0.finish_reason'), $finishReason, ToolCallPieces::holdsCall(data_get($data, 'choices.0.message.tool_calls')));
 
         return match (ToolCallPieces::endWith($finishReason, data_get($data, 'choices.0.message.tool_calls')) ? FinishReason::ToolCalls : $finishReason) {
             FinishReason::ToolCalls => $this->handleToolCalls($data, $request),
@@ -132,7 +135,9 @@ class Text
             )
         );
 
-        return $response->json();
+        $data = $response->json();
+
+        return is_array($data) ? $data : [];
     }
 
     /**

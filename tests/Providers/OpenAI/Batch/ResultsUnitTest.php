@@ -208,3 +208,73 @@ it('forwards the outputFileId to the download callback', function (): void {
 
     expect($capturedFileId)->toBe('file-the-output');
 });
+
+/** The item read from a reply with status 200 and this body. */
+function batchItemOf(mixed $body): BatchResultItem
+{
+    return (new Results(
+        retrieveBatch: fn (string $id): BatchJob => makeBatchJob($id, 'file-1'),
+        downloadFile: fn (string $id): string => (string) json_encode(['custom_id' => 'r', 'response' => ['status_code' => 200, 'body' => $body], 'error' => null]),
+    ))->handle('batch_abc')[0];
+}
+
+it('reports a reply without an answer as errored', function (mixed $body): void {
+    $item = batchItemOf($body);
+
+    expect([$item->customId, $item->status, $item->text, $item->errorType, $item->errorMessage])
+        ->toBe(['r', BatchResultStatus::Errored, null, 'no_answer', 'The provider sent no answer for this request.']);
+})->with([
+    'no body' => [null],
+    'an empty body' => [[]],
+    'a body that is a text' => ['Hello'],
+    'an empty output' => [['id' => 'resp_1', 'status' => 'completed', 'output' => []]],
+    'no output' => [['id' => 'resp_1', 'status' => 'completed']],
+    'only reasoning' => [['id' => 'resp_1', 'status' => 'completed', 'output' => [['type' => 'reasoning', 'id' => 'rs_1', 'summary' => []]]]],
+    'only reasoning, no status' => [['id' => 'resp_1', 'output' => [['type' => 'reasoning', 'id' => 'rs_1', 'summary' => []]]]],
+    'no choices' => [['id' => 'c', 'choices' => []]],
+    'no data' => [['object' => 'list', 'data' => []]],
+]);
+
+it('reports a failed response as errored with a fixed text', function (array $error, string $type): void {
+    $item = batchItemOf(['id' => 'resp_1', 'model' => 'm', 'status' => 'failed', 'output' => [['type' => 'message', 'content' => [['type' => 'output_text', 'text' => 'Hal']]]], 'usage' => ['input_tokens' => 3, 'output_tokens' => 2], ...$error]);
+
+    expect([$item->status, $item->text, $item->errorType, $item->errorMessage])->toBe([BatchResultStatus::Errored, null, $type, 'The provider could not finish this request.'])
+        ->and([$item->messageId, $item->model, $item->usage?->promptTokens, $item->usage?->completionTokens])->toBe(['resp_1', 'm', 3, 2]);
+})->with([
+    'with a code' => [['error' => ['code' => 'server_error', 'message' => 'Down at host-1']], 'server_error'],
+    'without an error' => [['error' => null], 'response_failed'],
+]);
+
+it('reports a cancelled response as canceled', function (array $output): void {
+    $item = batchItemOf(['id' => 'resp_1', 'status' => 'cancelled', 'output' => $output]);
+
+    expect([$item->status, $item->text, $item->errorType, $item->errorMessage])->toBe([BatchResultStatus::Canceled, null, null, null]);
+})->with(['without output' => [[]], 'with a part of the text' => [[['type' => 'message', 'content' => [['type' => 'output_text', 'text' => 'Hal']]]]]]);
+
+it('reports every kind of answer as succeeded', function (array $body, string $text): void {
+    $item = batchItemOf($body);
+
+    expect([$item->status, $item->text, $item->errorType])->toBe([BatchResultStatus::Succeeded, $text, null]);
+})->with([
+    'a text' => [['status' => 'completed', 'output' => [['type' => 'message', 'content' => [['type' => 'output_text', 'text' => 'Hello']]]]], 'Hello'],
+    'a function call' => [['status' => 'completed', 'output' => [['type' => 'function_call', 'call_id' => 'c', 'name' => 'f', 'arguments' => '{}']]], ''],
+    'a refusal' => [['status' => 'completed', 'output' => [['type' => 'message', 'content' => [['type' => 'refusal', 'refusal' => 'No.']]]]], ''],
+    'a hosted call' => [['status' => 'completed', 'output' => [['type' => 'image_generation_call', 'result' => 'aGk=']]], ''],
+    'a chat text' => [['choices' => [['message' => ['content' => 'Hello'], 'finish_reason' => 'stop']]], 'Hello'],
+    'a chat function call' => [['choices' => [['message' => ['content' => null, 'tool_calls' => [['id' => 'c', 'type' => 'function', 'function' => ['name' => 'f', 'arguments' => '{}']]]], 'finish_reason' => 'tool_calls']]], ''],
+    'a chat refusal' => [['choices' => [['message' => ['content' => null, 'refusal' => 'No.'], 'finish_reason' => 'stop']]], ''],
+    'embeddings' => [['object' => 'list', 'data' => [['embedding' => [0.1], 'index' => 0]]], ''],
+    'an image' => [['created' => 1, 'data' => [['b64_json' => 'aGk=']]], ''],
+    'a moderation' => [['id' => 'modr_1', 'results' => [['flagged' => false]]], ''],
+]);
+
+it('keeps a reply that was cut off as succeeded, with its text', function (array $body, string $text): void {
+    $item = batchItemOf($body);
+
+    expect([$item->status, $item->text])->toBe([BatchResultStatus::Succeeded, $text]);
+})->with([
+    'incomplete' => [['status' => 'incomplete', 'incomplete_details' => ['reason' => 'max_output_tokens'], 'output' => [['type' => 'message', 'content' => [['type' => 'output_text', 'text' => 'Hal']]]]], 'Hal'],
+    'incomplete, only reasoning' => [['status' => 'incomplete', 'output' => [['type' => 'reasoning', 'id' => 'rs_1', 'summary' => []]]], ''],
+    'incomplete, without output' => [['status' => 'incomplete', 'output' => []], ''],
+    'length' => [['choices' => [['message' => ['content' => 'Hal'], 'finish_reason' => 'length']]], 'Hal'],
+]);

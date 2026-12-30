@@ -58,6 +58,12 @@ class OCR
             'document' => (new DocumentMapper($this->document))->toPayload(),
         ]);
 
-        return $response->json();
+        $data = $response->json();
+
+        if (! is_array($data)) {
+            throw PrismException::providerResponseError('Mistral Error: [unknown] unknown');
+        }
+
+        return $data;
     }
 }

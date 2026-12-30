@@ -39,6 +39,7 @@ use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Streaming\ToolCallId;
 use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\FinishReasonText;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -97,6 +98,7 @@ class Stream
         $text = '';
         $toolCalls = [];
         $stepFinishReason = null;
+        $endedAs = null;
         $this->stepUsage = null;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
@@ -212,7 +214,7 @@ class Stream
                 return;
             }
 
-            $rawFinishReason = data_get($data, 'choices.0.finish_reason');
+            $rawFinishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
             if ($rawFinishReason !== null) {
                 $finishReason = $this->mapFinishReason($data);
 
@@ -220,14 +222,16 @@ class Stream
 
                 $this->state->withFinishReason($finishReason);
                 $stepFinishReason = $finishReason;
+                $endedAs = $rawFinishReason;
             }
         }
 
         yield from $this->completeOpenBlocks();
 
         $this->recordStepUsage();
-        $stepFinishReason ??= yield from $this->otherChoicesOnly('Mistral');
-        $this->state->withFinishReason($stepFinishReason ?? FinishReason::Stop);
+        $stepFinishReason ??= yield from $this->endWithoutReason('Mistral', $toolCalls !== []);
+        $this->refuseLostCall('Mistral', $endedAs, $stepFinishReason, $toolCalls !== []);
+        $this->state->withFinishReason($stepFinishReason);
         $this->state->markStepFinished();
         yield new StepFinishEvent(
             id: EventID::generate(),
@@ -301,7 +305,13 @@ class Stream
 
         $line = trim(substr($line, strlen('data:')));
 
-        if ($line === '' || $line === '[DONE]') {
+        if ($line === '') {
+            return null;
+        }
+
+        if ($line === '[DONE]') {
+            $this->state->noteEndMark();
+
             return null;
         }
 

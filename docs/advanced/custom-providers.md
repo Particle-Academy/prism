@@ -157,6 +157,7 @@ class RateAwareProvider extends Provider
             throw PrismRateLimitedException::make(
                 rateLimits: [],
                 retryAfter: ctype_digit($retry) ? (int) $retry : null,
+                previous: $e,
             );
         }
 

@@ -18,6 +18,7 @@ use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Structured\ResponseBuilder;
 use Prism\Prism\Structured\Step;
+use Prism\Prism\Support\FinishReasonText;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
 use Prism\Prism\ValueObjects\Meta;
@@ -44,6 +45,7 @@ class Structured
         $data = $this->sendRequest($request);
 
         $this->validateResponse($data);
+        $this->throwOnRefusal($data);
 
         return $this->createResponse($request, $data);
     }
@@ -79,7 +81,9 @@ class Structured
                     ]))
                 );
 
-            return $response->json();
+            $data = $response->json();
+
+            return is_array($data) ? $data : [];
         } catch (RequestException $e) {
             $this->provider->handleRequestException($request->model(), $e);
         }
@@ -107,7 +111,7 @@ class Structured
 
         $step = new Step(
             text: $text,
-            finishReason: FinishReasonMap::map(data_get($data, 'choices.0.finish_reason', '')),
+            finishReason: FinishReasonMap::map(FinishReasonText::of(data_get($data, 'choices.0.finish_reason')) ?? ''),
             usage: new Usage(
                 promptTokens: max(0, (int) data_get($data, 'usage.prompt_tokens', 0) - (int) data_get($data, 'usage.prompt_tokens_details.cached_tokens', 0)),
                 completionTokens: (int) data_get($data, 'usage.completion_tokens', 0),

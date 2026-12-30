@@ -39,6 +39,7 @@ use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Streaming\ToolCallId;
 use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\FinishReasonText;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -93,6 +94,7 @@ class Stream
         $text = '';
         $toolCalls = [];
         $stepFinishReason = null;
+        $endedAs = null;
         $usageSnapshot = null;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
@@ -149,6 +151,8 @@ class Stream
                     );
                 }
 
+                $this->state->appendThinking($reasoningDelta);
+
                 yield new ThinkingEvent(
                     id: EventID::generate(),
                     timestamp: time(),
@@ -189,7 +193,7 @@ class Stream
                 $toolCalls = $this->extractToolCalls($data, $toolCalls);
             }
 
-            $rawFinishReason = data_get($data, 'choices.0.finish_reason');
+            $rawFinishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
             if ($rawFinishReason !== null) {
                 $finishReason = $this->mapFinishReason($data);
 
@@ -197,6 +201,7 @@ class Stream
 
                 $this->state->withFinishReason($finishReason);
                 $stepFinishReason = $finishReason;
+                $endedAs = $rawFinishReason;
             }
         }
 
@@ -210,8 +215,9 @@ class Stream
             return;
         }
 
-        $stepFinishReason ??= yield from $this->otherChoicesOnly('DeepSeek');
-        $this->state->withFinishReason($stepFinishReason ?? FinishReason::Stop);
+        $stepFinishReason ??= yield from $this->endWithoutReason('DeepSeek', $toolCalls !== []);
+        $this->refuseLostCall('DeepSeek', $endedAs, $stepFinishReason, $toolCalls !== []);
+        $this->state->withFinishReason($stepFinishReason);
         $this->state->markStepFinished();
 
         // The step's own usage, null when it reported none (upstream #1043).
@@ -295,6 +301,8 @@ class Stream
         $line = trim(substr($line, strlen('data:')));
 
         if ($line === '[DONE]') {
+            $this->state->noteEndMark();
+
             return null;
         }
 
@@ -368,7 +376,7 @@ class Stream
      */
     protected function extractFinishReason(array $data): FinishReason
     {
-        $finishReason = data_get($data, 'choices.0.finish_reason');
+        $finishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
 
         if ($finishReason === null) {
             return FinishReason::Unknown;
@@ -450,7 +458,13 @@ class Stream
             finishReason: FinishReason::ToolCalls,
         );
 
-        $request->addMessage(new AssistantMessage($text, $mappedToolCalls));
+        // DeepSeek rejects a later request whose tool call turn lacks the reasoning that led to it
+        $reasoningContent = $this->state->currentThinking();
+        $request->addMessage(new AssistantMessage(
+            $text,
+            $mappedToolCalls,
+            $reasoningContent !== '' ? ['reasoning_content' => $reasoningContent] : []
+        ));
         $request->addMessage(new ToolResultMessage($toolResults));
         $request->resetToolChoice();
 

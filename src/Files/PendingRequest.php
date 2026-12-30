@@ -9,6 +9,7 @@ use Prism\Prism\Concerns\ConfiguresClient;
 use Prism\Prism\Concerns\ConfiguresProviders;
 use Prism\Prism\Concerns\HasProviderOptions;
 use Prism\Prism\Support\ConnectionErrors;
+use Prism\Prism\Support\TraceArguments;
 
 class PendingRequest
 {
@@ -23,7 +24,7 @@ class PendingRequest
         try {
             return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): FileData => $this->provider->uploadFile($request));
         } catch (RequestException $e) {
-            $this->provider->handleRequestException('', $e);
+            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
         }
     }
 
@@ -34,7 +35,7 @@ class PendingRequest
         try {
             return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): FileListResult => $this->provider->listFiles($request));
         } catch (RequestException $e) {
-            $this->provider->handleRequestException('', $e);
+            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
         }
     }
 
@@ -45,7 +46,7 @@ class PendingRequest
         try {
             return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): FileData => $this->provider->getFileMetadata($request));
         } catch (RequestException $e) {
-            $this->provider->handleRequestException('', $e);
+            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
         }
     }
 
@@ -56,7 +57,7 @@ class PendingRequest
         try {
             return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): DeleteFileResult => $this->provider->deleteFile($request));
         } catch (RequestException $e) {
-            $this->provider->handleRequestException('', $e);
+            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
         }
     }
 
@@ -67,7 +68,7 @@ class PendingRequest
         try {
             return ConnectionErrors::replaceFrom(class_basename($this->provider), fn (): string => $this->provider->downloadFile($request));
         } catch (RequestException $e) {
-            $this->provider->handleRequestException('', $e);
+            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException('', $e));
         }
     }
 

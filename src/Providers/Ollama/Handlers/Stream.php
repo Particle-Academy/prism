@@ -9,6 +9,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Concerns\ReportsStreamErrors;
 use Prism\Prism\Concerns\TracksStreamFailureUsage;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Enums\FinishReason;
@@ -46,6 +47,7 @@ use Throwable;
 class Stream
 {
     use CallsTools, MapsFinishReason, MapsUsage;
+    use ReportsStreamErrors;
     use TracksStreamFailureUsage;
 
     protected OllamaStreamState $state;
@@ -88,6 +90,7 @@ class Stream
 
         $text = '';
         $stepFinishReason = null;
+        $endedAs = null;
         $this->stepUsage = null;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
@@ -187,6 +190,7 @@ class Stream
 
             if ((bool) data_get($data, 'done', false)) {
                 $stepFinishReason = $this->mapFinishReason($data);
+                $endedAs = data_get($data, 'done_reason');
 
                 yield from $this->completeOpenBlocks();
 
@@ -198,6 +202,11 @@ class Stream
                     return;
                 }
 
+                // `done` is the end mark, and a mark says nothing about a call.
+                if ($this->state->hasToolCalls() && in_array(data_get($data, 'done_reason'), [null, ''], true)) {
+                    $stepFinishReason = null;
+                }
+
                 break;
             }
         }
@@ -205,7 +214,9 @@ class Stream
         yield from $this->completeOpenBlocks();
 
         $this->recordStepUsage();
-        $this->state->withFinishReason($stepFinishReason ?? FinishReason::Stop);
+        $stepFinishReason ??= yield from $this->endWithoutReason('Ollama', $this->state->hasToolCalls());
+        $this->refuseLostCall('Ollama', $endedAs, $stepFinishReason, $this->state->hasToolCalls());
+        $this->state->withFinishReason($stepFinishReason);
 
         // Emit step finish before stream end
         $this->state->markStepFinished();
@@ -356,17 +367,14 @@ class Stream
     protected function extractToolCalls(array $data, array $toolCalls, array $history = []): array
     {
         // Each entry is a whole call. A call keeps the place its index gives
-        // it; a call without one follows the calls already received, so calls
-        // spread over several chunks are all kept.
+        // it. One without an index, or at an index already used (some versions
+        // up to 0.20.5 number every call 0), follows the calls already
+        // received: no call takes the place of another, and all are kept.
         foreach (data_get($data, 'message.tool_calls') ?? [] as $toolCall) {
             $index = data_get($toolCall, 'function.index');
-            $key = is_int($index) && $index >= 0
+            $key = is_int($index) && $index >= 0 && ! isset($toolCalls[$index])
                 ? $index
                 : ($toolCalls === [] ? 0 : max(array_keys($toolCalls)) + 1);
-
-            if (isset($toolCalls[$key])) {
-                throw PrismStreamDecodeException::unplacedToolCallPiece('Ollama');
-            }
 
             $arguments = data_get($toolCall, 'function.arguments');
             $taken = array_values(array_filter(array_column(array_diff_key($toolCalls, [$key => true]), 'id'), is_string(...)));

@@ -13,6 +13,6 @@ class LegacyAnthropicCitation
         public readonly ?int $endIndex,
         public readonly ?int $documentIndex,
         public readonly ?string $documentTitle = null,
-        public readonly ?string $url = null
+        #[\SensitiveParameter] public readonly ?string $url = null
     ) {}
 }

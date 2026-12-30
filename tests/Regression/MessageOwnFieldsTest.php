@@ -192,8 +192,8 @@ it('sends a responses user message the same whatever its own type, role or conte
     'a content' => ['content', 'text that was not in the message'],
 ]);
 
-// A stored Responses item says what it is, and whose it is, once.
-it('refuses a stored item that spells its type or role a second way', function (string $kind, ?string $extra): void {
+// A stored Responses item says what it is, whose it is and what its call does, once.
+it('refuses a stored item that spells one of its own fields a second way', function (string $kind, ?string $extra): void {
     $items = [
         'message' => ['id' => 'msg_1', 'type' => 'message', 'role' => 'assistant', 'status' => 'completed', 'content' => [['type' => 'output_text', 'text' => 'a1', 'annotations' => []]]],
         'reasoning' => ['id' => 'rs_1', 'type' => 'reasoning', 'summary' => []],
@@ -206,6 +206,9 @@ it('refuses a stored item that spells its type or role a second way', function (
             'role' => 'system',
             'type' => 'message',
             'call_id' => 'call_2',
+            'name' => 'g',
+            'arguments' => '{"q":"b"}',
+            'input' => ['q' => 'b'],
         };
     }
 
@@ -248,6 +251,11 @@ it('refuses a stored item that spells its type or role a second way', function (
     'Type' => ['Type'],
     'TYPE' => ['TYPE'],
     'Call_id' => ['Call_id'],
+    'Name' => ['Name'],
+    'NAME' => ['NAME'],
+    'Arguments' => ['Arguments'],
+    'ARGUMENTS' => ['ARGUMENTS'],
+    'Input' => ['Input'],
 ]);
 
 // A user message goes out with its role and its content, and nothing else.
@@ -260,8 +268,8 @@ it('sends a responses user message with its role and its content', function (): 
     ]]);
 });
 
-// A stored Anthropic block says what it is, and which call it is, once.
-it('refuses a stored anthropic block that spells its type or id a second way', function (string $kind, ?string $extra): void {
+// A stored Anthropic block says what it is, which call it is and what that call does, once.
+it('refuses a stored anthropic block that spells one of its own fields a second way', function (string $kind, ?string $extra): void {
     $blocks = [
         'text' => ['type' => 'text', 'text' => 'a1'],
         'tool_use' => ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'f', 'input' => ['q' => 'a']],
@@ -274,6 +282,8 @@ it('refuses a stored anthropic block that spells its type or id a second way', f
         $block[$extra] = match (strtolower($extra)) {
             'type' => 'text',
             'id', 'tool_use_id' => 'toolu_2',
+            'name' => 'g',
+            'input', 'arguments' => ['q' => 'b'],
         };
     }
 
@@ -316,4 +326,9 @@ it('refuses a stored anthropic block that spells its type or id a second way', f
     'Id' => ['Id'],
     'ID' => ['ID'],
     'Tool_use_id' => ['Tool_use_id'],
+    'Name' => ['Name'],
+    'NAME' => ['NAME'],
+    'Input' => ['Input'],
+    'INPUT' => ['INPUT'],
+    'Arguments' => ['Arguments'],
 ]);

@@ -24,6 +24,7 @@ use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Structured\ResponseBuilder;
 use Prism\Prism\Structured\Step;
+use Prism\Prism\Support\LostToolCall;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
@@ -45,7 +46,7 @@ class Structured
         protected PendingRequest $client,
         protected string $model,
         /** The provider's base URL: it knows the project and region a cached resource hangs off. */
-        protected string $baseUrl = '',
+        #[\SensitiveParameter] protected string $baseUrl = '',
         /** @var array{header: string, identity: string}|null The authorization value the provider minted, and the stable identity it was minted from. */
         #[\SensitiveParameter] protected ?array $mintedCredential = null,
     ) {
@@ -70,14 +71,13 @@ class Structured
 
         $request->addMessage($responseMessage);
 
-        $finishReason = FinishReasonMap::map(
-            data_get($data, 'candidates.0.finishReason'),
-            $isToolCall
-        );
+        $finishReason = FinishReasonMap::fromResponse($data, $isToolCall);
+
+        LostToolCall::refuse('Vertex', data_get($data, 'candidates.0.finishReason'), $finishReason, $isToolCall);
 
         return match ($finishReason) {
             FinishReason::ToolCalls => $this->handleToolCalls($data, $request, $toolCalls),
-            FinishReason::Stop, FinishReason::Length => $this->handleStop($data, $request, $finishReason),
+            FinishReason::Stop, FinishReason::Length, FinishReason::ContentFilter => $this->handleStop($data, $request, $finishReason),
             default => throw new PrismException('Vertex: unhandled finish reason'),
         };
     }
@@ -152,7 +152,9 @@ class Structured
             ])
         );
 
-        return $response->json();
+        $data = $response->json();
+
+        return is_array($data) ? $data : [];
     }
 
     /**

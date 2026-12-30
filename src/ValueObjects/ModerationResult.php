@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prism\Prism\ValueObjects;
 
 use Illuminate\Contracts\Support\Arrayable;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Support\JsonMap;
 
 /**
@@ -24,11 +25,17 @@ readonly class ModerationResult implements Arrayable
 
     /**
      * @param  array<string, mixed>  $data
+     *
+     * @throws PrismException when `flagged` is not true or false: that is content nobody checked
      */
     public static function fromArray(array $data): self
     {
+        if (! is_bool($data['flagged'] ?? null)) {
+            throw new PrismException('A moderation result does not say whether the content was flagged.');
+        }
+
         return new self(
-            flagged: (bool) data_get($data, 'flagged', false),
+            flagged: $data['flagged'],
             categories: data_get($data, 'categories', []) ?: [],
             categoryScores: data_get($data, 'category_scores', []) ?: [],
         );

@@ -147,6 +147,8 @@ Tool::as('search') // [!code focus]
     ]); // [!code focus]
 ```
 
+With `strict` enabled, Prism sends the tool's parameters with `additionalProperties: false`, which OpenAI requires on every object in a strict schema. Nested `ObjectSchema` parameters already send it unless you set `allowAdditionalProperties: true`.
+
 ### Strict Structured Output Schemas
 
 ```php
@@ -469,13 +471,13 @@ return Prism::text()
 
 A stream ends with exactly one `StreamEndEvent`, whose `finishReason` reflects how OpenAI finished the response:
 
-- `response.completed` maps to `Stop`, `ToolCalls` or `Refusal`
+- `response.completed` maps to `Stop`, `ToolCalls` or `Refusal`. When it holds a function call and gives a reason in `incomplete_details`, it can map to `Length` or `ContentFilter` too
 - `response.incomplete` maps to `Length` (or `ContentFilter`), with the usage OpenAI reported
 - `response.failed` emits an `ErrorEvent` first, then ends with `Error`
 
-`additionalContent` on the `StreamEndEvent` includes the response `status` and any `incomplete_details`. Prism only runs your tools when the turn finished with `ToolCalls`. Tool calls from a refused, truncated or failed turn are never executed. Their `ToolCallEvent`s are still emitted, but the `StepFinishEvent` reports the step's `finishReason` and its `output_items` leave them out, so the `AssistantMessage` `StreamedMessages::fromEvents()` builds for that step has no tool calls to replay.
+`additionalContent` on the `StreamEndEvent` includes the response `status` and any `incomplete_details`. Prism only runs your tools when the turn finished with `ToolCalls`. Tool calls from a refused, incomplete or failed turn are never executed. The same holds for a `completed` response that gives a reason in `incomplete_details`, with one exception: when the reason is `max_output_tokens`, its finished calls run, but not a last call whose arguments did not arrive. When the calls of a turn are not executed, their `ToolCallEvent`s can still have been emitted, but the `StepFinishEvent` reports the step's `finishReason` and its `output_items` leave them out, so the `AssistantMessage` `StreamedMessages::fromEvents()` builds for that step has no tool calls to replay.
 
-A streamed response fails with a `PrismStreamDecodeException`, and none of its tools run, when its final response contradicts the calls that were streamed, or leaves out its `status` and does not end with a finished call.
+A streamed response fails with a `PrismStreamDecodeException`, and none of its tools run, when its final response contradicts the calls that were streamed, or leaves out its `status` and does not end with a finished call. It also fails when a `completed` response holds a call that is not finished. Only when the model refused or the response names the token limit is a call that was merely begun left out instead. A response that holds a call but was steered to another request fails the stream too.
 
 ### Streaming Reasoning Models
 
@@ -542,6 +544,8 @@ Add `promptTokens`, `cacheReadInputTokens` and `cacheWriteInputTokens` together 
 
 OpenAI offers built-in provider tools that can be used alongside your custom tools. These tools are executed by OpenAI's infrastructure and provide specialized capabilities. For more information about the difference between custom tools and provider tools, see [Tools & Function Calling](/core-concepts/tools-function-calling#provider-tools).
 
+When a reply ends with a call to a tool that OpenAI runs itself (`web_search_call`, `file_search_call`, `code_interpreter_call`, `image_generation_call` or `mcp_call`), its finish reason is `Stop`. A call that your application has to run, such as `computer_call`, gives `ToolCalls`, and Prism ends there: it only goes on by itself after a function call.
+
 ### Code Interpreter
 
 The OpenAI code interpreter allows your AI to execute Python code in a secure, sandboxed environment. This is particularly useful for mathematical calculations, data analysis, and code execution tasks.
@@ -564,6 +568,19 @@ Prism::text()
 - **container**: Configure the execution environment
   - `type`: Set to `'auto'` for automatic environment selection
 
+#### Generated files
+
+When the answer links to a file the code interpreter wrote, the link comes back as a citation. Its `containerId` and `fileId` are what you need to download the file from OpenAI's API:
+
+```php
+foreach ($response->additionalContent['citations'] ?? [] as $part) {
+    foreach ($part->citations as $citation) {
+        $containerId = $citation->additionalContent['containerId'] ?? null;
+        $fileId = $citation->additionalContent['fileId'] ?? null;
+    }
+}
+```
+
 ## Additional Message Attributes
 
 Adding optional parameters to a `UserMessage` like the `name` field can be done through the `additionalAttributes` parameter.
@@ -579,7 +596,7 @@ Prism::text()
 
 These attributes add fields. They do not replace a field Prism writes, such as `role`, `content` or `type`, and they do not set a field of a tool call or its result: `tool_calls`, `tool_call_id`, `call_id`, `tool_use_id`, `function`, `arguments`, `input` and `output` are left out, in any casing.
 
-A key that holds a control character, or that reads like one of these names because of an invisible character, a space at an end or a look-alike letter, is refused before anything is sent. The exception is a `PrismReservedMessageAttribute`, and its `code()` is `reserved_message_attribute`.
+A key that only looks like one of these names is refused before anything is sent. The exception is a `PrismReservedMessageAttribute`, and its `code()` is `reserved_message_attribute`.
 
 ## Image Generation
 

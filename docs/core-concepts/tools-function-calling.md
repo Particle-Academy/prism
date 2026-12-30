@@ -105,7 +105,13 @@ $tool = Tool::as('calculate')
 
 An argument has to fit the type your handler declares. Numeric text is accepted for `int` and `float` when the type can hold the number, so `"1.9"` and `"abc"` are not accepted for `int`. `true` and `false` are not accepted for `string`, `int` or `float`. For `bool`, `1`, `0`, `"yes"`, `"no"`, `"on"`, `"off"` and an empty text are accepted too. When a value does not fit, the handler does not run and the model reads the validation error. Declare `mixed` to take any value.
 
-Use `failed()` to replace the message sent to the model:
+When the tool itself throws, the model does not read what the exception says, because that can hold secrets or personal data. It reads one fixed text:
+
+> Tool execution error: the tool failed and gave no result. It may already have done part of its work. Trying again with the same input may not help.
+
+Prism passes the exception to Laravel's `report()`, so you find it in your log. The same holds for a handler that returns something other than a string or a `ToolOutput`.
+
+Use `failed()` when the model should read something more helpful, such as what it can try instead:
 
 ```php
 use Prism\Prism\ValueObjects\ToolError;
@@ -118,7 +124,27 @@ if ($result instanceof ToolError) {
 }
 ```
 
-`withErrorHandling($callback)` also sets a failure callback; `withErrorHandling()` without a callback restores the application default, or the built-in handler when no application handler is registered. Built-in failure messages can contain exception details and supplied arguments. Use a redacted callback when these can include secrets or personal data.
+`withErrorHandling($callback)` also sets a failure callback; `withErrorHandling()` without a callback restores the application default, or the built-in handler when no application handler is registered. The validation message repeats the arguments the model gave. An exception that a `failed()` callback or the application handler answers is not reported by Prism; call `report()` there if you want it.
+
+### Exceptions written for the model
+
+A package or an application can have exceptions whose message is meant for the model, such as "This order is already closed." Let them implement `Prism\Prism\Contracts\HasMessageForModel`:
+
+```php
+use Prism\Prism\Contracts\HasMessageForModel;
+
+class OrderIsClosed extends RuntimeException implements HasMessageForModel
+{
+    public function __construct()
+    {
+        parent::__construct('This order is already closed. Ask which other order is meant.');
+    }
+}
+```
+
+When a tool throws it, the model and a streaming client read the message, and the exception is not reported. `failed()` and the application handler still come first. Only the exception the tool threw counts, not a previous one. One with an empty message is treated like any other exception: the model reads the fixed text, and it is reported.
+
+Write the whole message yourself. Never put the message of another exception in it: a database or HTTP error can hold keys, addresses and personal data.
 
 ### Application-wide failure handler
 
@@ -140,9 +166,11 @@ public function boot(): void
 
 The callback receives the original exception, tool and supplied parameters. Return only text suitable for the model and the person using your application. A tool's `failed()` callback takes precedence, followed by the application handler, then the built-in handler. A tool configured with `withoutErrorHandling()` asks none of them, and its `handle()` throws. When Prism runs such a tool in a request, the exception ends the request, unless it is a `PrismException`: then its message becomes the tool result, which the model reads and a streaming client receives. Invalid parameters are a `PrismException`.
 
-If the application callback throws or returns anything other than a string, Prism returns `The tool failed.` without falling back to exception details. Returned tool results are unchanged; use [result classification](/advanced/telemetry#tool-failures) for tools that return their own failure values. `ToolInvoked.failed` and `failure` retain their existing meanings; handled exceptions remain `tool_error`.
+If the application callback throws or returns anything other than a string, Prism returns `The tool failed.` When it throws, Prism reports both exceptions, the callback's and the tool's. Returned tool results are unchanged; use [result classification](/advanced/telemetry#tool-failures) for tools that return their own failure values. `ToolInvoked.failed` and `failure` retain their existing meanings; handled exceptions remain `tool_error`.
 
-The registration belongs to the current PHP process and lasts until replaced or cleared with `Prism::handleToolErrorsUsing(null)`. Register it in a service provider's `boot()` so every HTTP, queue and Laravel process-concurrency worker installs the policy. A handler registered only at runtime in one process does not exist in process-concurrency children; tools there use the next handler in precedence order, which can include the built-in message with exception details. Request-specific handlers must be cleared after use in long-lived workers. Prism does not serialize this application callback with tools.
+The registration belongs to the current PHP process and lasts until replaced or cleared with `Prism::handleToolErrorsUsing(null)`. Register it in a service provider's `boot()` so every HTTP, queue and Laravel process-concurrency worker installs the policy. A handler registered only at runtime in one process does not exist in process-concurrency children; tools there use the next handler in precedence order, which can be the built-in one with its fixed text. Request-specific handlers must be cleared after use in long-lived workers. Prism does not serialize this application callback with tools.
+
+To send the message of every exception to the model, as earlier versions did, register `Prism::handleToolErrorsUsing(fn (\Throwable $error): string => $error->getMessage())`. Do this only when no exception of your tools can hold a secret or personal data. The callback also replaces the text about wrong parameters, and PHP's own message for those can hold a file path.
 
 ### Opting Out
 
@@ -510,6 +538,8 @@ $tool = Tool::make(CurrentWeatherTool::class);
 
 Tools that define a [`shouldRegister`](https://laravel.com/docs/13.x/mcp#conditional-tool-registration) method are honored: when it returns `false`, the tool is excluded by `withTools()` and is never sent to the provider.
 
+Prism calls `handle()` through the container, so it can type-hint any other dependencies it needs. Type the request parameter as `Laravel\Mcp\Request` or a subclass of it: that's how the container knows where to pass the tool's arguments.
+
 ## Step Admission
 
 Before any tool call in a step runs, Prism checks the whole step. It refuses a step that contains a call with an empty name, and, on providers that pair a tool result with its call by id, a call with an id another call in the step already uses. An id made only of whitespace, separator or zero-width characters counts as empty. A call that arrives with an empty id gets an id of its own. On the OpenAI Responses API, a call that arrives without a `call_id` is paired by its item id; a call whose `call_id` is empty, or that has neither id, is refused. The refusal is an exception, and none of the step's calls run. Its `code()` is `invalid_tool_call_id` or `duplicate_tool_call_id`; only in a stream of the OpenAI Responses API, a call with an empty `call_id` or with neither id ends the stream with a plain `PrismException` that has no code.
@@ -640,7 +670,9 @@ foreach ($response->steps as $step) {
 
 Text-response `toolCalls` and `toolResults` contain the final step's activity; a normal final answer often has neither. Read earlier calls, results and artifacts from `steps`. Structured responses aggregate those fields across steps.
 
-Some servers end a reply that asks for a tool with the finish reason `stop`. On Azure, DeepSeek, Groq, Mistral, OpenAI Chat Completions, OpenRouter, Qwen, Requesty, xAI and Z, Prism handles such a reply like one that ends with `tool_calls`: the tool runs, or waits for approval, and the step reports `FinishReason::ToolCalls`. Do not run the calls in `$step->toolCalls` yourself; the step's `toolResults` hold the result of each call that ran. A reply that ends for another reason, such as the token limit, runs no tool.
+Some servers end a reply that asks for a tool with the finish reason `stop`. On Azure, DeepSeek, Groq, Mistral, OpenAI Chat Completions, OpenRouter, Qwen, Requesty, xAI and Z, Prism handles such a reply like one that ends with `tool_calls`: the tool runs, or waits for approval, and the step reports `FinishReason::ToolCalls`. Do not run the calls in `$step->toolCalls` yourself; the step's `toolResults` hold the result of each call that ran. A reply that ends for another reason, such as the token limit, runs no tool. One case differs: in an OpenAI response with the status `completed`, or without a status and with a finished call as its last item, that names the token limit, the [finished calls run](/providers/openai#stream-endings). On Anthropic a call runs only when the reply ends with `tool_use`: after `end_turn` or `stop_sequence` it does not run and the step ends with `FinishReason::Stop`, without an error. After `pause_turn` it does not run either and gives no error: the step ends with `FinishReason::Pause`, and Prism sends a further request while steps are left. `asText()` and `asStructured()` leave such a call out of `toolCalls`, while a stream still sends its `ToolCallEvent`, but no `ToolResultEvent`.
+
+A reply that holds a call but ends without a clear reason is an error on every provider, because the call would otherwise be lost unnoticed. This covers a finish reason Prism does not know, such as `function_call`, and a missing one. It also covers Gemini's `UNEXPECTED_TOOL_CALL` and `TOO_MANY_TOOL_CALLS`, and an OpenAI response that was steered to another request. Prism throws a `PrismException`, or a `PrismStreamDecodeException` in a stream, and none of the calls ran. A stream that closes without a finish reason sends an `error` event instead, except on Gemini, where it throws. On xAI, a reply that is not streamed, holds calls and leaves the finish reason out is complete, so its calls run.
 
 For raw tool arguments, `arguments()` returns an associative PHP array. Use `argumentsAsObject()` when serializing an argument object, especially an empty object or nested numeric property names; `argumentsAsJson()` encodes that object as JSON.
 

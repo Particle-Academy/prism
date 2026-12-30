@@ -5,6 +5,8 @@ namespace Prism\Prism\ValueObjects\Media;
 use finfo;
 use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Handler\CurlHandler;
+use GuzzleHttp\Psr7\Uri;
+use GuzzleHttp\Psr7\UriResolver;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\Client\ConnectionException;
@@ -25,6 +27,8 @@ use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Support\BoundedSink;
 use Prism\Prism\Support\HostResolver;
 use Prism\Prism\Support\PublicUrl;
+use Prism\Prism\Support\TraceArguments;
+use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use RuntimeException;
 use Throwable;
@@ -69,7 +73,7 @@ class Media implements Arrayable
     protected ?string $filename = null;
 
     public function __construct(
-        public ?string $url = null,
+        #[\SensitiveParameter] public ?string $url = null,
         public ?string $base64 = null,
         public ?string $mimeType = null) {}
 
@@ -150,7 +154,7 @@ class Media implements Arrayable
         return $instance;
     }
 
-    public static function fromUrl(string $url, ?string $mimeType = null): static
+    public static function fromUrl(#[\SensitiveParameter] string $url, ?string $mimeType = null): static
     {
         /** @phpstan-ignore-next-line */
         $instance = new static;
@@ -498,9 +502,9 @@ class Media implements Arrayable
      * defeat a guard that only checked the URL it was handed. Each hop is
      * checked before it is requested.
      *
-     * NOT A SANDBOX. A name can resolve differently between the check and the
-     * request, which only connection-level pinning closes. See
-     * {@see PublicUrl}.
+     * THE CHECKED ADDRESS IS THE ONE CONNECTED TO. A name can resolve
+     * differently a moment later, so curl is given the addresses that were
+     * checked, on every hop. Not through a proxy: it looks the name up itself.
      *
      * BOUNDED. The URL is one the caller does not trust, so neither the size
      * nor the duration of its answer is the caller's to choose (G-90, G-422).
@@ -523,102 +527,11 @@ class Media implements Arrayable
      */
     public function fetchPublicUrlContent(int $maxRedirects = 5, int $maxBytes = 32 * 1024 * 1024): static
     {
-        if (! $this->url) {
-            return $this;
-        }
-
-        // Fail closed: only curl gives the fetch a total time bound,
-        // including the wait for the response headers.
-        if (! $this->curlAvailable()) {
-            throw new PrismException('fetchPublicUrlContent() needs the curl PHP extension, with a libcurl Guzzle can use (7.34.0 or later with SSL on Guzzle 8, 7.21.2 or later on Guzzle 7): a fetch of an untrusted URL is refused unless it can be bounded in total, and only curl gives it that bound.');
-        }
-
-        $resolver = resolve(HostResolver::class);
-        $url = $this->url;
-        $response = null;
-
-        // One stream deadline and one byte budget for the whole fetch, carried
-        // across the hops.
-        $startedAt = StreamDeadline::now();
-        $spent = 0;
-
-        for ($hop = 0; $hop <= $maxRedirects; $hop++) {
-            try {
-                $this->assertPublicUrl($url, $resolver);
-            } catch (PrismUrlRefused $refused) {
-                // A refusal on a LATER hop is a different finding from one on
-                // the URL the caller passed: their input was fine and the
-                // SERVER aimed them somewhere internal. A consumer seeing
-                // `redirect_refused` has learned something about the host they
-                // were given, not about their own input, so the two do not
-                // share a code.
-                throw $hop === 0 ? $refused : new PrismUrlRefused(
-                    'redirect_refused',
-                    parse_url($url, PHP_URL_HOST) === null || parse_url($url, PHP_URL_HOST) === false
-                        ? 'The media URL redirected to an invalid URL.'
-                        : 'The media URL redirected to a refused destination.',
-                );
-            }
-
-            $response = $this->guardedRequest($url, $startedAt, $maxBytes - $spent, $spent);
-
-            if (! $response->redirect()) {
-                break;
-            }
-
-            $location = $response->header('Location');
-
-            if ($location === '') {
-                break;
-            }
-
-            // A redirect's body is discarded as it arrives (see
-            // guardedRequest()); release whatever is left of this hop.
-            $response->toPsrResponse()->getBody()->close();
-
-            // A relative Location keeps the host it came from, which was just
-            // checked; an absolute one is checked on the next pass.
-            $url = str_contains($location, '://')
-                ? $location
-                : rtrim((string) preg_replace('#(?<!/)/[^/]*$#', '', $url), '/').'/'.ltrim($location, '/');
-
-            if ($hop === $maxRedirects) {
-                throw new PrismUrlRefused('too_many_redirects', 'The media URL redirected more than '.$maxRedirects.' times.');
-            }
-        }
-
-        if ($response instanceof Response) {
-            $this->refuseErrorStatus($response);
-        }
-
         try {
-            $content = $response instanceof Response ? $this->boundedBody($response, $maxBytes) : '';
-        } catch (PrismStreamDeadlineExceededException $exception) {
-            // Without the transport failure: it can name the URL, which may be signed.
-            throw new PrismStreamDeadlineExceededException($exception->deadlineSeconds, $exception->elapsedSeconds);
-        } catch (PrismUrlRefused $refused) {
-            throw $refused;
+            return $this->fetchGuarded($maxRedirects, $maxBytes);
         } catch (Throwable $failure) {
-            // A read that failed after the deadline failed because of it.
-            $this->enforceDeadline(StreamDeadline::fromOptions([], $startedAt));
-
-            throw $failure;
+            throw TraceArguments::remove($failure);
         }
-
-        if ($content === '' || $content === '0') {
-            throw new InvalidArgumentException('The media URL returned no content.');
-        }
-
-        $mimeType = (new finfo(FILEINFO_MIME_TYPE))->buffer($content);
-
-        if (! $mimeType) {
-            throw new InvalidArgumentException('The mime type of the media could not be determined.');
-        }
-
-        $this->rawContent = $content;
-        $this->mimeType = $mimeType;
-
-        return $this;
     }
 
     /**
@@ -681,8 +594,119 @@ class Media implements Arrayable
     }
 
     /**
-     * One request of a guarded fetch, bounded in TOTAL by the stream deadline
-     * (G-422) and in size by `$maxBytes`.
+     * The guarded fetch itself.
+     *
+     * @throws PrismUrlRefused
+     * @throws PrismStreamDeadlineExceededException
+     * @throws PrismException
+     *
+     * @internal Final, so no subclass can weaken the guarded fetch.
+     */
+    final protected function fetchGuarded(int $maxRedirects, int $maxBytes): static
+    {
+        if (! $this->url) {
+            return $this;
+        }
+
+        // Fail closed: only curl gives the fetch a total time bound,
+        // including the wait for the response headers.
+        if (! $this->curlAvailable()) {
+            throw new PrismException('fetchPublicUrlContent() needs the curl PHP extension, with a libcurl Guzzle can use and of 7.59.0 or later: a fetch of an untrusted URL is refused unless it can be bounded in total and sent to the addresses that were checked, and only curl can do both.');
+        }
+
+        $resolver = resolve(HostResolver::class);
+        $url = $this->url;
+        $response = null;
+
+        // One stream deadline and one byte budget for the whole fetch, carried
+        // across the hops.
+        $startedAt = StreamDeadline::now();
+        $spent = 0;
+
+        for ($hop = 0; $hop <= $maxRedirects; $hop++) {
+            try {
+                $addresses = $this->assertPublicUrl($url, $resolver);
+            } catch (PrismUrlRefused $refused) {
+                // A refusal on a LATER hop is a different finding from one on
+                // the URL the caller passed: their input was fine and the
+                // SERVER aimed them somewhere internal. A consumer seeing
+                // `redirect_refused` has learned something about the host they
+                // were given, not about their own input, so the two do not
+                // share a code.
+                throw $hop === 0 ? $refused : new PrismUrlRefused(
+                    'redirect_refused',
+                    parse_url($url, PHP_URL_HOST) === null || parse_url($url, PHP_URL_HOST) === false
+                        ? 'The media URL redirected to an invalid URL.'
+                        : 'The media URL redirected to a refused destination.',
+                );
+            }
+
+            $response = $this->guardedRequest($url, $addresses, $startedAt, $maxBytes - $spent, $spent);
+
+            if (! $response->redirect()) {
+                break;
+            }
+
+            $location = $response->header('Location');
+
+            if ($location === '') {
+                break;
+            }
+
+            // A redirect's body is discarded as it arrives (see
+            // guardedRequest()); release whatever is left of this hop.
+            $response->toPsrResponse()->getBody()->close();
+
+            // Read as a browser reads it. Whatever comes out is checked on the
+            // next pass, before it is requested.
+            try {
+                $url = (string) UriResolver::resolve(new Uri($url), new Uri($location));
+            } catch (InvalidArgumentException) {
+                throw new PrismUrlRefused('redirect_refused', 'The media URL redirected to an invalid URL.');
+            }
+
+            if ($hop === $maxRedirects) {
+                throw new PrismUrlRefused('too_many_redirects', 'The media URL redirected more than '.$maxRedirects.' times.');
+            }
+        }
+
+        if ($response instanceof Response) {
+            $this->refuseErrorStatus($response);
+        }
+
+        try {
+            $content = $response instanceof Response ? $this->boundedBody($response, $maxBytes) : '';
+        } catch (PrismStreamDeadlineExceededException $exception) {
+            // Without the transport failure: it can name the URL, which may be signed.
+            throw new PrismStreamDeadlineExceededException($exception->deadlineSeconds, $exception->elapsedSeconds);
+        } catch (PrismUrlRefused $refused) {
+            throw $refused;
+        } catch (Throwable $failure) {
+            // A read that failed after the deadline failed because of it.
+            $this->enforceDeadline(StreamDeadline::fromOptions([], $startedAt));
+
+            throw $failure;
+        }
+
+        if ($content === '' || $content === '0') {
+            throw new InvalidArgumentException('The media URL returned no content.');
+        }
+
+        $mimeType = (new finfo(FILEINFO_MIME_TYPE))->buffer($content);
+
+        if (! $mimeType) {
+            throw new InvalidArgumentException('The mime type of the media could not be determined.');
+        }
+
+        $this->rawContent = $content;
+        $this->mimeType = $mimeType;
+
+        return $this;
+    }
+
+    /**
+     * One request of a guarded fetch to one of the given addresses, bounded in
+     * TOTAL by the stream deadline (G-422) and in size by `$maxBytes`.
      *
      * - The body is not streamed. It is written to a BoundedSink, which refuses
      *   a write past the cap or past the deadline, and a refused write stops
@@ -705,11 +729,13 @@ class Media implements Arrayable
      * other transport failure is reported as a PrismException without the
      * transport failure.
      *
+     * @param  array<int, string>  $addresses  the checked addresses of the URL's host
+     *
      * @throws PrismUrlRefused
      * @throws PrismStreamDeadlineExceededException
      * @throws PrismException
      */
-    final protected function guardedRequest(string $url, float $startedAt, int $maxBytes, int &$spent = 0): Response
+    final protected function guardedRequest(#[\SensitiveParameter] string $url, array $addresses, float $startedAt, int $maxBytes, int &$spent = 0): Response
     {
         $deadline = StreamDeadline::fromOptions([], $startedAt);
         $this->enforceDeadline($deadline);
@@ -747,6 +773,7 @@ class Media implements Arrayable
             ];
             $idle = $this->idleLimitSeconds();
             $client = $this->guardedClient();
+            $this->requireAddressOfVersion($addresses, $client->getOptions());
             $configured = $client->getOptions()['timeout'] ?? null;
             $clientTimeout = is_numeric($configured) && (float) $configured > 0 ? (float) $configured : null;
 
@@ -765,6 +792,14 @@ class Media implements Arrayable
             if ($curl !== []) {
                 $options['curl'] = $curl;
             }
+
+            // Set here and not with the options: those are merged entry by
+            // entry, so the end of a longer list of the application would stay.
+            $resolve = [constant('CURLOPT_RESOLVE') => PublicUrl::curlResolve($url, $addresses)];
+            $client->withMiddleware(static fn (callable $handler): callable => static fn (RequestInterface $request, #[\SensitiveParameter] array $options) => $handler(
+                $request,
+                ['curl' => $resolve + (is_array($options['curl'] ?? null) ? $options['curl'] : [])] + $options
+            ));
 
             try {
                 /** @var Response $response */
@@ -810,8 +845,47 @@ class Media implements Arrayable
     }
 
     /**
-     * Whether curl, the only handler that bounds the fetch in total, is
-     * available.
+     * Refuse when no checked address has the IP version the application asks
+     * for: curl would then drop them all and look the name up again. The curl
+     * option wins over `force_ip_resolve`, as it does in Guzzle 7. Guzzle 8
+     * refuses it, before anything is sent.
+     *
+     * @param  array<int, string>  $addresses
+     * @param  array<array-key, mixed>  $options  the options of the HTTP client
+     *
+     * @throws PrismUrlRefused
+     *
+     * @internal Final, so no subclass can weaken the guarded fetch.
+     */
+    final protected function requireAddressOfVersion(array $addresses, #[\SensitiveParameter] array $options): void
+    {
+        $curl = is_array($options['curl'] ?? null) ? $options['curl'] : [];
+        $version = $options['force_ip_resolve'] ?? null;
+
+        if (array_key_exists(constant('CURLOPT_IPRESOLVE'), $curl)) {
+            $version = match ((int) $curl[constant('CURLOPT_IPRESOLVE')]) {
+                constant('CURL_IPRESOLVE_V4') => 'v4',
+                constant('CURL_IPRESOLVE_V6') => 'v6',
+                default => null,
+            };
+        }
+
+        if (! in_array($version, ['v4', 'v6'], true)) {
+            return;
+        }
+
+        foreach ($addresses as $address) {
+            if (str_contains($address, ':') === ($version === 'v6')) {
+                return;
+            }
+        }
+
+        throw new PrismUrlRefused('host_did_not_resolve', 'The host of the URL has no address of the IP version the HTTP client asks for.');
+    }
+
+    /**
+     * Whether curl, the only handler that bounds the fetch in total and can be
+     * told which addresses to use, is available.
      *
      * @internal Final, so no subclass can weaken the guarded fetch.
      */
@@ -825,15 +899,13 @@ class Media implements Arrayable
             return false;
         }
 
-        // Guzzle 8 says itself whether its curl handler can run (libcurl
-        // 7.34.0 or later, with SSL); Guzzle 7 needs libcurl 7.21.2.
-        $supported = self::callIfDefined(self::CURL_VERSION, 'supportsCurlHandler');
-
-        if ($supported !== null) {
-            return $supported;
+        // Guzzle 8 says itself whether its curl handler can run (it needs SSL).
+        if (self::callIfDefined(self::CURL_VERSION, 'supportsCurlHandler') === false) {
+            return false;
         }
 
-        return version_compare((string) (curl_version()['version'] ?? '0'), '7.21.2', '>=');
+        // The first libcurl that takes more than one address for a host.
+        return version_compare((string) (curl_version()['version'] ?? '0'), '7.59.0', '>=');
     }
 
     /**
@@ -874,19 +946,21 @@ class Media implements Arrayable
     /**
      * The address check a guarded fetch applies to every URL it requests.
      *
+     * @return array<int, string> the addresses that were checked
+     *
      * @throws PrismUrlRefused
      *
      * @internal Final, so no subclass can weaken the guarded fetch.
      */
-    final protected function assertPublicUrl(string $url, HostResolver $resolver): void
+    final protected function assertPublicUrl(#[\SensitiveParameter] string $url, HostResolver $resolver): array
     {
         // Prism's own loopback tests only; useTestSeams() refuses outside
         // unit tests.
         if ((self::$testSeams['allowLoopback'] ?? false) === true && parse_url($url, PHP_URL_HOST) === '127.0.0.1') {
-            return;
+            return ['127.0.0.1'];
         }
 
-        PublicUrl::assert($url, $resolver);
+        return PublicUrl::assert($url, $resolver);
     }
 
     /**

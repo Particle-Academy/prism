@@ -8,6 +8,7 @@ use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StreamEndEvent;
+use Prism\Prism\Streaming\Events\StreamEvent;
 use Prism\Prism\Streaming\Events\TextDeltaEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\Events\ToolResultEvent;
@@ -196,3 +197,22 @@ it('ends a reply without streaming and without a call as it says', function (boo
 
     expect([$sent['ran'], $sent['text'], count($sent['sent']), $seen])->toBe([[], 'WHOLE', $requests, [...$before, 'Stop']]);
 })->with('azure ways to a whole reply')->with(['null' => [null], 'an empty list' => [[]]]);
+
+it('ends in an error when the reply without streaming cannot be read', function (string $body): void {
+    config()->set('prism.providers.azure.api_key', 'k');
+    config()->set('prism.providers.azure.url', 'https://azure.test');
+    config()->set('prism.providers.azure.deployment_name', 'd');
+    Http::preventStrayRequests();
+    Http::fake(['*' => Http::sequence()
+        ->push("data: [DONE]\n\n", 200, ['Content-Type' => 'text/event-stream'])
+        ->push("data: [DONE]\n\n", 200, ['Content-Type' => 'text/event-stream'])
+        ->push($body, 200)]);
+
+    $events = iterator_to_array(Prism::text()->using('azure', 'm')->withPrompt('GO')->asStream(), false);
+    $ends = array_values(array_filter($events, fn (StreamEvent $event): bool => $event instanceof StreamEndEvent));
+    $errors = array_values(array_filter($events, fn (StreamEvent $event): bool => $event instanceof ErrorEvent));
+
+    expect(array_column($errors, 'errorType'))->toBe(['empty_fallback_response'])
+        ->and(array_map(fn (StreamEndEvent $event): string => $event->finishReason->name, $ends))->toBe(['Error']);
+    Http::assertSentCount(3);
+})->with(['nothing' => [''], 'no JSON' => ['<html></html>']]);

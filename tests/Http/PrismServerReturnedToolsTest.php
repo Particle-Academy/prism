@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Mockery;
 use Prism\Prism\Enums\FinishReason;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismServerException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\PrismServer;
@@ -852,6 +853,6 @@ it('answers with a server error when a provider sends a call without a finish re
     $response->assertStatus(500);
     expect($response->getContent())->not->toContain('business_case_report')
         ->and(RecordingReturnedTool::$calls)->toBe(0);
-    Exceptions::assertReported(fn (PrismServerException $e): bool => str_contains($e->getMessage(), 'ended as "unknown"'));
+    Exceptions::assertReported(fn (PrismException $e): bool => $e->getMessage() === 'Mistral: the reply holds a function call but gives no finish reason, so none of its calls ran.');
     Http::assertSentCount(1);
 });

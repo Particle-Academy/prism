@@ -30,6 +30,7 @@ use Prism\Prism\Providers\Mistral\Handlers\OCR;
 use Prism\Prism\Providers\Mistral\Handlers\Stream;
 use Prism\Prism\Providers\Mistral\Handlers\Structured;
 use Prism\Prism\Providers\Mistral\Handlers\Text;
+use Prism\Prism\Providers\Mistral\Support\ErrorText;
 use Prism\Prism\Providers\Mistral\ValueObjects\OCRResponse;
 use Prism\Prism\Providers\Provider;
 use Prism\Prism\Streaming\StreamDeadline;
@@ -47,7 +48,7 @@ class Mistral extends Provider
 
     public function __construct(
         #[\SensitiveParameter] public readonly string $apiKey,
-        public readonly string $url,
+        #[\SensitiveParameter] public readonly string $url,
     ) {}
 
     /** @return list<Model> */
@@ -163,7 +164,8 @@ class Mistral extends Provider
     {
         match ($e->response->getStatusCode()) {
             429 => throw PrismRateLimitedException::make(
-                rateLimits: $this->processRateLimits($e->response)
+                rateLimits: $this->processRateLimits($e->response),
+                previous: $e,
             ),
             503, 529 => throw PrismProviderOverloadedException::make(ProviderName::Mistral),
             413 => throw PrismRequestTooLargeException::make(ProviderName::Mistral),
@@ -179,7 +181,7 @@ class Mistral extends Provider
             provider: 'Mistral',
             statusCode: $e->response->getStatusCode(),
             errorType: data_get($data, 'type') ?? data_get($data, 'object'),
-            errorMessage: data_get($data, 'message'),
+            errorMessage: ErrorText::of(data_get($data, 'message')),
             previous: $e
         );
     }
@@ -188,7 +190,7 @@ class Mistral extends Provider
      * @param  array<string, mixed>  $options
      * @param  array<mixed>  $retry
      */
-    protected function client(#[\SensitiveParameter] array $options = [], array $retry = [], ?string $baseUrl = null): PendingRequest
+    protected function client(#[\SensitiveParameter] array $options = [], array $retry = [], #[\SensitiveParameter] ?string $baseUrl = null): PendingRequest
     {
         return $this->baseClient()
             ->when((bool) $this->apiKey, fn ($client) => $client->withToken(ProviderKey::clean($this->apiKey)))

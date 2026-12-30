@@ -27,6 +27,7 @@ use Prism\Prism\Events\Broadcasting\ToolApprovalRequestBroadcast;
 use Prism\Prism\Events\Broadcasting\ToolCallBroadcast;
 use Prism\Prism\Events\Broadcasting\ToolCallDeltaBroadcast;
 use Prism\Prism\Events\Broadcasting\ToolResultBroadcast;
+use Prism\Prism\Streaming\Adapters\Concerns\AnswersFailures;
 use Prism\Prism\Streaming\Events\ArtifactEvent;
 use Prism\Prism\Streaming\Events\CitationEvent;
 use Prism\Prism\Streaming\Events\ErrorEvent;
@@ -46,10 +47,14 @@ use Prism\Prism\Streaming\Events\ToolApprovalRequestEvent;
 use Prism\Prism\Streaming\Events\ToolCallDeltaEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\Events\ToolResultEvent;
+use Prism\Prism\Support\FailureReport;
 use Prism\Prism\Text\PendingRequest;
+use Throwable;
 
 class BroadcastAdapter
 {
+    use AnswersFailures;
+
     /**
      * @param  Channel|Channel[]  $channels
      */
@@ -65,13 +70,42 @@ class BroadcastAdapter
         /** @var Collection<int, StreamEvent> $collectedEvents */
         $collectedEvents = new Collection;
 
-        foreach ($events as $event) {
-            $collectedEvents->push($event);
-            event($this->broadcastEvent($event));
+        try {
+            foreach ($events as $event) {
+                $collectedEvents->push($event);
+                event($this->broadcastEvent($event));
+            }
+        } catch (Throwable $e) {
+            $answer = $this->answerFailure($e, $collectedEvents);
+
+            if ($answer instanceof ErrorEvent) {
+                $this->besideTheFailure(fn () => event($this->broadcastEvent($answer)));
+            }
+
+            if ($callback !== null && $pendingRequest instanceof PendingRequest) {
+                $this->besideTheFailure(fn () => $callback($pendingRequest, $collectedEvents));
+            }
+
+            // Whoever catches it reports it.
+            throw $e;
         }
 
         if ($callback !== null && $pendingRequest instanceof PendingRequest) {
             $callback($pendingRequest, $collectedEvents);
+        }
+    }
+
+    /**
+     * A second failure is reported and does not take the place of the first.
+     *
+     * @param  callable(): mixed  $step
+     */
+    protected function besideTheFailure(callable $step): void
+    {
+        try {
+            $step();
+        } catch (Throwable $second) {
+            FailureReport::send($second);
         }
     }
 

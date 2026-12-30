@@ -14,6 +14,7 @@ use Prism\Prism\ValueObjects\Messages\UserMessage;
 use Prism\Prism\ValueObjects\ToolApprovalRequest;
 use Prism\Prism\ValueObjects\ToolApprovalResponse;
 use Prism\Prism\ValueObjects\ToolCall;
+use Tests\Fixtures\AppToolError\ToldFailure;
 
 // A request is JSON, which cannot hold text that is not UTF-8. A tool result
 // with such text is replaced by a sentence that says so, the request goes out,
@@ -275,5 +276,5 @@ it('replaces only what cannot be written', function (string $result, string $rea
 ]);
 
 it('sends a sentence in place of an error text that is not UTF-8', function (string $format, string $way): void {
-    unwritableExpect(unwritablePlay($format, $way, false, new RuntimeException("caf\xE9")), UNWRITABLE_TEXT, false);
+    unwritableExpect(unwritablePlay($format, $way, false, new ToldFailure("caf\xE9")), UNWRITABLE_TEXT, false);
 })->with([['chat', 'text'], ['responses', 'structured'], ['chat', 'stream']]);

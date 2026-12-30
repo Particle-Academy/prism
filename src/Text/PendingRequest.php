@@ -32,6 +32,7 @@ use Prism\Prism\Support\CacheHints;
 use Prism\Prism\Support\ConnectionErrors;
 use Prism\Prism\Support\ReplayPreflight;
 use Prism\Prism\Support\ToolCallIds;
+use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Telemetry\Telemetry;
 use Prism\Prism\Telemetry\TelemetryContext;
 use Prism\Prism\Tool;
@@ -87,7 +88,7 @@ class PendingRequest
         } catch (RequestException $e) {
             Telemetry::failed($context, $e);
 
-            $this->provider->handleRequestException($request->model(), $e);
+            TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
         } finally {
             Telemetry::end($context);
         }
@@ -125,10 +126,10 @@ class PendingRequest
                 $events->send($sent);
             }
         } catch (RequestException $e) {
-            Telemetry::failed($context, $e);
+            Telemetry::failed($context, TraceArguments::remove($e));
 
             try {
-                $this->provider->handleRequestException($request->model(), $e);
+                TraceArguments::fromThrown(fn (): never => $this->provider->handleRequestException($request->model(), $e));
             } catch (PrismException $mapped) {
                 throw $mapped->withStreamFailureUsage($failureUsage);
             }

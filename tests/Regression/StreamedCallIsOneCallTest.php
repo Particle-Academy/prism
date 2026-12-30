@@ -307,7 +307,7 @@ function oneCallTurn(string $format, string $wire, string $way, bool $stopAtTheC
     $approvals = [];
     foreach (explode("\n", $payload) as $line) {
         $data = str_starts_with($line, 'data: {') ? json_decode(substr($line, 6)) : null;
-        if (($data->type ?? null) === 'error') {
+        if (($data->type ?? null) === 'error' || isset($data->error_type)) {
             $failed = 'reported to the browser';
         }
         $data = ($data->type ?? null) === 'data-tool_approval_request' ? $data->data : $data;
@@ -382,7 +382,7 @@ function oneCallTurn(string $format, string $wire, string $way, bool $stopAtTheC
 function expectOneCall(array $turn, string $tool, ?string $input, bool $asks, string $way): void
 {
     if ($input === null) {
-        expect($turn['failed'])->toBe($way === 'data stream response' ? 'reported to the browser' : 'stream_decode_error')
+        expect($turn['failed'])->toBe(in_array($way, ['event stream response', 'data stream response'], true) ? 'reported to the browser' : 'stream_decode_error')
             ->and($turn['asked'])->toBe([])
             ->and($turn['ran'])->toBe([])
             ->and($turn['stored'])->toBe([])

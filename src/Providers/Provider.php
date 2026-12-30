@@ -194,7 +194,7 @@ abstract class Provider implements ProjectsRequestPayload
     {
         match ($e->response->getStatusCode()) {
             413 => throw PrismRequestTooLargeException::make(class_basename($this)),
-            429 => throw PrismRateLimitedException::make([]),
+            429 => throw PrismRateLimitedException::make([], previous: $e),
             529 => throw PrismProviderOverloadedException::make(class_basename($this)),
             default => throw PrismException::providerRequestError($model, $e),
         };

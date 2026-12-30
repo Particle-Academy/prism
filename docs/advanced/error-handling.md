@@ -22,14 +22,14 @@ The following classes live under `Prism\Prism\Exceptions`. All extend `PrismExce
 | `PrismUnresolvedToolResult` | A tool result answers no tool call made before it in the request (see [diagnostics and codes](#diagnostics-and-codes)); thrown before the request is sent |
 | `PrismDuplicateToolCallId` | Two tool results would be sent under one `call_id` on OpenAI Responses, or under one tool name where the format pairs by name (see [diagnostics and codes](#diagnostics-and-codes)); thrown before the request is sent |
 | `PrismUnknownMessageType` | A conversation with tool calls or tool results is sent to Perplexity, which has no field for them; its `code()` is `unknown_message_type`; thrown before the request is sent |
-| `PrismReservedMessageAttribute` | A key among a user message's additional attributes reads like a field Prism writes, or holds a control character (see [OpenAI](/providers/openai#additional-message-attributes)); its `code()` is `reserved_message_attribute`; thrown before the request is sent |
-| `PrismRateLimitedException` | A provider maps rate/quota exhaustion; exposes `rateLimits` and optional `retryAfter` seconds |
+| `PrismReservedMessageAttribute` | A key among a user message's additional attributes only looks like a field Prism writes, or holds a control character (see [OpenAI](/providers/openai#additional-message-attributes)); its `code()` is `reserved_message_attribute`; thrown before the request is sent |
+| `PrismRateLimitedException` | A provider maps rate/quota exhaustion; exposes `rateLimits` and optional `retryAfter` seconds. When it comes from an HTTP 429 response, `getPrevious()` returns the original `RequestException` (see [rate limits](/advanced/rate-limits)) |
 | `PrismProviderOverloadedException` | A provider maps temporary capacity exhaustion |
 | `PrismRequestTooLargeException` | A provider maps an oversized request |
 | `PrismBatchRequestLimitExceededException` | A local batch exceeds the integration's request count limit |
 | `PrismBatchPayloadSizeExceededException` | A local batch exceeds its configured payload limit |
 | `PrismRunException` | A Perplexity run is incomplete, failed or cancelled, even with HTTP 200 |
-| `PrismRefusalException` | OpenAI Chat Completions supplies a nonempty refusal |
+| `PrismRefusalException` | OpenAI Chat Completions or Azure supplies a nonempty refusal |
 | `PrismServerException` | Server model resolution or message mapping fails, or a reply ended with an error |
 
 A refusal can also be represented by a response's `FinishReason::Refusal`; it does not always throw. Inspect [finish reasons](/core-concepts/text-generation#why-generation-stopped) before treating returned text as a completed result. Streamed deltas are provisional until the stream completes successfully.

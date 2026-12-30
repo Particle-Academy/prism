@@ -26,6 +26,7 @@ use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Structured\ResponseBuilder;
 use Prism\Prism\Structured\Step;
+use Prism\Prism\Support\LostToolCall;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
@@ -47,7 +48,7 @@ class Structured
     public function __construct(
         protected PendingRequest $client,
         /** The provider's base URL: the endpoint a cached resource is created on and scoped to. */
-        protected string $baseUrl = '',
+        #[\SensitiveParameter] protected string $baseUrl = '',
     ) {
         $this->responseBuilder = new ResponseBuilder;
     }
@@ -70,10 +71,9 @@ class Structured
 
         $request->addMessage($responseMessage);
 
-        $finishReason = FinishReasonMap::map(
-            data_get($data, 'candidates.0.finishReason'),
-            $isToolCall
-        );
+        $finishReason = FinishReasonMap::fromResponse($data, $isToolCall);
+
+        LostToolCall::refuse('Gemini', data_get($data, 'candidates.0.finishReason'), $finishReason, $isToolCall);
 
         return match ($finishReason) {
             FinishReason::ToolCalls => $this->handleToolCalls($data, $request, $toolCalls),
@@ -165,7 +165,9 @@ class Structured
             ])
         );
 
-        return $response->json();
+        $data = $response->json();
+
+        return is_array($data) ? $data : [];
     }
 
     /**

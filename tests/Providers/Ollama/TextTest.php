@@ -386,7 +386,6 @@ describe('Tool execution gating', function (): void {
     })->with([
         'stop runs the tools' => ['stop', 1, 2],
         'length does not' => ['length', 0, 1],
-        'a missing done reason does not' => [null, 0, 1],
     ]);
 });
 

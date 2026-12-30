@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\ValueObjects\Media;
 
+use Illuminate\Http\Client\Request;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismUrlRefused;
+use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Support\HostResolver;
 use Prism\Prism\ValueObjects\Media\Image;
 
@@ -527,4 +530,152 @@ it('refuses a redirect to a HOSTNAME that resolves to an internal address', func
     'the metadata endpoint' => ['169.254.169.254'],
     'IPv6 loopback' => ['::1'],
     'IPv4-mapped loopback' => ['::ffff:127.0.0.1'],
+]);
+
+/*
+|--------------------------------------------------------------------------
+| The request goes to the address that was checked
+|--------------------------------------------------------------------------
+*/
+
+it('connects to the checked address and not to what the name resolves to', function (string $host): void {
+    // The name resolves to the second server. The suite's proxy would look it up itself.
+    Http::globalOptions(['proxy' => '']);
+    $server = proc_open([PHP_BINARY, __DIR__.'/../../Fixtures/two-address-server.php'], [1 => ['pipe', 'w']], $pipes);
+
+    try {
+        $port = trim((string) fgets($pipes[1]));
+        $response = (new class extends Image
+        {
+            public function request(string $url): Response
+            {
+                return $this->guardedRequest($url, ['127.0.0.2'], StreamDeadline::now(), 1024);
+            }
+        })->request("http://{$host}:{$port}/a.png");
+
+        expect($response->body())->toBe('127.0.0.2');
+    } finally {
+        proc_terminate($server);
+        proc_close($server);
+    }
+})->with(['localhost', 'LocalHost', 'localhost.']);
+
+it('gives curl the checked addresses of every host it requests', function (): void {
+    resolvesTo([
+        'public.test' => ['93.184.216.34', '2606:4700:4700::1111'],
+        'other.test' => ['93.184.216.35'],
+    ]);
+    $sent = [];
+    Http::fake(function (Request $request, array $options) use (&$sent) {
+        $sent[$request->url()] = $options['curl'][CURLOPT_RESOLVE] ?? null;
+
+        return match ($request->url()) {
+            'https://public.test/a.png' => Http::response('', 302, ['Location' => 'http://other.test/b.png']),
+            'http://other.test/b.png' => Http::response('', 302, ['Location' => 'http://other.test:8080/c.png']),
+            'http://other.test:8080/c.png' => Http::response('', 302, ['Location' => 'http://93.184.216.36/d.png']),
+            default => Http::response(file_get_contents(__DIR__.'/../../Fixtures/diamond.png')),
+        };
+    });
+
+    Image::fromUrl('https://public.test/a.png')->fetchPublicUrlContent();
+
+    expect($sent)->toBe([
+        'https://public.test/a.png' => [
+            'public.test:443:93.184.216.34,[2606:4700:4700::1111]',
+            'public.test.:443:93.184.216.34,[2606:4700:4700::1111]',
+        ],
+        'http://other.test/b.png' => ['other.test:80:93.184.216.35', 'other.test.:80:93.184.216.35'],
+        'http://other.test:8080/c.png' => ['other.test:8080:93.184.216.35', 'other.test.:8080:93.184.216.35'],
+        'http://93.184.216.36/d.png' => [],
+    ]);
+});
+
+it('gives curl its own list of addresses and nothing of a list of the application', function (string $url, array $list): void {
+    resolvesTo(['public.test' => ['93.184.216.34']]);
+    Http::globalOptions(['curl' => [
+        CURLOPT_RESOLVE => ['a.test:443:10.0.0.1', 'b.test:443:10.0.0.2', 'c.test:443:10.0.0.3', 'public.test:443:10.0.0.4'],
+        CURLOPT_TCP_NODELAY => 1,
+    ]]);
+    $curl = null;
+    Http::fake(function (Request $request, array $options) use (&$curl) {
+        $curl = $options['curl'];
+
+        return Http::response(file_get_contents(__DIR__.'/../../Fixtures/diamond.png'));
+    });
+
+    Image::fromUrl($url)->fetchPublicUrlContent();
+
+    expect($curl[CURLOPT_RESOLVE])->toBe($list)
+        // The other curl options stay.
+        ->and($curl[CURLOPT_TCP_NODELAY])->toBe(1)
+        ->and($curl[CURLOPT_LOW_SPEED_LIMIT])->toBe(1);
+})->with([
+    'a name' => ['https://public.test/a.png', ['public.test:443:93.184.216.34', 'public.test.:443:93.184.216.34']],
+    'an address' => ['https://93.184.216.34/a.png', []],
+]);
+
+it('refuses a host without an address of the ip version the application asks for', function (array $options, ?string $code): void {
+    resolvesTo(['public.test' => ['93.184.216.34']]);
+    Http::globalOptions($options);
+    Http::fake(['*' => Http::response(file_get_contents(__DIR__.'/../../Fixtures/diamond.png'))]);
+
+    $refused = null;
+    try {
+        Image::fromUrl('https://public.test/a.png')->fetchPublicUrlContent();
+    } catch (PrismUrlRefused $refusal) {
+        $refused = $refusal->code();
+    }
+
+    expect($refused)->toBe($code);
+    Http::assertSentCount($code === null ? 1 : 0);
+})->with([
+    'v4' => [['force_ip_resolve' => 'v4'], null],
+    'v6' => [['force_ip_resolve' => 'v6'], 'host_did_not_resolve'],
+    'v4 as a curl option' => [['curl' => [CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4]], null],
+    'v6 as a curl option' => [['curl' => [CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V6]], 'host_did_not_resolve'],
+    'v4, and v6 as a curl option' => [['force_ip_resolve' => 'v4', 'curl' => [CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V6]], 'host_did_not_resolve'],
+    'v6, and any as a curl option' => [['force_ip_resolve' => 'v6', 'curl' => [CURLOPT_IPRESOLVE => CURL_IPRESOLVE_WHATEVER]], null],
+]);
+
+it('follows a relative redirect to the url it stands for', function (string $from, string $location, string $target): void {
+    resolvesTo(['public.test' => ['93.184.216.34'], 'cdn.test' => ['93.184.216.35']]);
+    $sent = [];
+    Http::fake(function (Request $request) use (&$sent, $from, $location) {
+        $sent[] = $request->url();
+
+        return $request->url() === $from
+            ? Http::response('', 302, ['Location' => $location])
+            : Http::response(file_get_contents(__DIR__.'/../../Fixtures/diamond.png'));
+    });
+
+    Image::fromUrl($from)->fetchPublicUrlContent();
+
+    expect($sent)->toBe([$from, $target]);
+})->with([
+    'from the root' => ['https://public.test/a/b/c.png', '/img/d.png', 'https://public.test/img/d.png'],
+    'another host without a scheme' => ['https://public.test/a/b/c.png', '//cdn.test/d.png', 'https://cdn.test/d.png'],
+    'only a query' => ['https://public.test/a/b/c.png', '?size=2', 'https://public.test/a/b/c.png?size=2'],
+    'a url inside the query' => ['https://public.test/c.png', '/get?from=https://other.test/x', 'https://public.test/get?from=https://other.test/x'],
+    'beside the file (the control)' => ['https://public.test/a/b/c.png', 'd.png', 'https://public.test/a/b/d.png'],
+]);
+
+it('refuses a relative redirect to a host that is not public, or to no url at all', function (string $location): void {
+    resolvesTo(['public.test' => ['93.184.216.34'], 'inside.test' => ['10.0.0.5']]);
+    Http::fake([
+        'public.test/*' => Http::response('', 302, ['Location' => $location]),
+        '*' => Http::response('SECRET'),
+    ]);
+
+    $refused = null;
+    try {
+        Image::fromUrl('https://public.test/a/b/c.png')->fetchPublicUrlContent();
+    } catch (PrismUrlRefused $refusal) {
+        $refused = $refusal->code();
+    }
+
+    expect($refused)->toBe('redirect_refused');
+    Http::assertSentCount(1);
+})->with([
+    'a private host without a scheme' => ['//inside.test/d.png'],
+    'not a url' => ['http://:80'],
 ]);

@@ -289,7 +289,7 @@ class CachedContentScope
      * @param  string  $content  the model, ttl and mapped prefix, already serialised
      * @param  array{header: string, identity: string}|null  $minted  the authorization value the provider minted, and the stable identity of the credential it minted it from
      */
-    public static function key(string $provider, PendingRequest $client, string $baseUrl, string $content, #[\SensitiveParameter] ?array $minted = null): ?string
+    public static function key(string $provider, PendingRequest $client, #[\SensitiveParameter] string $baseUrl, string $content, #[\SensitiveParameter] ?array $minted = null): ?string
     {
         // An unknown endpoint cannot scope a handle.
         if (trim($baseUrl) === '') {
@@ -499,7 +499,7 @@ class CachedContentScope
         return is_array($config) ? ($config['proxy'] ?? null) : null;
     }
 
-    protected static function sendsTo(PendingRequest $client, string $baseUrl): bool
+    protected static function sendsTo(PendingRequest $client, #[\SensitiveParameter] string $baseUrl): bool
     {
         try {
             $clientBase = (new ReflectionProperty(PendingRequest::class, 'baseUrl'))->getValue($client);

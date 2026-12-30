@@ -82,7 +82,7 @@ class OpenAI extends Provider implements DescribesProjectedPayload
 
     public function __construct(
         #[\SensitiveParameter] public readonly string $apiKey,
-        public readonly string $url,
+        #[\SensitiveParameter] public readonly string $url,
         public readonly ?string $organization,
         public readonly ?string $project,
         public readonly string $apiFormat = 'responses',
@@ -308,7 +308,8 @@ class OpenAI extends Provider implements DescribesProjectedPayload
         match ($e->response->getStatusCode()) {
             429 => throw PrismRateLimitedException::make(
                 rateLimits: $this->processRateLimits($e->response),
-                retryAfter: (int) $e->response->header('retry-after')
+                retryAfter: (int) $e->response->header('retry-after'),
+                previous: $e,
             ),
             // 503 alongside 529, because OpenAI now returns it. The provider
             // added "503 Service Unavailable" to its inference endpoints on
@@ -345,7 +346,7 @@ class OpenAI extends Provider implements DescribesProjectedPayload
      * @param  array<string, mixed>  $options
      * @param  array<mixed>  $retry
      */
-    protected function client(#[\SensitiveParameter] array $options = [], array $retry = [], ?string $baseUrl = null): PendingRequest
+    protected function client(#[\SensitiveParameter] array $options = [], array $retry = [], #[\SensitiveParameter] ?string $baseUrl = null): PendingRequest
     {
         return $this->baseClient()
             ->withHeaders(array_filter([

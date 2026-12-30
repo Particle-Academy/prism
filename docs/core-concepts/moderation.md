@@ -108,8 +108,9 @@ $response = Prism::moderation()
 > [!IMPORTANT]
 > **Text as Image Context**: When mixing text and images in a single request, text inputs are treated as context/descriptions for the images, not as separate moderation inputs. This means:
 > - Multiple text inputs alone will return multiple results (one per text input)
-> - Multiple images alone will return multiple results (one per image)
-> - Text + Image combinations will return one result per image, with text serving as context for the image
+> - With an image in the request, OpenAI does not document how many results come back. Prism accepts any number from one upwards and does not compare it with the number of your images
+>
+> A result does not say which image it belongs to. If you need an answer for each image, send each image in a request of its own.
 > 
 > If you need separate moderation results for text and images, make separate API calls for each type.
 
@@ -302,6 +303,8 @@ try {
 ```
 
 A reply that does not say whether your content was flagged is an error too, never "not flagged". Prism throws a `PrismException` when the results are missing or empty, when a result has no `flagged` of true or false, or when a request with texts alone does not get one result for each text. If your app checks content before it is shown, treat the exception as "not checked".
+
+`isFlagged()`, `firstFlagged()` and `flagged()` throw the same exception on a response without results, and `ModerationResult::fromArray()` throws it for an array without a `flagged` of true or false. In a test, give a faked response at least one result.
 
 ## Usage Notes
 

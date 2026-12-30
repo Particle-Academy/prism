@@ -9,8 +9,9 @@ class PrismRefusalException extends PrismException
 {
     public function __construct(
         #[\SensitiveParameter] private readonly string $refusal,
+        string $provider = 'OpenAI',
     ) {
-        parent::__construct('OpenAI: response_refused', 200);
+        parent::__construct("{$provider}: response_refused", 200);
         $this->httpStatus = 200;
     }
 

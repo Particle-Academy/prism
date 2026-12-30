@@ -13,10 +13,15 @@
     },
     "authors": [
         {
-            "name": "TJ Miller",
-            "email": "hello@echolabs.dev"
+            "name": "TJ Miller"
         }
     ],
+    "support": {
+        "docs": "https://ai.particle.academy/docs",
+        "issues": "https://github.com/Particle-Academy/prism/issues",
+        "security": "https://github.com/Particle-Academy/prism/security/advisories/new",
+        "source": "https://github.com/Particle-Academy/prism"
+    },
     "require": {
         "php": "^8.2",
         "ext-fileinfo": "*",
@@ -35,7 +40,7 @@
     },
     "suggest": {
         "laravel/mcp": "Required to expose Prism tools through a Laravel MCP server (LaravelMcpTool).",
-        "ext-curl": "Required by Media::fetchPublicUrlContent(), which refuses to fetch without it (libcurl 7.34.0 or later with SSL on Guzzle 8, 7.21.2 or later on Guzzle 7)."
+        "ext-curl": "Required by Media::fetchPublicUrlContent(), which refuses to fetch without it (libcurl 7.59.0 or later, with SSL on Guzzle 8)."
     },
     "config": {
         "allow-plugins": {
@@ -58,7 +63,10 @@
     },
     "conflict": {
         "guzzlehttp/guzzle": "<7.19.1 || >=8.0 <8.8.1",
-        "particle-academy/prism-harness": "<0.26.12"
+        "particle-academy/prism-browser": "<0.5.0",
+        "particle-academy/prism-harness": "<0.26.12",
+        "particle-academy/prism-human-plus": "<0.7.0",
+        "particle-academy/prism-mcp": "<0.4.0"
     },
     "autoload-dev": {
         "psr-4": {
