@@ -11,6 +11,7 @@ use Prism\Prism\Exceptions\PrismCachedContentRefusedException;
 use Prism\Prism\Exceptions\PrismInvalidStreamDeadlineException;
 use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
 use Prism\Prism\Support\CachedContentScope;
+use Prism\Prism\Support\TraceArguments;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use RuntimeException;
@@ -166,6 +167,10 @@ class StreamDeadline
      * Every other failure is retried as the caller's predicate (or Laravel's
      * default) decides.
      *
+     * The caller's callbacks, the predicate and a closure for the wait, get the
+     * failure itself, with no call arguments in Prism's part of its stack trace:
+     * see {@see TraceArguments}. A wait given as a number stays as it is.
+     *
      * @param  array<int, mixed>  $retry
      * @return array<int, mixed>
      */
@@ -173,7 +178,13 @@ class StreamDeadline
     {
         $when = $retry[2] ?? null;
 
-        $retry[1] ??= 0;
+        $sleep = $retry[1] ??= 0;
+
+        if ($sleep instanceof Closure) {
+            // value() calls the closure the way Laravel would call it.
+            $retry[1] = static fn (mixed ...$context): mixed => value($sleep, ...array_map(self::withoutArguments(...), $context));
+        }
+
         $predicate = static function (mixed $exception, mixed ...$context) use ($when): bool {
             if (self::isFinal($exception)) {
                 return false;
@@ -191,7 +202,7 @@ class StreamDeadline
                 }
             }
 
-            return (bool) $when($exception, ...$context);
+            return (bool) $when(self::withoutArguments($exception), ...$context);
         };
         // Without a caller predicate this one runs no caller code, so a
         // cached-content scope may still derive a key for the client.
@@ -445,6 +456,11 @@ class StreamDeadline
         }
 
         return $options;
+    }
+
+    protected static function withoutArguments(mixed $value): mixed
+    {
+        return $value instanceof Throwable ? TraceArguments::remove($value) : $value;
     }
 
     protected static function positive(mixed $value): ?float
