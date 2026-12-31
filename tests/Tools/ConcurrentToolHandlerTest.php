@@ -136,6 +136,23 @@ function arriveUnchanged(mixed ...$sent): bool
     return (new SentValues(new LoadedCode(time() + 60, false)))->arriveUnchanged($sent);
 }
 
+/** Whether the handler counts as the same when the serializer writes this text for it. */
+function isExactAs(Closure $handler, string $sent): bool
+{
+    return (new SentCode)->isExact(new class($handler, $sent) extends ReflectionClosure
+    {
+        public function __construct(Closure $handler, private readonly string $sent)
+        {
+            parent::__construct($handler);
+        }
+
+        public function getCode(): string
+        {
+            return $this->sent;
+        }
+    });
+}
+
 class HandlerTestMagic
 {
     /** @param  list<mixed>  $arguments */
@@ -289,20 +306,8 @@ it('compares the code of a handler with the code that is sent', function (): voi
 
 it('takes only the same code for the code of a handler', function (string $sent, bool $isExact): void {
     $handler = fn (string $city = ''): string => strtoupper($city).PHP_EOL;
-    $as = new class($handler, $sent) extends ReflectionClosure
-    {
-        public function __construct(Closure $handler, private readonly string $sent)
-        {
-            parent::__construct($handler);
-        }
 
-        public function getCode(): string
-        {
-            return $this->sent;
-        }
-    };
-
-    expect((new SentCode)->isExact($as))->toBe($isExact);
+    expect(isExactAs($handler, $sent))->toBe($isExact);
 })->with([
     'the same' => ["fn (string \$city = ''): string => strtoupper(\$city).PHP_EOL", true],
     'full names and other spaces' => ["fn(string \$city='') : string\n=> \\strtoupper(\$city) . \\PHP_EOL /* a */", true],
@@ -317,6 +322,20 @@ it('takes only the same code for the code of a handler', function (string $sent,
     'more behind it' => ["fn (string \$city = ''): string => strtoupper(\$city).PHP_EOL; exit", false],
     'static' => ["static fn (string \$city = ''): string => strtoupper(\$city).PHP_EOL", false],
     'nothing' => ['', false],
+]);
+
+it('takes only the same members for the members of a handler', function (string $written, string $other): void {
+    $handler = static fn (ToolCall $call): array => [$call->name, $call?->arguments(), Provider::OpenAI, LoadedCode::ofThisProcess()];
+    $sent = 'static fn (\Prism\Prism\ValueObjects\ToolCall $call): array => [$call->name, $call?->arguments(), \Prism\Prism\Enums\Provider::OpenAI, \Prism\Prism\Support\LoadedCode::ofThisProcess()]';
+
+    expect(isExactAs($handler, $sent))->toBeTrue()
+        ->and($sent)->toContain($written)
+        ->and(isExactAs($handler, str_replace($written, $other, $sent)))->toBeFalse();
+})->with([
+    'property' => ['->name', '->id'],
+    'method' => ['?->arguments', '?->result'],
+    'constant' => ['::OpenAI', '::Groq'],
+    'static method' => ['::ofThisProcess', '::ofAnother'],
 ]);
 
 it('does so with every driver that may serialize', function (string $kind): void {
@@ -435,9 +454,9 @@ it('does not take a value for known when it cannot tell', function (Closure $mak
     'objects that are sent by their keys' => fn (): QueueableCollection => new HandlerTestEntities,
     'object that serializes itself in the old way' => function (): object {
         $file = tempnam(sys_get_temp_dir(), 'handler');
-        file_put_contents($file, '<?php class Old'.bin2hex(random_bytes(8)).' implements Serializable { public function serialize() { return ""; } public function unserialize($data) {} } return get_declared_classes();');
-        $classes = @require $file;
-        $class = end($classes);
+        $name = 'Old'.bin2hex(random_bytes(8));
+        file_put_contents($file, '<?php class '.$name.' implements Serializable { public function serialize() { return ""; } public function unserialize($data) {} } return '.$name.'::class;');
+        $class = @require $file;
         // The file stays until its time was read.
         register_shutdown_function(fn (): bool => @unlink($file));
 
