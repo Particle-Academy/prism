@@ -28,8 +28,8 @@ class PayloadTools
     /** The request runs. */
     public const RUNS = ['sequential neighbour', 'concurrent neighbour', 'object that holds the tool'];
 
-    /** The called tool cannot be sent, so nothing runs. */
-    public const REFUSED = ['failure callback', 'error handling callback', 'approval condition', 'callback, and an object that holds the tool'];
+    /** The called tool cannot be sent, so it runs in the process of the request. */
+    public const STAYS = ['failure callback', 'error handling callback', 'approval condition', 'callback, and an object that holds the tool'];
 
     /** @var Tool[] */
     public array $tools = [];

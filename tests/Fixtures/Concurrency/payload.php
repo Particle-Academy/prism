@@ -18,7 +18,7 @@ if (! Concurrency::driver() instanceof ProcessDriver) {
     throw new RuntimeException('Fixture requires real process concurrency.');
 }
 $rows = [];
-foreach ([...PayloadTools::RUNS, ...PayloadTools::REFUSED] as $case) {
+foreach ([...PayloadTools::RUNS, ...PayloadTools::STAYS] as $case) {
     Http::swap(new Factory);
     $ran = getenv('PAYLOAD_TOOLS_RAN');
     file_put_contents($ran, '');

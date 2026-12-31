@@ -71,7 +71,7 @@ function onlyToolOf(string $payload): string
     return $carried[0];
 }
 
-it('sends the called tool to a real child process, or refuses before a handler runs', function (string $mode): void {
+it('sends the called tool to a real child process, or runs it here when it cannot be sent', function (string $mode): void {
     $root = realpath(__DIR__.'/../..');
     $directory = $root.'/build/concurrent-tool-payload/'.bin2hex(random_bytes(12));
     foreach (['bootstrap/cache', 'storage/logs', 'storage/framework/views'] as $child) {
@@ -88,16 +88,14 @@ it('sends the called tool to a real child process, or refuses before a handler r
         $report = json_decode($process->getOutput(), true, flags: JSON_THROW_ON_ERROR);
         [$called, $other] = PayloadTools::names($mode);
 
-        expect(array_keys($report['rows']))->toBe([...PayloadTools::RUNS, ...PayloadTools::REFUSED]);
+        expect(array_keys($report['rows']))->toBe([...PayloadTools::RUNS, ...PayloadTools::STAYS]);
 
-        // The structured answers call the other tool first, in a step of its own.
-        foreach (PayloadTools::REFUSED as $case) {
+        foreach (PayloadTools::STAYS as $case) {
             $row = $report['rows'][$case];
-            expect($row['error'])->not->toBeNull($case)
-                ->and($row['error'])->toBe($row['unsent'], $case)
-                ->and($row['results'])->toBe([], $case)
-                ->and($row['ran'])->toBe($mode === 'structured' ? [PayloadTools::OTHER] : [], $case)
-                ->and($row['requests'])->toBe($mode === 'structured' ? 2 : 1, $case);
+            expect($row['unsent'])->not->toBeNull($case)
+                ->and($row['error'])->toBeNull($case)
+                ->and($row['ran'])->toEqualCanonicalizing([PayloadTools::CALLED, PayloadTools::OTHER], $case)
+                ->and(json_decode((string) $row['results'][$called], true, flags: JSON_THROW_ON_ERROR)['pid'])->toBe($report['pid'], $case);
         }
 
         foreach (PayloadTools::RUNS as $case) {
@@ -162,17 +160,10 @@ it('leaves the tools of the app as they are over two steps', function (): void {
     $sees = fn (): array => (fn (): array => [$this->fn, $this->requiresApproval, $this->failedHandler])->call($tool);
     $caller = new PayloadTestCaller;
 
-    serializingProcessDriver();
+    $driver = serializingProcessDriver();
     foreach (['first', 'second'] as $step) {
-        $refused = null;
-        try {
-            $caller->callTools([$tool], [new ToolCall($step, 'probe', [])]);
-        } catch (Throwable $error) {
-            $refused = $error;
-        }
-
-        expect($refused)->toBeInstanceOf(Throwable::class)
-            ->and($ran)->toBe(0)
+        expect($caller->callTools([$tool], [new ToolCall($step, 'probe', [])])[0]->result)->toBe('told: no')
+            ->and($driver->payloads)->toBe([])
             ->and($sees())->toBe([$handler, $condition, $callback]);
     }
 
@@ -181,7 +172,7 @@ it('leaves the tools of the app as they are over two steps', function (): void {
         expect($caller->callTools([$tool], [new ToolCall($step, 'probe', [])])[0]->result)->toBe('told: no')
             ->and($sees())->toBe([$handler, $condition, $callback]);
     }
-    expect($ran)->toBe(2);
+    expect($ran)->toBe(4);
 });
 
 it('gives the same answers for a name without a tool and a name used twice', function (string $driver): void {
