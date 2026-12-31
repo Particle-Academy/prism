@@ -8,6 +8,7 @@ use Exception;
 use Illuminate\Support\Arr;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\ValueObjects\Media\Audio;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
@@ -17,19 +18,29 @@ use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
+use Prism\Prism\ValueObjects\ToolCall;
+use Prism\Prism\ValueObjects\ToolResult;
 
 class MessageMap
 {
     /** @var array<string, mixed> */
     protected array $contents = [];
 
+    /** @var array<int, ToolCall>|null the calls of the newest step without a mapped result, null before the first step */
+    protected ?array $openCalls = null;
+
+    protected bool $stepSendsIds = false;
+
     /**
      * @param  array<int, Message>  $messages
      * @param  SystemMessage[]  $systemPrompts
+     * @param  bool  $sendsCallIds  whether the endpoint takes the id of a function call. The Gemini API
+     *                              pairs a result by it, Vertex refuses a request that holds one.
      */
     public function __construct(
         protected array $messages,
-        protected array $systemPrompts = []
+        protected array $systemPrompts = [],
+        protected bool $sendsCallIds = false,
     ) {}
 
     /**
@@ -82,10 +93,13 @@ class MessageMap
             return;
         }
 
+        $results = array_values($message->toolResults);
+        $ids = $this->idsForResults($results);
         $parts = [];
-        foreach ($message->toolResults as $toolResult) {
+        foreach ($results as $index => $toolResult) {
             $parts[] = [
                 'functionResponse' => [
+                    ...isset($ids[$index]) ? ['id' => $ids[$index]] : [],
                     'name' => $toolResult->toolName,
                     'response' => [
                         'name' => $toolResult->toolName,
@@ -132,9 +146,15 @@ class MessageMap
             $parts[] = ['text' => $message->content];
         }
 
+        if ($message->toolCalls !== []) {
+            $this->openCalls = array_values($message->toolCalls);
+            $this->stepSendsIds = $this->canSendIds(array_map(fn (ToolCall $call): array => [$call->id, $call->name], $this->openCalls));
+        }
+
         foreach ($message->toolCalls as $toolCall) {
             $parts[] = Arr::whereNotNull([
                 'functionCall' => [
+                    ...$this->stepSendsIds ? ['id' => $toolCall->id] : [],
                     'name' => $toolCall->name,
                     ...$toolCall->hasArguments() ? [
                         'args' => $toolCall->argumentsAsObject(),
@@ -148,6 +168,69 @@ class MessageMap
             'role' => 'model',
             'parts' => $parts,
         ];
+    }
+
+    /**
+     * Whether a step goes out with its ids: every call has one of its own that
+     * a provider or the application gave. Otherwise none is sent, and the
+     * results pair by name and order.
+     *
+     * An id Prism made is not sent, since the model never gave it. Neither is
+     * the name of the tool, which older conversations hold as the id.
+     *
+     * @param  list<array{string, string}>  $calls  the id and the name of each
+     */
+    protected function canSendIds(array $calls): bool
+    {
+        if (! $this->sendsCallIds) {
+            return false;
+        }
+
+        foreach ($calls as [$id, $name]) {
+            if ($id === $name || ToolCallIds::isEmpty($id) || ToolCallIds::isMintedForNamePairing($id)) {
+                return false;
+            }
+        }
+
+        return count(array_unique(array_column($calls, 0), SORT_STRING)) === count($calls);
+    }
+
+    /**
+     * The id of the call each result answers: the call it names, else the next
+     * open call of its tool. Where the calls are not among the messages, as
+     * behind a cached prefix, it is the id the result holds.
+     *
+     * @param  list<ToolResult>  $results
+     * @return array<int, string>
+     */
+    protected function idsForResults(array $results): array
+    {
+        if ($this->openCalls === null) {
+            return $this->canSendIds(array_map(fn (ToolResult $result): array => [$result->toolCallId, $result->toolName], $results))
+                ? array_map(fn (ToolResult $result): string => $result->toolCallId, $results)
+                : [];
+        }
+
+        if (! $this->stepSendsIds) {
+            return [];
+        }
+
+        $ids = [];
+
+        foreach ([true, false] as $byId) {
+            foreach ($results as $index => $result) {
+                foreach (isset($ids[$index]) ? [] : $this->openCalls as $place => $call) {
+                    if ($call->name === $result->toolName && (! $byId || $call->id === $result->toolCallId)) {
+                        $ids[$index] = $call->id;
+                        unset($this->openCalls[$place]);
+
+                        break;
+                    }
+                }
+            }
+        }
+
+        return $ids;
     }
 
     /**

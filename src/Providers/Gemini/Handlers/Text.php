@@ -130,7 +130,7 @@ class Text
         $response = $this->client->post(
             "{$request->model()}:generateContent",
             Arr::whereNotNull([
-                ...(new MessageMap($messages, $request->systemPrompts()))(),
+                ...(new MessageMap($messages, $request->systemPrompts(), sendsCallIds: true))(),
                 'cachedContent' => $cachedContentName,
                 'generationConfig' => $generationConfig !== [] ? $generationConfig : null,
                 'tools' => $tools !== [] ? $tools : null,

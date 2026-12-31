@@ -647,7 +647,7 @@ class Stream
             ->post(
                 "{$request->model()}:streamGenerateContent?alt=sse",
                 Arr::whereNotNull([
-                    ...(new MessageMap($messages, $request->systemPrompts()))(),
+                    ...(new MessageMap($messages, $request->systemPrompts(), sendsCallIds: true))(),
                     'cachedContent' => $cachedContentName,
                     'generationConfig' => Arr::whereNotNull([
                         'temperature' => $request->temperature(),

@@ -70,7 +70,7 @@ trait CachesStablePrefix
         // Scoped by the credential and endpoint the request goes out on, not
         // only by content: a handle belongs to whoever created it, and the
         // application cache is shared by every credential the app uses.
-        $content = $model.'|'.$ttl.'|'.json_encode((new MessageMap($prefix, []))(), JSON_THROW_ON_ERROR);
+        $content = $model.'|'.$ttl.'|'.json_encode((new MessageMap($prefix, [], sendsCallIds: true))(), JSON_THROW_ON_ERROR);
         // The handler's own base URL, never the configured fallback: a
         // handler built without one derives nothing rather than guess.
         $scope = fn (): ?string => CachedContentScope::key('gemini', $this->client, $this->cacheBaseUrl(), $content);
@@ -191,7 +191,7 @@ trait CachesStablePrefix
         /** @var Response $response */
         $response = $this->client->post($this->cachedContentsUrl(), Arr::whereNotNull([
             'model' => str_starts_with($model, 'models/') ? $model : 'models/'.$model,
-            ...(new MessageMap($prefix, []))(),
+            ...(new MessageMap($prefix, [], sendsCallIds: true))(),
             'ttl' => $ttl.'s',
         ]));
 

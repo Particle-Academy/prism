@@ -143,7 +143,7 @@ class Structured
         $response = $this->client->post(
             "{$request->model()}:generateContent",
             Arr::whereNotNull([
-                ...(new MessageMap($messages, $request->systemPrompts()))(),
+                ...(new MessageMap($messages, $request->systemPrompts(), sendsCallIds: true))(),
                 'cachedContent' => $cachedContentName,
                 'generationConfig' => Arr::whereNotNull([
                     'response_mime_type' => 'application/json',

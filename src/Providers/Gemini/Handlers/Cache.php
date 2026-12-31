@@ -42,7 +42,7 @@ class Cache
     {
         $request = Arr::whereNotNull([
             'model' => 'models/'.$this->model,
-            ...(new MessageMap($this->messages, $this->systemPrompts))(),
+            ...(new MessageMap($this->messages, $this->systemPrompts, sendsCallIds: true))(),
             'ttl' => $this->ttl.'s',
         ]);
 
