@@ -8,6 +8,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Arr;
 use Prism\Prism\Concerns\CallsTools;
 use Prism\Prism\Contracts\Message;
+use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Providers\Ollama\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\Ollama\Concerns\MapsUsage;
 use Prism\Prism\Providers\Ollama\Concerns\ValidatesResponse;
@@ -139,13 +140,13 @@ class Text
     /**
      * @param  array<string, mixed>  $data
      * @param  ToolResult[]  $toolResults
-     * @param  ToolCall[]|null  $toolCalls  the calls as the step ran them, so each keeps its id
+     * @param  ToolCall[]|null  $toolCalls  the calls as the step handled them, so each keeps its id; Ollama ends such a reply with `stop`
      */
     protected function addStep(array $data, Request $request, array $toolResults = [], ?array $toolCalls = null): void
     {
         $this->responseBuilder->addStep(new Step(
             text: data_get($data, 'message.content') ?? '',
-            finishReason: $this->mapFinishReason($data),
+            finishReason: $toolCalls === null ? $this->mapFinishReason($data) : FinishReason::ToolCalls,
             toolCalls: $toolCalls ?? $this->mapToolCalls(data_get($data, 'message.tool_calls', []) ?? [], $request->messages()),
             toolResults: $toolResults,
             providerToolCalls: [],
