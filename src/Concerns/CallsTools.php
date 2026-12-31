@@ -34,7 +34,7 @@ use Prism\Prism\Support\EmptyApprovalId;
 use Prism\Prism\Support\ReplayPreflight;
 use Prism\Prism\Support\ReplyAfterApproval;
 use Prism\Prism\Support\ResultsOfCalls;
-use Prism\Prism\Support\SentClosures;
+use Prism\Prism\Support\SentValues;
 use Prism\Prism\Support\ShownStep;
 use Prism\Prism\Support\StoredArguments;
 use Prism\Prism\Support\StoredEntries;
@@ -1454,7 +1454,7 @@ trait CallsTools
         $driver = $groupedToolCalls['concurrent'] === [] ? null : Concurrency::driver();
         $transportsNativeFailures = $driver instanceof ProcessDriver;
         // These two of Laravel call the closure they are given. Any other driver may serialize it.
-        $sentClosures = $driver === null || in_array($driver::class, [SyncDriver::class, ForkDriver::class], true) ? null : new SentClosures;
+        $sentValues = $driver === null || in_array($driver::class, [SyncDriver::class, ForkDriver::class], true) ? null : new SentValues;
         foreach ($groupedToolCalls['concurrent'] as $index => $toolCall) {
             try {
                 $calledTools = [$this->resolveTool($toolCall->name, $tools)];
@@ -1463,8 +1463,8 @@ trait CallsTools
                 $calledTools = array_values(array_filter($tools, fn (Tool $tool): bool => $tool->name() === $toolCall->name));
             }
 
-            if ($sentClosures?->identifiable($calledTools) === false) {
-                // Runs in this process, in the order of the sequential calls.
+            if ($sentValues?->arriveUnchanged([$calledTools, $toolCall]) === false) {
+                // Another process might not run the same code, so this one does, in the order of the sequential calls.
                 $groupedToolCalls['sequential'][$index] = $toolCall;
                 ksort($groupedToolCalls['sequential']);
 

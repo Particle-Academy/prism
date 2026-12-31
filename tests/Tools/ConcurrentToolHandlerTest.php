@@ -2,26 +2,42 @@
 
 declare(strict_types=1);
 
+use Carbon\Carbon;
+use Carbon\CarbonImmutable;
 use Illuminate\Concurrency\ProcessDriver;
 use Illuminate\Concurrency\SyncDriver;
 use Illuminate\Contracts\Concurrency\Driver;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Process\Factory;
+use Illuminate\Queue\QueueServiceProvider;
+use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Carbon as LaravelCarbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Defer\DeferredCallback;
 use Illuminate\Support\Facades\Concurrency;
 use Illuminate\Support\Facades\Event;
 use Laravel\SerializableClosure\SerializableClosure;
+use Laravel\SerializableClosure\Serializers\Native;
 use Prism\Prism\Concerns\CallsTools;
+use Prism\Prism\Enums\Provider;
 use Prism\Prism\Enums\TelemetryOperation;
 use Prism\Prism\Events\Telemetry\ToolInvoked;
-use Prism\Prism\Support\SentClosures;
+use Prism\Prism\Support\LoadedCode;
+use Prism\Prism\Support\SentValues;
 use Prism\Prism\Telemetry\Telemetry;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\ToolResult;
 use Symfony\Component\Process\Process;
-use Tests\Fixtures\Concurrency\HandlerLines;
+use Tests\Fixtures\Concurrency\CityService;
+use Tests\Fixtures\Concurrency\FarCityTool;
+use Tests\Fixtures\Concurrency\ForecastTool;
+use Tests\Fixtures\Concurrency\HandlerCases;
+use Tests\Fixtures\Concurrency\Keeper;
 use Tests\Fixtures\Concurrency\PayloadTools;
+use Tests\Fixtures\Concurrency\RandomHandlers;
+use Tests\Fixtures\Concurrency\RebuiltKeeper;
 
 class HandlerTestCaller
 {
@@ -66,22 +82,9 @@ function handlerTestDriver(string $kind): HandlerTestProcessDriver|HandlerTestDr
     return $driver;
 }
 
-function identifiable(mixed $sent): bool
+/** @param  list<string>  $arguments */
+function handlerTestProbe(array $arguments): array
 {
-    return (new SentClosures)->identifiable($sent);
-}
-
-beforeEach(function (): void {
-    $this->ran = tempnam(sys_get_temp_dir(), 'ran');
-    putenv('PAYLOAD_TOOLS_RAN='.$this->ran);
-});
-
-afterEach(function (): void {
-    putenv('PAYLOAD_TOOLS_RAN');
-    unlink($this->ran);
-});
-
-it('runs a tool in this process when its handler cannot be identified by line', function (string $mode): void {
     $root = realpath(__DIR__.'/../..');
     $directory = $root.'/build/concurrent-tool-handler/'.bin2hex(random_bytes(12));
     foreach (['bootstrap/cache', 'storage/logs', 'storage/framework/views'] as $child) {
@@ -92,22 +95,11 @@ it('runs a tool in this process when its handler cannot be identified by line', 
     file_put_contents($directory.'/bootstrap/app.php', '<?php require '.$autoload.'; return Illuminate\\Foundation\\Application::configure(basePath:dirname(__DIR__))->withExceptions()->withProviders([Prism\\Prism\\PrismServiceProvider::class])->create();');
     file_put_contents($directory.'/artisan', '<?php ini_set("display_errors", "stderr"); $app=require __DIR__."/bootstrap/app.php"; exit($app->handleCommand(new Symfony\\Component\\Console\\Input\\ArgvInput));');
     try {
-        $process = new Process([PHP_BINARY, $root.'/tests/Fixtures/Concurrency/handlers.php', $directory, $mode], $directory, ['PAYLOAD_TOOLS_RAN' => $directory.'/ran.txt'], timeout: 120);
+        $process = new Process([PHP_BINARY, $root.'/tests/Fixtures/Concurrency/handlers.php', $directory, ...$arguments], $directory, ['PAYLOAD_TOOLS_RAN' => $directory.'/ran.txt'], timeout: 120);
         $process->run();
-        expect($process->getExitCode())->toBe(0, $process->getOutput().$process->getErrorOutput());
-        $report = json_decode($process->getOutput(), true, flags: JSON_THROW_ON_ERROR);
-        $called = HandlerLines::names($mode)[0];
+        expect($process->getExitCode())->toBe(0, implode(' ', $arguments).PHP_EOL.$process->getOutput().$process->getErrorOutput());
 
-        expect(array_keys($report['rows']))->toBe([...HandlerLines::HERE, ...HandlerLines::THERE]);
-
-        foreach ($report['rows'] as $case => $row) {
-            expect($row['ran'])->toHaveCount(1, $case)
-                ->and($row['ran'][0])->toStartWith('called ', $case)
-                ->and($row['answers'])->toBe([$called => $row['ran'][0]], $case);
-
-            $here = $row['ran'][0] === 'called '.$report['pid'];
-            expect($here)->toBe(in_array($case, HandlerLines::HERE, true), $case);
-        }
+        return json_decode($process->getOutput(), true, flags: JSON_THROW_ON_ERROR);
     } finally {
         $target = str_replace('\\', '/', realpath($directory));
         $parent = str_replace('\\', '/', realpath($root.'/build/concurrent-tool-handler')).'/';
@@ -116,20 +108,129 @@ it('runs a tool in this process when its handler cannot be identified by line', 
         }
         (new Filesystem)->deleteDirectory($target);
     }
+}
+
+/** @return Closure[] made outside of a test, as a test is a class without a file */
+function closuresOnTheirOwnLines(): array
+{
+    $alone = fn (): string => 'a';
+    $several = function (): string {
+        static $times = 0;
+
+        return 'a'.$times;
+    };
+    $capturesAlone = fn (): string => $alone();
+
+    return [$alone, $several, $capturesAlone];
+}
+
+/** With files that have not changed since they were loaded. */
+function arriveUnchanged(mixed ...$sent): bool
+{
+    return (new SentValues(new LoadedCode(time() + 60, false)))->arriveUnchanged($sent);
+}
+
+class HandlerTestMagic
+{
+    /** @param  list<mixed>  $arguments */
+    public function __call(string $name, array $arguments): string
+    {
+        return 'of the object';
+    }
+
+    /** @param  list<mixed>  $arguments */
+    public static function __callStatic(string $name, array $arguments): string
+    {
+        return 'of the class';
+    }
+
+    public function handler(): Closure
+    {
+        return fn (): string => self::anything();
+    }
+}
+
+class HandlerTestModel extends Model {}
+
+class HandlerTestJob
+{
+    use SerializesModels;
+}
+
+beforeEach(function (): void {
+    $this->ran = tempnam(sys_get_temp_dir(), 'ran');
+    putenv('PAYLOAD_TOOLS_RAN='.$this->ran);
+});
+
+afterEach(function (): void {
+    putenv('PAYLOAD_TOOLS_RAN');
+    array_map(unlink(...), glob($this->ran.'*'));
+});
+
+it('runs a tool in this process unless its handler is known to arrive as it is', function (string $mode): void {
+    $report = handlerTestProbe([$mode]);
+    [$called, $other] = HandlerCases::names($mode);
+
+    expect(array_keys($report['rows']))->toBe([...HandlerCases::here(), ...HandlerCases::THERE]);
+
+    foreach ($report['rows'] as $case => $row) {
+        expect($row['answers'])->toHaveKeys([$called, $other], $case)
+            ->and($row['answers'][$called])->toStartWith('called ', $case)
+            ->and($row['answers'][$other])->toStartWith('other ', $case)
+            ->and($row['ran'])->toEqualCanonicalizing(array_values($row['answers']), $case);
+
+        $here = $row['answers'][$called] === 'called '.$report['pid'];
+        expect($here)->toBe(in_array($case, HandlerCases::here(), true), $case);
+    }
 })->with(PayloadTools::MODES);
 
+it('runs the same handlers as the sync driver, however they are written', function (): void {
+    $here = 0;
+
+    for ($round = 0; $round < 150; $round++) {
+        $driver = handlerTestDriver('serializes on its own');
+        $random = new RandomHandlers($seed = random_int(0, 2 ** 31));
+        $handlers = $random->load($this->ran.$round.'.php', 8);
+        $began = $_SERVER['REQUEST_TIME'];
+        // The file was written after this process began, and did not change since it was loaded.
+        $_SERVER['REQUEST_TIME'] = time() + 60;
+
+        try {
+            $sync = $random->run('sync', $handlers);
+            $sent = $random->run('of-the-app', $handlers);
+        } finally {
+            $_SERVER['REQUEST_TIME'] = $began;
+        }
+
+        expect($sent)->toBe($sync, "Seed {$seed}")
+            ->and($sync['ran'])->toHaveCount(8);
+        $here += 8 - $driver->tasks;
+    }
+
+    // Both ways were taken often.
+    expect($here)->toBeGreaterThan(200)->toBeLessThan(1000);
+});
+
+it('runs the same handlers as the sync driver in real processes', function (): void {
+    $report = handlerTestProbe(['random', (string) $seed = random_int(0, 2 ** 31)]);
+
+    expect($report['process']['answers'])->toBe($report['sync']['answers'], "Seed {$seed}")
+        ->and($report['process']['ran'])->toBe($report['sync']['ran'], "Seed {$seed}")
+        ->and($report['sync']['here'])->toBe(8);
+})->repeat(2);
+
 it('does so with every driver that may serialize', function (string $kind): void {
-    foreach ([...HandlerLines::HERE, ...HandlerLines::THERE] as $case) {
+    foreach ([...HandlerCases::here(), ...HandlerCases::THERE] as $case) {
         $driver = handlerTestDriver($kind);
         Concurrency::forgetInstance('of-the-app');
         file_put_contents($this->ran, '');
 
-        $results = (new HandlerTestCaller)->callTools(HandlerLines::tools('text', $case), [new ToolCall('one', 'weather', ['city' => 'Detroit'])]);
+        $results = (new HandlerTestCaller)->callTools(HandlerCases::tools('text', $case), [new ToolCall('one', 'weather', ['city' => 'Detroit'])]);
 
         expect($results)->toHaveCount(1, $case)
             ->and($results[0]->result)->toStartWith('called ', $case)
             ->and(file($this->ran))->toHaveCount(1, $case)
-            ->and($driver->tasks)->toBe(in_array($case, HandlerLines::HERE, true) ? 0 : 1, $case);
+            ->and($driver->tasks)->toBe(in_array($case, HandlerCases::here(), true) ? 0 : 1, $case);
     }
 })->with(['extends the process driver', 'serializes on its own']);
 
@@ -139,7 +240,7 @@ it('gives every tool to a driver of Laravel that calls the closure itself', func
     Concurrency::shouldReceive('run')->once()->withArgs(fn (array $tasks): bool => count($tasks) === 1)
         ->andReturnUsing(fn (array $tasks): array => array_map(fn (Closure $task): mixed => $task(), $tasks));
 
-    $results = (new HandlerTestCaller)->callTools(HandlerLines::tools('text', 'two handlers on one line'), [new ToolCall('one', 'weather', [])]);
+    $results = (new HandlerTestCaller)->callTools(HandlerCases::tools('text', 'two handlers on one line'), [new ToolCall('one', 'weather', [])]);
 
     expect($results[0]->result)->toStartWith('called ');
 });
@@ -194,41 +295,140 @@ it('treats a tool that runs in this process like a sequential one', function ():
         ->and($asConcurrent[2])->toBe(['sequential 1', 'second 2', 'first 7']);
 });
 
-it('identifies a closure only by lines it has to itself', function (): void {
-    $alone = fn (): string => 'a';
-    $several = function (): string {
-        static $times = 0;
+it('knows that plain values and closures on lines of their own arrive', function (): void {
+    [$alone, $several, $capturesAlone] = closuresOnTheirOwnLines();
 
-        return 'a'.$times;
-    };
-    $holdsAlone = new ArrayObject([$alone]);
-    [$one, $two] = [fn (): string => 'a', fn (): string => 'b'];
-    $capturesAlone = fn (): string => $alone();
-    $capturesOne = fn (): string => $one();
-    $loop = [];
-    $loop[] = &$loop;
-    $evaluated = eval('return fn (): string => "a";');
-
-    expect(identifiable([$alone, $several, $holdsAlone, $capturesAlone, 'text', 1, null, (object) ['a' => $alone]]))->toBeTrue()
-        ->and(identifiable($one))->toBeFalse()
-        ->and(identifiable($two))->toBeFalse()
-        ->and(identifiable($capturesOne))->toBeFalse()
-        ->and(identifiable((object) ['a' => ['b' => $one]]))->toBeFalse()
-        ->and(identifiable(new SerializableClosure($one)))->toBeFalse()
-        ->and(identifiable($evaluated))->toBeFalse()
-        ->and(identifiable(strlen(...)))->toBeFalse()
-        ->and(identifiable($loop))->toBeFalse();
+    expect(arriveUnchanged('text', 1, 2.5, null, true, ['a' => [new stdClass, (object) ['b' => 'c']], 'd' => [$alone]]))->toBeTrue()
+        ->and(arriveUnchanged($alone, $several, $capturesAlone, new Keeper('a'), collect([new Keeper]), (new Tool)->using($alone)))->toBeTrue()
+        ->and(arriveUnchanged(Provider::OpenAI, new DateTime, new DateTimeImmutable, new LaravelCarbon, new Carbon, new CarbonImmutable))->toBeTrue()
+        ->and(arriveUnchanged(array_fill(0, 9_000, 1)))->toBeTrue();
 });
 
-it('does not identify a closure of a file that changed or is gone', function (): void {
-    $file = tempnam(sys_get_temp_dir(), 'src');
-    file_put_contents($file, '<?php return fn (): string => "a";');
-    $closure = require $file;
-    touch($file, 1);
+it('does not take a value for known when it cannot tell', function (Closure $make): void {
+    expect(arriveUnchanged($make()))->toBeFalse()
+        ->and(arriveUnchanged(['a' => new Keeper([$make()])]))->toBeFalse();
+})->with([
+    'closure beside another' => fn (): Closure => [fn (): string => 'a', fn (): string => 'b'][1],
+    'closure in an object' => fn (): Keeper => new Keeper(closuresOnTheirOwnLines()[0]),
+    'closure in a collection' => fn (): Collection => collect(closuresOnTheirOwnLines()),
+    'closure that captures it' => function (): Closure {
+        $two = [fn (): string => 'a', fn (): string => 'b'];
 
-    expect(identifiable($closure))->toBeFalse();
+        return fn (): string => $two[0]();
+    },
+    'closure that is no code of a file' => fn (): Closure => eval('return fn (): string => "a";'),
+    'function with a name' => fn (): Closure => closuresOnTheirOwnLines(...),
+    'function of PHP' => fn (): Closure => strlen(...),
+    'closure bound to an object of an unknown kind' => fn (): Closure => Closure::bind(fn (): mixed => $this, new RebuiltKeeper, null),
+    'closure that may call an object it does not name' => fn (): Closure => (new HandlerTestMagic)->handler(),
+    'wrapped closure' => fn (): SerializableClosure => new SerializableClosure(closuresOnTheirOwnLines()[0]),
+    'tool with a function of PHP' => fn (): Tool => (new Tool)->using('strlen'),
+    'tool with a method that is not there' => fn (): Tool => tap(new Tool, fn (Tool $tool): mixed => (fn (): array => $this->fn = ['No', 'method'])->call($tool)),
+    'tool with a callback' => fn (): Tool => (new Tool)->using(closuresOnTheirOwnLines()[0])->failed(closuresOnTheirOwnLines()[1]),
+    'model' => fn (): Model => new HandlerTestModel,
+    'object that serializes models' => fn (): HandlerTestJob => new HandlerTestJob,
+    'date with something of its own' => fn (): Carbon => (new Carbon)->settings(['macros' => ['name' => fn (): string => 'a']]),
+    'object of PHP' => fn (): ArrayObject => new ArrayObject,
+    'object of PHP that says nothing about it' => fn (): SplFileInfo => new SplFileInfo('a'),
+    'exception' => fn (): Exception => new Exception,
+    'object of a class without a name' => fn (): object => new class {},
+    'resource' => fn (): mixed => STDERR,
+    'many values' => fn (): array => array_fill(0, 10_001, 1),
+    'value in itself' => function (): array {
+        $loop = [];
+        $loop[] = &$loop;
 
-    unlink($file);
+        return $loop;
+    },
+]);
 
-    expect(identifiable($closure))->toBeFalse();
+it('does not know what arrives when captured values are changed on the way', function (): void {
+    $before = Native::$transformUseVariables;
+
+    try {
+        SerializableClosure::transformUseVariablesUsing(fn (array $values): array => $values);
+        expect(arriveUnchanged(1))->toBeFalse();
+        (new QueueServiceProvider(app()))->register();
+        expect(arriveUnchanged(1))->toBeTrue();
+    } finally {
+        Native::$transformUseVariables = $before;
+    }
+});
+
+it('looks at the file of every class and handler', function (string $changed, Closure $make): void {
+    $code = fn (string $changed): LoadedCode => new class($changed) extends LoadedCode
+    {
+        public function __construct(private readonly string $changed) {}
+
+        public function isUnchanged(string $file): bool
+        {
+            return basename($file) !== $this->changed;
+        }
+    };
+
+    expect((new SentValues($code('')))->arriveUnchanged($make()))->toBeTrue()
+        ->and((new SentValues($code($changed)))->arriveUnchanged($make()))->toBeFalse();
+})->with([
+    'the class' => ['Keeper.php', fn (): Keeper => new Keeper],
+    'its parent' => ['Tool.php', fn (): ForecastTool => new ForecastTool(new CityService)],
+    'its trait' => ['HasProviderOptions.php', fn (): Tool => (new Tool)->using(closuresOnTheirOwnLines()[0])],
+    'an enum' => ['Provider.php', fn (): Provider => Provider::OpenAI],
+    'a closure' => ['ConcurrentToolHandlerTest.php', closuresOnTheirOwnLines(...)],
+    'the class of a closure' => ['CityService.php', fn (): Closure => Closure::bind(closuresOnTheirOwnLines()[0], null, CityService::class)],
+    'a handler by its name' => ['FarCityTool.php', fn (): Tool => (new Tool)->using(FarCityTool::class.'::answer')],
+    'the code that is sent' => ['CallsTools.php', fn (): int => 1],
+]);
+
+it('trusts a file that changed before its code was loaded', function (bool $unchanged, ?int $began, array|false|null $cache, ?int $written = null): void {
+    $file = $this->ran;
+    $now = time();
+    file_put_contents($file, '<?php');
+    touch($file, $now + ($written ?? 0));
+    [$since, $restarted, $revalidates] = $cache ?: [0, null, null];
+    $code = new LoadedCode($began === null ? null : $now + $began, is_array($cache)
+        ? ['since' => $now + $since, 'restarted' => $restarted === null ? 0 : $now + $restarted, 'revalidates' => $revalidates]
+        : $cache);
+
+    expect($code->isUnchanged($file))->toBe($unchanged)
+        ->and($code->isUnchanged($file.'.gone'))->toBeFalse()
+        ->and($code->isUnchanged('file://'.$file))->toBeFalse();
+})->with([
+    'without a cache, before the process' => [true, 30, false],
+    'without a cache, after the process began' => [false, -30, false],
+    'without a cache, copied with an older time' => [false, -30, false, -900],
+    'without a cache, in a process of unknown age' => [false, null, false],
+    'with a cache that says nothing' => [false, 30, null],
+    'before the cache' => [true, 60, [30, null, null]],
+    'before the cache, after the process began' => [false, -10, [30, null, null]],
+    'after the cache, which never looks again' => [false, 60, [-30, null, null]],
+    'after the cache, which was emptied since' => [true, 60, [-30, 30, null]],
+    'after the cache, which looks again' => [true, 60, [-30, null, 2]],
+    'after the cache, which has not looked again yet' => [false, 60, [-30, null, 90]],
+    'after the cache, which cannot see it by the time' => [false, 60, [-30, null, 2], -900],
+    'after the request began' => [false, -10, [-30, null, 2]],
+    'before the cache, in a process of unknown age' => [true, null, [30, null, 2]],
+    'after the cache, in a process of unknown age' => [false, null, [-30, 30, 2]],
+]);
+
+it('knows when the code of this process was loaded', function (): void {
+    expect(LoadedCode::ofThisProcess()->isUnchanged((string) (new ReflectionClass(Tool::class))->getFileName()))->toBeTrue();
+    file_put_contents($this->ran, '<?php');
+    expect(LoadedCode::ofThisProcess()->isUnchanged($this->ran))->toBeFalse();
+});
+
+it('knows it with an opcode cache too', function (): void {
+    $script = sprintf('require %s; $now = tempnam(sys_get_temp_dir(), "src"); $code = Prism\Prism\Support\LoadedCode::ofThisProcess(); echo json_encode([$code->isUnchanged(%s), $code->isUnchanged($now)]); unlink($now);', var_export(realpath(__DIR__.'/../../vendor/autoload.php'), true), var_export((new ReflectionClass(Tool::class))->getFileName(), true));
+    $run = function (string ...$settings) use ($script): string {
+        $process = new Process([PHP_BINARY, '-d', 'display_errors=1', '-d', 'error_reporting=-1', '-d', 'opcache.enable=1', '-d', 'opcache.enable_cli=1', ...$settings, '-r', $script]);
+        $process->run();
+
+        return $process->getOutput();
+    };
+
+    expect($run('-d', 'opcache.file_cache='))->toBe('[true,false]')
+        ->and($run('-d', 'opcache.file_cache=', '-d', 'opcache.validate_timestamps=0'))->toBe('[true,false]');
+
+    if (extension_loaded('Zend OPcache')) {
+        expect($run('-d', 'opcache.file_cache='.sys_get_temp_dir()))->toBe('[false,false]');
+    }
 });

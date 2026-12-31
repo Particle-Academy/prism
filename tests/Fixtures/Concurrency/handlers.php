@@ -7,8 +7,9 @@ use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Concurrency;
 use Illuminate\Support\Facades\Http;
-use Tests\Fixtures\Concurrency\HandlerLines;
+use Tests\Fixtures\Concurrency\HandlerCases;
 use Tests\Fixtures\Concurrency\PayloadTools;
+use Tests\Fixtures\Concurrency\RandomHandlers;
 
 ini_set('display_errors', 'stderr');
 $app = require $argv[1].'/bootstrap/app.php';
@@ -17,13 +18,21 @@ config()->set('concurrency.default', 'process');
 if (! Concurrency::driver() instanceof ProcessDriver) {
     throw new RuntimeException('Fixture requires real process concurrency.');
 }
+if ($argv[2] === 'random') {
+    $random = new RandomHandlers((int) $argv[3]);
+    $handlers = $random->load($argv[1].'/handlers.php', 8);
+    // The file was written after this process began, and did not change since it was loaded.
+    $_SERVER['REQUEST_TIME'] = time() + 60;
+    echo json_encode(['sync' => $random->run('sync', $handlers), 'process' => $random->run('process', $handlers)], JSON_THROW_ON_ERROR).PHP_EOL;
+    exit;
+}
 $rows = [];
-foreach ([...HandlerLines::HERE, ...HandlerLines::THERE] as $case) {
+foreach ([...HandlerCases::here(), ...HandlerCases::THERE] as $case) {
     Http::swap(new Factory);
     $ran = getenv('PAYLOAD_TOOLS_RAN');
     file_put_contents($ran, '');
     try {
-        $answers = PayloadTools::ask($argv[2], HandlerLines::tools($argv[2], $case));
+        $answers = PayloadTools::ask($argv[2], HandlerCases::tools($argv[2], $case));
     } catch (Throwable $failure) {
         $answers = $failure::class.': '.$failure->getMessage();
     }
