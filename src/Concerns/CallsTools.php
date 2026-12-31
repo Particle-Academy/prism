@@ -6,7 +6,9 @@ namespace Prism\Prism\Concerns;
 
 use Closure;
 use Generator;
+use Illuminate\Concurrency\ForkDriver;
 use Illuminate\Concurrency\ProcessDriver;
+use Illuminate\Concurrency\SyncDriver;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Concurrency;
 use Illuminate\Support\ItemNotFoundException;
@@ -32,6 +34,7 @@ use Prism\Prism\Support\EmptyApprovalId;
 use Prism\Prism\Support\ReplayPreflight;
 use Prism\Prism\Support\ReplyAfterApproval;
 use Prism\Prism\Support\ResultsOfCalls;
+use Prism\Prism\Support\SentClosures;
 use Prism\Prism\Support\ShownStep;
 use Prism\Prism\Support\StoredArguments;
 use Prism\Prism\Support\StoredEntries;
@@ -1448,13 +1451,24 @@ trait CallsTools
 
         $telemetryContext = Telemetry::current();
 
-        $transportsNativeFailures = $groupedToolCalls['concurrent'] !== [] && Concurrency::driver() instanceof ProcessDriver;
+        $driver = $groupedToolCalls['concurrent'] === [] ? null : Concurrency::driver();
+        $transportsNativeFailures = $driver instanceof ProcessDriver;
+        // These two of Laravel call the closure they are given. Any other driver may serialize it.
+        $sentClosures = $driver === null || in_array($driver::class, [SyncDriver::class, ForkDriver::class], true) ? null : new SentClosures;
         foreach ($groupedToolCalls['concurrent'] as $index => $toolCall) {
             try {
                 $calledTools = [$this->resolveTool($toolCall->name, $tools)];
             } catch (PrismException) {
                 // The call itself reports an unknown name or a name used twice.
                 $calledTools = array_values(array_filter($tools, fn (Tool $tool): bool => $tool->name() === $toolCall->name));
+            }
+
+            if ($sentClosures?->identifiable($calledTools) === false) {
+                // Runs in this process, in the order of the sequential calls.
+                $groupedToolCalls['sequential'][$index] = $toolCall;
+                ksort($groupedToolCalls['sequential']);
+
+                continue;
             }
 
             // A driver may serialize this closure, so it is given the called tool only, and not the object that calls the tools.
