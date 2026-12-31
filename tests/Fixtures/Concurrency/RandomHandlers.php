@@ -39,7 +39,8 @@ class RandomHandlers
         'Methods::open()',
         '(new Methods)->bound(...)',
         '(new Methods)->inner()',
-        '(new Methods)->anything(...)',
+        // PHP 8.2 cannot give an argument by its name to a closure of __call().
+        ...(PHP_VERSION_ID < 80300 ? [] : ['(new Methods)->anything(...)']),
     ];
 
     /** What a name says depends on the namespace. */

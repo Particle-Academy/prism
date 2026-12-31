@@ -28,7 +28,7 @@ if ($argv[2] === 'random') {
     exit;
 }
 if ($argv[2] === 'written') {
-    $handlers = WrittenHandlers::cases($argv[1].'/handlers.php');
+    $handlers = array_diff_key(WrittenHandlers::cases($argv[1].'/handlers.php'), array_flip(WrittenHandlers::NOT_BY_NAME));
     $_SERVER['REQUEST_TIME'] = time() + 60;
     $rows = array_map(fn (array $some): array => (new RandomHandlers(0))->run('process', $some), array_chunk($handlers, 6, true));
     echo json_encode(array_merge_recursive(...$rows), JSON_THROW_ON_ERROR).PHP_EOL;

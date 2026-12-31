@@ -9,6 +9,7 @@ use Carbon\CarbonImmutable;
 use Closure;
 use DateTime;
 use DateTimeImmutable;
+use DateTimeInterface;
 use Illuminate\Contracts\Queue\QueueableCollection;
 use Illuminate\Contracts\Queue\QueueableEntity;
 use Illuminate\Queue\QueueServiceProvider;
@@ -19,6 +20,7 @@ use Prism\Prism\Concerns\CallsTools;
 use Prism\Prism\Tool;
 use ReflectionClass;
 use ReflectionFunction;
+use ReflectionMethod;
 use Serializable;
 use stdClass;
 use Throwable;
@@ -65,7 +67,7 @@ class SentValues
         }
     }
 
-    private function isKnown(mixed $sent): bool
+    protected function isKnown(mixed $sent): bool
     {
         /** @var list<array{mixed, bool}> $waiting each value, and whether a closure in its place arrives as a closure */
         $waiting = [[$sent, true]];
@@ -112,7 +114,7 @@ class SentValues
     }
 
     /** @return array<array-key, mixed>|null null for a closure that is not known to arrive as it is */
-    private function sentWith(Closure $closure): ?array
+    protected function sentWith(Closure $closure): ?array
     {
         $function = new ReflectionClosure($closure);
         $scope = $function->getClosureScopeClass();
@@ -133,11 +135,11 @@ class SentValues
     }
 
     /** @return array<array-key, mixed>|null null for an object that is not known to arrive as it is */
-    private function heldBy(object $object): ?array
+    protected function heldBy(object $object): ?array
     {
         $class = new ReflectionClass($object);
 
-        if (PHP_VERSION_ID >= 80400 && $class->isUninitializedLazyObject($object)) {
+        if (PHP_VERSION_ID >= 80400 && (new ReflectionMethod($class, 'isUninitializedLazyObject'))->invoke($class, $object)) {
             return null;
         }
 
@@ -145,8 +147,11 @@ class SentValues
             return (array) $object;
         }
 
-        if (in_array($object::class, self::DATES, true)) {
-            return $this->partsOf($object) == $this->partsOf(unserialize(serialize($object))) ? [] : null;
+        if ($object instanceof DateTimeInterface && in_array($object::class, self::DATES, true)) {
+            // A date is sent as its text and zone. Whatever else was set on it may get lost, and one text can stand for two times.
+            $sent = new ($object::class)($object->format('Y-m-d H:i:s.u'), $object->getTimezone());
+
+            return $sent->getTimestamp() === $object->getTimestamp() && $this->partsOf($sent) === $this->partsOf($object) ? [] : null;
         }
 
         if (! $this->arrives($class)) {
@@ -163,13 +168,13 @@ class SentValues
     }
 
     /** @return array<array-key, mixed> */
-    private function partsOf(object $date): array
+    protected function partsOf(object $date): array
     {
         return array_diff_key((array) $date, ["\0*\0constructedObjectId" => true]);
     }
 
     /** A handler given by its name is looked up again in the other process. */
-    private function isNamedInUnchangedCode(mixed $handler): bool
+    protected function isNamedInUnchangedCode(mixed $handler): bool
     {
         if (! is_string($handler) && ! is_array($handler)) {
             return true;
@@ -189,7 +194,7 @@ class SentValues
      *
      * @param  ReflectionClass<object>  $class
      */
-    private function arrives(ReflectionClass $class): bool
+    protected function arrives(ReflectionClass $class): bool
     {
         return $this->classes[$class->getName()] ??= ! $class->isAnonymous()
             // Laravel sends the last two by their key.
@@ -199,7 +204,7 @@ class SentValues
     }
 
     /** @param  ReflectionClass<object>  $class */
-    private function isUnchanged(ReflectionClass $class): bool
+    protected function isUnchanged(ReflectionClass $class): bool
     {
         /** @var list<ReflectionClass<object>|false> $waiting */
         $waiting = [$class];
@@ -224,7 +229,7 @@ class SentValues
     }
 
     /** Laravel changes only what it can load again by its key, and that is not accepted. */
-    private function sendsCapturedValuesAsTheyAre(): bool
+    protected function sendsCapturedValuesAsTheyAre(): bool
     {
         $change = Native::$transformUseVariables;
 
