@@ -871,7 +871,7 @@ class Stream
             // Client-executed or approval-required tool calls: end the stream
             // with FinishReason::ToolCalls so the consumer resolves and resumes.
             $this->state->markStepFinished();
-            yield from $this->yieldToolCallsFinishEvents($this->state, $this->state->functionCalls()->droppedIds());
+            yield from $this->yieldToolCallsFinishEvents($this->state, $this->state->functionCalls()->droppedIds(), $this->stepAdditionalContent());
 
             return;
         }

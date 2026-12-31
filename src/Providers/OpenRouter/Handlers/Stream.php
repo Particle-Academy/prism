@@ -498,7 +498,7 @@ class Stream
             $this->state->withFinishReason(FinishReason::ToolCalls)->markStepFinished();
             $this->state->takeStepUsage();
             yield new StepFinishEvent(id: EventID::generate(), timestamp: time(), usage: $stepUsage,
-                additionalContent: ['openrouter_billing' => $this->state->stepBilling()], finishReason: FinishReason::ToolCalls);
+                additionalContent: [...$this->buildAdditionalContent(), 'openrouter_billing' => $this->state->stepBilling()], finishReason: FinishReason::ToolCalls);
             yield $this->emitStreamEndEvent();
 
             return;
@@ -516,7 +516,7 @@ class Stream
             id: EventID::generate(),
             timestamp: time(),
             usage: $stepUsage,
-            additionalContent: ['openrouter_billing' => $this->state->stepBilling()],
+            additionalContent: [...$this->buildAdditionalContent(), 'openrouter_billing' => $this->state->stepBilling()],
             finishReason: FinishReason::ToolCalls,
         );
 

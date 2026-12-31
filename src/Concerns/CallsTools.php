@@ -478,10 +478,15 @@ trait CallsTools
      * step and stream end with FinishReason::ToolCalls so the consumer can
      * collect the pending calls and resume.
      *
+     * `$additionalContent` is what the handler puts on the step it finishes
+     * after running its calls. A conversation rebuilt from the stream reads it
+     * there, and the provider may need it back with the results.
+     *
      * @param  list<string>  $droppedToolCallIds
+     * @param  array<string, mixed>  $additionalContent
      * @return Generator<StepFinishEvent|StreamEndEvent>
      */
-    protected function yieldToolCallsFinishEvents(StreamState $state, array $droppedToolCallIds = []): Generator
+    protected function yieldToolCallsFinishEvents(StreamState $state, array $droppedToolCallIds = [], array $additionalContent = []): Generator
     {
         // The STEP's usage, not the running total. `$state->usage()` is the
         // whole turn so far and belongs on the StreamEndEvent below; handed to
@@ -490,6 +495,8 @@ trait CallsTools
             id: EventID::generate(),
             timestamp: time(),
             usage: $state->takeStepUsage(),
+            additionalContent: $additionalContent,
+            finishReason: FinishReason::ToolCalls,
             droppedToolCallIds: $droppedToolCallIds,
         );
 
