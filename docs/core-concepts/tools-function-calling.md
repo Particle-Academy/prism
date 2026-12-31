@@ -483,6 +483,15 @@ The execution flow:
 3. Sequential tools execute one at a time
 4. Results are returned in the original order, regardless of execution order
 
+With Laravel's default `process` driver, each concurrent tool runs in its own PHP process. Prism serializes the called tool to send it there, which affects how you write its handler:
+
+- Everything the handler captures, including `$this`, has to be serializable. Resolve database connections and HTTP clients inside the handler instead of capturing them.
+- The new process does not have the logged-in user, config set at runtime or other in-memory state of the current one. Capture the values you need, such as the user's ID.
+- Changes to variables captured by reference, singletons and other in-memory state stay in that process. Return what you need as the tool's result.
+- A callback set with `failed()` or `withErrorHandling()` runs in the new process too, so the same rules apply to it. A condition given to `requiresApproval()` is asked in the current process and is not sent.
+
+The other tools of the request are not sent, so a sequential tool may hold anything.
+
 ### When to Use Concurrent Tools
 
 **Good candidates for concurrent execution:**
