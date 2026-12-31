@@ -488,9 +488,9 @@ With Laravel's default `process` driver, each concurrent tool runs in its own PH
 - Everything the handler captures, including `$this`, has to be serializable. Resolve database connections and HTTP clients inside the handler instead of capturing them.
 - The new process does not have the logged-in user, config set at runtime or other in-memory state of the current one. Capture the values you need, such as the user's ID.
 - Changes to variables captured by reference, singletons and other in-memory state stay in that process. Return what you need as the tool's result.
-- A callback set with `failed()` or `withErrorHandling()` runs in the new process too, so the same rules apply to it. A condition given to `requiresApproval()` is asked in the current process and is not sent.
+- Leave `concurrent()` off a tool with a callback set by `failed()` or `withErrorHandling()`, or with a condition closure in `requiresApproval()`. Such a tool cannot be serialized, and calling it ends the request with an exception before any handler of that step runs.
 
-The other tools of the request are not sent, so a sequential tool may hold anything.
+Prism passes only the called tool to the new process. Whatever its handler captures goes with it: when the handler uses `$this`, that is the whole object, including other tools it holds.
 
 ### When to Use Concurrent Tools
 

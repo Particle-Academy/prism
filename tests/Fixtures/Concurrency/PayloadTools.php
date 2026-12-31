@@ -11,7 +11,6 @@ use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\Streaming\Events\ToolResultEvent;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\ToolResult;
-use RuntimeException;
 use Tests\Fixtures\FixtureResponse;
 use Throwable;
 
@@ -26,7 +25,14 @@ class PayloadTools
 
     public const MODES = ['text', 'structured', 'stream'];
 
-    public const CASES = ['sequential neighbour', 'concurrent neighbour', 'failure callback', 'approval condition'];
+    /** The request runs. */
+    public const RUNS = ['sequential neighbour', 'concurrent neighbour', 'object that holds the tool'];
+
+    /** The called tool cannot be sent, so nothing runs. */
+    public const REFUSED = ['failure callback', 'error handling callback', 'approval condition', 'callback, and an object that holds the tool'];
+
+    /** @var Tool[] */
+    public array $tools = [];
 
     /** @return array{0: string, 1: string} */
     public static function names(string $mode): array
@@ -39,27 +45,44 @@ class PayloadTools
     {
         [$called, $other] = self::names($mode);
         $calledTool = (new Tool)->as($called)->for(self::CALLED)->withStringParameter('city', 'City')->concurrent()
-            ->using(static fn (string $city): string => PayloadTools::saw(['city' => $city]));
+            ->using(static fn (string $city): string => PayloadTools::saw(PayloadTools::CALLED, ['city' => $city]));
         $otherTool = (new Tool)->as($other)->for(self::OTHER)
             ->withStringParameter('query', 'Query', false)->withStringParameter('city', 'City', false)
-            ->using(static fn (?string $query = null, ?string $city = null): string => PayloadTools::saw([]));
+            ->using(static fn (?string $query = null, ?string $city = null): string => PayloadTools::saw(PayloadTools::OTHER));
 
         match ($case) {
-            'sequential neighbour' => $otherTool->using(self::holdsClosure())->failed(static fn (): string => 'not asked'),
+            'sequential neighbour' => $otherTool->using(self::holdsClosure())
+                ->failed(static fn (): string => 'not asked')
+                ->requiresApproval(self::condition(self::holdsClosure())),
             'concurrent neighbour' => $otherTool->concurrent(),
-            'failure callback' => $calledTool
-                ->using(static fn (string $city): string => throw new RuntimeException('the message of the tool'))
-                ->failed(static fn (Throwable $error, array $arguments): string => PayloadTools::saw([
-                    'error' => $error::class, 'message' => $error->getMessage(), 'arguments' => $arguments,
-                ])),
+            'object that holds the tool' => (new self)->hold($calledTool),
+            'failure callback' => $calledTool->failed(self::callback()),
+            'error handling callback' => $calledTool->withErrorHandling(self::callback()),
             'approval condition' => $calledTool->requiresApproval(self::condition(self::holdsClosure())),
+            'callback, and an object that holds the tool' => (new self)->hold($calledTool)->failed(self::callback()),
         };
 
         return [$calledTool, $otherTool];
     }
 
-    /** @return array<string, string> the text of each result, by tool */
-    public static function ask(string $mode, string $case): array
+    /** Gives the tool a handler that uses this object, which holds the tool. */
+    public function hold(Tool $tool): Tool
+    {
+        $this->tools[] = $tool;
+
+        return $tool->using(fn (string $city): string => $this->held($city));
+    }
+
+    public function held(string $city): string
+    {
+        return self::saw(self::CALLED, ['city' => $city, 'holds' => count($this->tools)]);
+    }
+
+    /**
+     * @param  Tool[]  $tools
+     * @return array<string, string> the text of each result, by tool
+     */
+    public static function ask(string $mode, array $tools): array
     {
         config()->set('prism.providers.openai.api_key', self::KEY);
         FixtureResponse::fakeResponseSequence('v1/responses', match ($mode) {
@@ -67,7 +90,6 @@ class PayloadTools
             'structured' => 'openai/structured-with-multiple-tools',
             'stream' => 'openai/stream-multi-tool-conversation-responses',
         });
-        $tools = self::tools($mode, $case);
         $ofSteps = fn (iterable $steps): array => collect($steps)->flatMap(fn (object $step): array => $step->toolResults)->all();
         $results = match ($mode) {
             'text' => $ofSteps(Prism::text()->using('openai', 'fixture')->withTools($tools)->withMaxSteps(5)
@@ -88,16 +110,29 @@ class PayloadTools
         return array_column(array_map(fn (ToolResult $result): array => [$result->toolName, $result->result], $results), 1, 0);
     }
 
-    /** @param array<string, mixed> $more */
-    public static function saw(array $more): string
+    /**
+     * Notes that the handler of a tool ran, also from another process.
+     *
+     * @param  array<string, mixed>  $more
+     */
+    public static function saw(string $tool, array $more = []): string
     {
+        if (is_string($file = getenv('PAYLOAD_TOOLS_RAN'))) {
+            file_put_contents($file, $tool.PHP_EOL, FILE_APPEND | LOCK_EX);
+        }
+
         return json_encode([...$more, 'pid' => getmypid(), 'payload' => $_SERVER['LARAVEL_INVOKABLE_CLOSURE'] ?? null], JSON_THROW_ON_ERROR);
+    }
+
+    protected static function callback(): Closure
+    {
+        return static fn (Throwable $error): string => 'told: '.$error->getMessage();
     }
 
     /** True for a city no call of the fixtures names. */
     protected static function condition(object $held): Closure
     {
-        return static fn (array $arguments): bool => $held->city === $arguments['city'];
+        return static fn (array $arguments): bool => $held->city === ($arguments['city'] ?? null);
     }
 
     /** An object that cannot be serialized. */
@@ -116,7 +151,7 @@ class PayloadTools
 
             public function __invoke(mixed ...$arguments): string
             {
-                return PayloadTools::saw([]);
+                return PayloadTools::saw(PayloadTools::OTHER);
             }
         };
     }

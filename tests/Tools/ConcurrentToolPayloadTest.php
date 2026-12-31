@@ -71,7 +71,7 @@ function onlyToolOf(string $payload): string
     return $carried[0];
 }
 
-it('sends only the called tool to a real child process', function (string $mode): void {
+it('sends the called tool to a real child process, or refuses before a handler runs', function (string $mode): void {
     $root = realpath(__DIR__.'/../..');
     $directory = $root.'/build/concurrent-tool-payload/'.bin2hex(random_bytes(12));
     foreach (['bootstrap/cache', 'storage/logs', 'storage/framework/views'] as $child) {
@@ -82,29 +82,42 @@ it('sends only the called tool to a real child process', function (string $mode)
     file_put_contents($directory.'/bootstrap/app.php', '<?php require '.$autoload.'; return Illuminate\\Foundation\\Application::configure(basePath:dirname(__DIR__))->withExceptions()->withProviders([Prism\\Prism\\PrismServiceProvider::class])->create();');
     file_put_contents($directory.'/artisan', '<?php ini_set("display_errors", "stderr"); $app=require __DIR__."/bootstrap/app.php"; exit($app->handleCommand(new Symfony\\Component\\Console\\Input\\ArgvInput));');
     try {
-        $process = new Process([PHP_BINARY, $root.'/tests/Fixtures/Concurrency/payload.php', $directory, $mode], $directory, timeout: 120);
+        $process = new Process([PHP_BINARY, $root.'/tests/Fixtures/Concurrency/payload.php', $directory, $mode], $directory, ['PAYLOAD_TOOLS_RAN' => $directory.'/ran.txt'], timeout: 120);
         $process->run();
         expect($process->getExitCode())->toBe(0, $process->getOutput().$process->getErrorOutput());
         $report = json_decode($process->getOutput(), true, flags: JSON_THROW_ON_ERROR);
         [$called, $other] = PayloadTools::names($mode);
 
-        expect(array_map(fn (array $row): ?string => $row['error'], $report['rows']))
-            ->toBe(array_fill_keys(PayloadTools::CASES, null));
+        expect(array_keys($report['rows']))->toBe([...PayloadTools::RUNS, ...PayloadTools::REFUSED]);
 
-        foreach ($report['rows'] as $case => $row) {
+        // The structured answers call the other tool first, in a step of its own.
+        foreach (PayloadTools::REFUSED as $case) {
+            $row = $report['rows'][$case];
+            expect($row['error'])->not->toBeNull($case)
+                ->and($row['error'])->toBe($row['unsent'], $case)
+                ->and($row['results'])->toBe([], $case)
+                ->and($row['ran'])->toBe($mode === 'structured' ? [PayloadTools::OTHER] : [], $case)
+                ->and($row['requests'])->toBe($mode === 'structured' ? 2 : 1, $case);
+        }
+
+        foreach (PayloadTools::RUNS as $case) {
+            $row = $report['rows'][$case];
+            expect($row['error'])->toBeNull($case)
+                ->and($row['ran'])->toHaveCount(2, $case)
+                ->and($row['ran'])->toContain(PayloadTools::CALLED)
+                ->and($row['ran'])->toContain(PayloadTools::OTHER);
+
             $saw = json_decode((string) $row['results'][$called], true, flags: JSON_THROW_ON_ERROR);
+            $sawOther = json_decode((string) $row['results'][$other], true, flags: JSON_THROW_ON_ERROR);
             expect($saw['pid'])->not->toBe($report['pid'], $case)
-                ->and(onlyToolOf(base64_decode((string) $saw['payload'], true)))->toBe(PayloadTools::CALLED);
+                ->and($saw['city'])->toBe('Detroit', $case);
 
-            if ($case === 'failure callback') {
-                expect($saw['error'])->toBe(RuntimeException::class)
-                    ->and($saw['message'])->toBe('the message of the tool')
-                    ->and($saw['arguments'])->toBe(['city' => 'Detroit']);
+            if ($case === 'object that holds the tool') {
+                expect($saw['holds'])->toBe(1);
             } else {
-                expect($saw['city'])->toBe('Detroit', $case);
+                expect(onlyToolOf(base64_decode((string) $saw['payload'], true)))->toBe(PayloadTools::CALLED);
             }
 
-            $sawOther = json_decode((string) $row['results'][$other], true, flags: JSON_THROW_ON_ERROR);
             if ($case === 'concurrent neighbour') {
                 expect($sawOther['pid'])->not->toBe($report['pid'])
                     ->and(onlyToolOf(base64_decode((string) $sawOther['payload'], true)))->toBe(PayloadTools::OTHER);
@@ -125,7 +138,7 @@ it('sends only the called tool to a real child process', function (string $mode)
 it('serializes a static closure with the called tool only', function (string $mode, string $case): void {
     $driver = serializingProcessDriver();
 
-    $results = PayloadTools::ask($mode, $case);
+    $results = PayloadTools::ask($mode, PayloadTools::tools($mode, $case));
 
     expect($results)->toHaveKeys(PayloadTools::names($mode))
         ->and($driver->payloads)->not->toBeEmpty()
@@ -134,19 +147,41 @@ it('serializes a static closure with the called tool only', function (string $mo
     $carried = array_values(array_unique(array_map(onlyToolOf(...), $driver->payloads)));
     sort($carried);
     expect($carried)->toBe($case === 'concurrent neighbour' ? [PayloadTools::CALLED, PayloadTools::OTHER] : [PayloadTools::CALLED]);
-})->with(PayloadTools::MODES)->with(PayloadTools::CASES);
+})->with(PayloadTools::MODES)->with(PayloadTools::RUNS);
 
-it('leaves the tools of the app as they are', function (): void {
+it('leaves the tools of the app as they are over two steps', function (): void {
+    $ran = 0;
+    $condition = fn (): bool => false;
+    $callback = fn (Throwable $error): string => 'told: '.$error->getMessage();
+    $handler = function () use (&$ran): string {
+        $ran++;
+
+        throw new RuntimeException('no');
+    };
+    $tool = (new Tool)->as('probe')->for('Fails')->concurrent()->using($handler)->requiresApproval($condition)->failed($callback);
+    $sees = fn (): array => (fn (): array => [$this->fn, $this->requiresApproval, $this->failedHandler])->call($tool);
+    $caller = new PayloadTestCaller;
+
     serializingProcessDriver();
-    $handler = static fn (Throwable $error): string => 'told: '.$error->getMessage();
-    $tool = (new Tool)->as('probe')->for('Fails')->concurrent()->requiresApproval(static fn (): bool => false)
-        ->using(static fn (): string => throw new RuntimeException('no'))->failed($handler);
+    foreach (['first', 'second'] as $step) {
+        $refused = null;
+        try {
+            $caller->callTools([$tool], [new ToolCall($step, 'probe', [])]);
+        } catch (Throwable $error) {
+            $refused = $error;
+        }
 
-    $results = (new PayloadTestCaller)->callTools([$tool], [new ToolCall('one', 'probe', []), new ToolCall('two', 'probe', [])]);
+        expect($refused)->toBeInstanceOf(Throwable::class)
+            ->and($ran)->toBe(0)
+            ->and($sees())->toBe([$handler, $condition, $callback]);
+    }
 
-    expect(array_map(fn (ToolResult $result): string => (string) $result->result, $results))->toBe(['told: no', 'told: no'])
-        ->and($tool->failedHandler())->toBe($handler)
-        ->and($tool->needsApproval())->toBeFalse();
+    config()->set('concurrency.default', 'sync');
+    foreach (['third', 'fourth'] as $step) {
+        expect($caller->callTools([$tool], [new ToolCall($step, 'probe', [])])[0]->result)->toBe('told: no')
+            ->and($sees())->toBe([$handler, $condition, $callback]);
+    }
+    expect($ran)->toBe(2);
 });
 
 it('gives the same answers for a name without a tool and a name used twice', function (string $driver): void {

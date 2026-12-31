@@ -1450,10 +1450,15 @@ trait CallsTools
 
         $transportsNativeFailures = $groupedToolCalls['concurrent'] !== [] && Concurrency::driver() instanceof ProcessDriver;
         foreach ($groupedToolCalls['concurrent'] as $index => $toolCall) {
-            [$calledTools, $failedHandler] = $this->toolsForConcurrentCall($tools, $toolCall, $transportsNativeFailures);
+            try {
+                $calledTools = [$this->resolveTool($toolCall->name, $tools)];
+            } catch (PrismException) {
+                // The call itself reports an unknown name or a name used twice.
+                $calledTools = array_values(array_filter($tools, fn (Tool $tool): bool => $tool->name() === $toolCall->name));
+            }
 
-            // A driver may serialize this closure: it holds the called tool only, and never the object that calls the tools.
-            $concurrentClosures[$index] = static fn (): array|\Prism\Prism\Support\ConcurrentToolFailure => self::executeConcurrentToolCall($calledTools, $toolCall, $messageId, $transportsNativeFailures, $failedHandler);
+            // A driver may serialize this closure, so it is given the called tool only, and not the object that calls the tools.
+            $concurrentClosures[$index] = static fn (): array|\Prism\Prism\Support\ConcurrentToolFailure => self::executeConcurrentToolCall($calledTools, $toolCall, $messageId, $transportsNativeFailures);
         }
 
         if ($concurrentClosures !== []) {
@@ -1509,42 +1514,6 @@ trait CallsTools
     }
 
     /**
-     * The tools one concurrent call needs, and the failure callback that travels next to them.
-     *
-     * A closure in a typed property of the tool cannot be serialized. For another process the
-     * tool goes as a copy without such closures. Its approval condition was asked before the
-     * call was allowed to run, so the copy only says that the tool has one.
-     *
-     * @param  Tool[]  $tools
-     * @return array{0: Tool[], 1: ?Closure}
-     */
-    private function toolsForConcurrentCall(array $tools, ToolCall $toolCall, bool $forOtherProcess): array
-    {
-        try {
-            $tool = $this->resolveTool($toolCall->name, $tools);
-        } catch (PrismException) {
-            // The call itself reports an unknown name or a name used twice.
-            return [array_values(array_filter($tools, fn (Tool $tool): bool => $tool->name() === $toolCall->name)), null];
-        }
-
-        if (! $forOtherProcess) {
-            return [[$tool], null];
-        }
-
-        $failedHandler = $tool->failedHandler();
-
-        if ($failedHandler instanceof Closure) {
-            $tool = (clone $tool)->withErrorHandling();
-        }
-
-        if ($tool->hasApprovalConfigured()) {
-            $tool = (clone $tool)->requiresApproval();
-        }
-
-        return [[$tool], $failedHandler instanceof Closure ? $failedHandler : null];
-    }
-
-    /**
      * Emit a ToolInvoked telemetry event for a single executed tool call.
      *
      * Reads defensively because concurrently-executed results arrive back from
@@ -1595,11 +1564,8 @@ trait CallsTools
      * @param  Tool[]  $tools
      * @return array{toolResult: ToolResult, events: array<int, ToolResultEvent|ArtifactEvent>, durationMs: float, failed: bool, failure: ?string}|ConcurrentToolFailure
      */
-    private static function executeConcurrentToolCall(array $tools, ToolCall $call, string $messageId, bool $transportFailure, ?Closure $failedHandler = null): array|ConcurrentToolFailure
+    private static function executeConcurrentToolCall(array $tools, ToolCall $call, string $messageId, bool $transportFailure): array|ConcurrentToolFailure
     {
-        if ($failedHandler instanceof Closure) {
-            $tools = array_map(fn (Tool $tool): Tool => $tool->failed($failedHandler), $tools);
-        }
         if (! $transportFailure) {
             return self::executeToolCall($tools, $call, $messageId, deferClassification: true);
         }
