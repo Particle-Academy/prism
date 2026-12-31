@@ -39,7 +39,7 @@ class LoadedCode
         return $this->unchanged[$file] ??= $this->changedBeforeLoading($file);
     }
 
-    private function changedBeforeLoading(string $file): bool
+    protected function changedBeforeLoading(string $file): bool
     {
         if ($this->cache === null || str_contains($file, '://')) {
             return false;
@@ -74,7 +74,7 @@ class LoadedCode
     }
 
     /** @return array{since: int, restarted: int, revalidates: ?int}|false|null */
-    private static function cache(): array|false|null
+    protected static function cache(): array|false|null
     {
         if (! extension_loaded('Zend OPcache')) {
             return false;

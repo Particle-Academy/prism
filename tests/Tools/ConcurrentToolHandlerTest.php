@@ -289,12 +289,13 @@ it('runs the same handlers as the sync driver in real processes', function (): v
 
 it('sends a handler only when its code means the same in another process', function (): void {
     $report = handlerTestProbe(['written']);
-    $cases = [...array_keys(WrittenHandlers::THERE), ...WrittenHandlers::here()];
+    $here = array_diff(WrittenHandlers::here(), WrittenHandlers::NOT_BY_NAME);
+    $cases = [...array_keys(WrittenHandlers::THERE), ...$here];
 
     expect($report['answers'])->toEqualCanonicalizing(array_fill_keys($cases, 'called'))
         ->and(array_keys($report['answers']))->toEqualCanonicalizing($cases)
         ->and($report['ran'])->toBe(array_fill(0, count($cases), 'called'))
-        ->and(array_sum($report['here']))->toBe(count(WrittenHandlers::here()));
+        ->and(array_sum($report['here']))->toBe(count($here));
 });
 
 it('compares the code of a handler with the code that is sent', function (): void {
@@ -448,6 +449,8 @@ it('does not take a value for known when it cannot tell', function (Closure $mak
     'collection of models' => fn (): ModelCollection => new ModelCollection,
     'object that serializes models' => fn (): HandlerTestJob => new HandlerTestJob,
     'date with something of its own' => fn (): Carbon => (new Carbon)->settings(['macros' => ['name' => fn (): string => 'a']]),
+    'date with a language of its own' => fn (): Carbon => (new Carbon)->locale('de'),
+    'date in the first of two equal hours' => fn (): DateTime => (new DateTime('2025-10-26 00:30:00 UTC'))->setTimezone(new DateTimeZone('Europe/Berlin')),
     'object of PHP' => fn (): ArrayObject => new ArrayObject,
     'object of PHP that says nothing about it' => fn (): SplFileInfo => new SplFileInfo('a'),
     'object that is sent by its key' => fn (): QueueableEntity => new HandlerTestEntity,
@@ -561,6 +564,7 @@ it('knows it with an opcode cache too', function (): void {
         ->and($run('-d', 'opcache.file_cache=', '-d', 'opcache.validate_timestamps=0'))->toBe('[true,false]');
 
     if (extension_loaded('Zend OPcache')) {
-        expect($run('-d', 'opcache.file_cache='.sys_get_temp_dir()))->toBe('[false,false]');
+        // Without the quotes PHP cuts the name of a folder at "~".
+        expect($run('-d', 'opcache.file_cache="'.sys_get_temp_dir().'"'))->toBe('[false,false]');
     }
 });

@@ -55,7 +55,7 @@ class SentCode
     }
 
     /** @return list<PhpToken> */
-    private function tokens(string $source): array
+    protected function tokens(string $source): array
     {
         return array_values(array_filter(@PhpToken::tokenize($source, TOKEN_PARSE), fn (PhpToken $token): bool => ! $token->isIgnorable()));
     }
@@ -66,7 +66,7 @@ class SentCode
      * @param  list<PhpToken>  $file
      * @return list<PhpToken>
      */
-    private function cut(array $file, int $start): array
+    protected function cut(array $file, int $start): array
     {
         $code = $start > 0 && $file[$start - 1]->is(T_STATIC) ? [$file[$start - 1], $file[$start]] : [$file[$start]];
         $isShort = $file[$start]->is(T_FN);
@@ -96,7 +96,7 @@ class SentCode
         return $code;
     }
 
-    private function depthOf(PhpToken $token): int
+    protected function depthOf(PhpToken $token): int
     {
         return $token->is(self::OPENING) ? 1 : ($token->is(self::CLOSING) ? -1 : 0);
     }
@@ -107,7 +107,7 @@ class SentCode
      * @param  list<PhpToken>  $file
      * @return array{string, array<string, string>}
      */
-    private function placeOf(array $file, int $end): array
+    protected function placeOf(array $file, int $end): array
     {
         $namespace = '';
         $imports = [];
@@ -133,7 +133,7 @@ class SentCode
      * @param  list<PhpToken>  $file
      * @return array<string, string> the full names, by kind and alias
      */
-    private function importsOf(array $file, int $at): array
+    protected function importsOf(array $file, int $at): array
     {
         $imports = [];
         $prefix = $name = $alias = '';
@@ -170,7 +170,7 @@ class SentCode
      * @param  list<PhpToken>  $sent
      * @param  array<string, string>  $imports
      */
-    private function saysTheSame(array $code, array $sent, string $namespace, array $imports): bool
+    protected function saysTheSame(array $code, array $sent, string $namespace, array $imports): bool
     {
         if (count($code) !== count($sent)) {
             return false;
@@ -213,7 +213,7 @@ class SentCode
      *
      * @param  array<string, string>  $imports
      */
-    private function nameOf(PhpToken $token, int $kind, string $namespace, array $imports): string
+    protected function nameOf(PhpToken $token, int $kind, string $namespace, array $imports): string
     {
         if ($token->is(T_NAME_FULLY_QUALIFIED)) {
             return ltrim($token->text, '\\');
@@ -237,7 +237,7 @@ class SentCode
         return $exists($namespace.$token->text) ? $namespace.$token->text : $token->text;
     }
 
-    private function key(int $kind, string $alias): string
+    protected function key(int $kind, string $alias): string
     {
         return $kind.' '.($kind === T_CONST ? $alias : strtolower($alias));
     }
@@ -246,7 +246,7 @@ class SentCode
      * @param  list<PhpToken>  $code
      * @return array<int, true> the places where a name is a type
      */
-    private function typesIn(array $code): array
+    protected function typesIn(array $code): array
     {
         $types = [];
 
@@ -279,7 +279,7 @@ class SentCode
      *
      * @param  list<PhpToken>  $code
      */
-    private function needsNoOtherObject(array $code, ReflectionClosure $sent): bool
+    protected function needsNoOtherObject(array $code, ReflectionClosure $sent): bool
     {
         if ($sent->isBindingRequired()) {
             return true;

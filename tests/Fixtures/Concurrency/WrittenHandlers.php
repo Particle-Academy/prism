@@ -145,6 +145,9 @@ class WrittenHandlers
         'text with values' => 'function (string $city = ""): string { $of = (object) ["name" => ["call"]]; return HandlerCases::ran("{$of->name[0]}ed"); }',
     ];
 
+    /** A tool gives its arguments by name. PHP 8.2 cannot do that with a closure of __call(). */
+    public const NOT_BY_NAME = PHP_VERSION_ID < 80300 ? ['method that is not there'] : [];
+
     private const HEADERS = [
         "namespace Written\\Far;\nuse HandlerNamed;\nnamespace Written;IMPORTS\nclass KindNUMBER { use HandlerTrait; }\n\$before = function () use (\$file): object { return new HandlerNamed; };\nreturn [\nLIST\n];",
         "namespace Written {IMPORTS\nreturn [\nLIST\n]; }",
