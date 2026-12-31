@@ -170,7 +170,7 @@ jobs:
           - { name: prism-human-plus, version: 0.7.0, commit: b0a60d4de54bc6bfc11d6525acab7e319632d2d1 }
           - { name: prism-opentelemetry, version: 0.7.0, commit: ac4ff563ad967ad62793a3d2787c38c0bf0a234f }
     env:
-      CORE: 15b55b509ae82c39aabd994ba9fd15c997541b9f
+      CORE: d371eabea8f767c210aa5a4c9f2fceebc4f1f2f4
       PACKAGE: ${{ matrix.package.name }}
       COMMIT: ${{ matrix.package.commit }}
     steps:

@@ -451,6 +451,7 @@ it('does not take a value for known when it cannot tell', function (Closure $mak
     'date with something of its own' => fn (): Carbon => (new Carbon)->settings(['macros' => ['name' => fn (): string => 'a']]),
     'date with a language of its own' => fn (): Carbon => (new Carbon)->locale('de'),
     'date in the first of two equal hours' => fn (): DateTime => (new DateTime('2025-10-26 00:30:00 UTC'))->setTimezone(new DateTimeZone('Europe/Berlin')),
+    ...(PHP_VERSION_ID < 80400 ? ['date with seconds in its offset' => fn (): DateTime => new DateTime('2030-01-02 03:04:05 +01:02:03')] : []),
     'object of PHP' => fn (): ArrayObject => new ArrayObject,
     'object of PHP that says nothing about it' => fn (): SplFileInfo => new SplFileInfo('a'),
     'object that is sent by its key' => fn (): QueueableEntity => new HandlerTestEntity,
@@ -554,7 +555,8 @@ it('knows when the code of this process was loaded', function (): void {
 it('knows it with an opcode cache too', function (): void {
     $script = sprintf('require %s; $now = tempnam(sys_get_temp_dir(), "src"); $code = Prism\Prism\Support\LoadedCode::ofThisProcess(); echo json_encode([$code->isUnchanged(%s), $code->isUnchanged($now)]); unlink($now);', var_export(realpath(__DIR__.'/../../vendor/autoload.php'), true), var_export((new ReflectionClass(Tool::class))->getFileName(), true));
     $run = function (string ...$settings) use ($script): string {
-        $process = new Process([PHP_BINARY, '-d', 'display_errors=1', '-d', 'error_reporting=-1', '-d', 'opcache.enable=1', '-d', 'opcache.enable_cli=1', ...$settings, '-r', $script]);
+        // Everything but deprecations: an old package may have some, and they would stand before the answer.
+        $process = new Process([PHP_BINARY, '-d', 'display_errors=1', '-d', 'error_reporting='.(E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED), '-d', 'opcache.enable=1', '-d', 'opcache.enable_cli=1', ...$settings, '-r', $script]);
         $process->run();
 
         return $process->getOutput();
