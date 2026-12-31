@@ -643,6 +643,8 @@ $prism = Prism::text()
 > [!WARNING]
 > Tool choice support varies by provider. Check your provider's documentation for specific capabilities.
 
+A forced choice (`Any` or one tool) applies to the first step of a turn: once the tool was called, the model chooses freely. This also holds when you [resume](/core-concepts/human-in-the-loop) the turn after an approval or a client-executed call with the same request.
+
 `ToolChoice::None` requests no tool use on providers that support it. The other choices are `Auto`, `Any`, or a tool name/Tool instance. Each `withToolChoice()` call replaces the preceding selection; the chain above demonstrates alternatives. To request strict function schemas on a compatible provider, set `withProviderOptions(['strict' => true])` on the individual tool.
 
 ## Response Handling with Tools
