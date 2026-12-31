@@ -488,9 +488,12 @@ With Laravel's default `process` driver, each concurrent tool runs in its own PH
 - Everything the handler captures, including `$this`, has to be serializable. Resolve database connections and HTTP clients inside the handler instead of capturing them.
 - The new process does not have the logged-in user, config set at runtime or other in-memory state of the current one. Capture the values you need, such as the user's ID.
 - Changes to variables captured by reference, singletons and other in-memory state stay in that process. Return what you need as the tool's result.
+- `declare(strict_types=1)` of your file doesn't apply to the handler in the new process. Cast or check values where that matters.
 - Write each handler on lines of its own. Prism runs a tool in the current process, together with the sequential tools, when it can't be sure to send it unchanged:
-    - The handler, or a closure it captures, shares a line with another function, or uses `__FUNCTION__` or `__METHOD__`.
+    - The handler, or a closure it captures, shares a line with another function, or is a method without `public`, `protected` or `private`.
+    - Its code depends on where it stands: it uses a magic constant such as `__DIR__`, `namespace\`, `include` or `require`, an attribute, an anonymous class, or `$this` only in an inner function. The same goes for a constant that exists in your namespace and globally, unless you import it or write its full name.
     - The handler captures an Eloquent model, a closure inside an object, or an object that isn't serialized property by property, such as one that uses `SerializesModels`. Capture the model's ID and load it inside the handler instead.
+    - The handler captures more than 10,000 values, counted through all arrays and objects.
     - The handler comes from a parent class and doesn't use `$this`.
     - The tool has a callback set by `failed()` or `withErrorHandling()`, or a condition closure in `requiresApproval()`.
     - A source file of the tool changed after the current process loaded it. Restart queue workers and reload PHP-FPM when you deploy.

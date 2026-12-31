@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Http;
 use Tests\Fixtures\Concurrency\HandlerCases;
 use Tests\Fixtures\Concurrency\PayloadTools;
 use Tests\Fixtures\Concurrency\RandomHandlers;
+use Tests\Fixtures\Concurrency\WrittenHandlers;
 
 ini_set('display_errors', 'stderr');
 $app = require $argv[1].'/bootstrap/app.php';
@@ -24,6 +25,13 @@ if ($argv[2] === 'random') {
     // The file was written after this process began, and did not change since it was loaded.
     $_SERVER['REQUEST_TIME'] = time() + 60;
     echo json_encode(['sync' => $random->run('sync', $handlers), 'process' => $random->run('process', $handlers)], JSON_THROW_ON_ERROR).PHP_EOL;
+    exit;
+}
+if ($argv[2] === 'written') {
+    $handlers = WrittenHandlers::cases($argv[1].'/handlers.php');
+    $_SERVER['REQUEST_TIME'] = time() + 60;
+    $rows = array_map(fn (array $some): array => (new RandomHandlers(0))->run('process', $some), array_chunk($handlers, 6, true));
+    echo json_encode(array_merge_recursive(...$rows), JSON_THROW_ON_ERROR).PHP_EOL;
     exit;
 }
 $rows = [];

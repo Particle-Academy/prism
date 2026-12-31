@@ -7,6 +7,9 @@ use Carbon\CarbonImmutable;
 use Illuminate\Concurrency\ProcessDriver;
 use Illuminate\Concurrency\SyncDriver;
 use Illuminate\Contracts\Concurrency\Driver;
+use Illuminate\Contracts\Queue\QueueableCollection;
+use Illuminate\Contracts\Queue\QueueableEntity;
+use Illuminate\Database\Eloquent\Collection as ModelCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Process\Factory;
@@ -19,11 +22,13 @@ use Illuminate\Support\Facades\Concurrency;
 use Illuminate\Support\Facades\Event;
 use Laravel\SerializableClosure\SerializableClosure;
 use Laravel\SerializableClosure\Serializers\Native;
+use Laravel\SerializableClosure\Support\ReflectionClosure;
 use Prism\Prism\Concerns\CallsTools;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Enums\TelemetryOperation;
 use Prism\Prism\Events\Telemetry\ToolInvoked;
 use Prism\Prism\Support\LoadedCode;
+use Prism\Prism\Support\SentCode;
 use Prism\Prism\Support\SentValues;
 use Prism\Prism\Telemetry\Telemetry;
 use Prism\Prism\Tool;
@@ -38,6 +43,7 @@ use Tests\Fixtures\Concurrency\Keeper;
 use Tests\Fixtures\Concurrency\PayloadTools;
 use Tests\Fixtures\Concurrency\RandomHandlers;
 use Tests\Fixtures\Concurrency\RebuiltKeeper;
+use Tests\Fixtures\Concurrency\WrittenHandlers;
 
 class HandlerTestCaller
 {
@@ -92,7 +98,7 @@ function handlerTestProbe(array $arguments): array
     }
     $autoload = var_export($root.'/vendor/autoload.php', true);
     file_put_contents($directory.'/bootstrap/providers.php', '<?php return [];');
-    file_put_contents($directory.'/bootstrap/app.php', '<?php require '.$autoload.'; return Illuminate\\Foundation\\Application::configure(basePath:dirname(__DIR__))->withExceptions()->withProviders([Prism\\Prism\\PrismServiceProvider::class])->create();');
+    file_put_contents($directory.'/bootstrap/app.php', '<?php require '.$autoload.'; Tests\\Fixtures\\Concurrency\\WrittenHandlers::declareNames(dirname(__DIR__)."/names.php"); return Illuminate\\Foundation\\Application::configure(basePath:dirname(__DIR__))->withExceptions()->withProviders([Prism\\Prism\\PrismServiceProvider::class])->create();');
     file_put_contents($directory.'/artisan', '<?php ini_set("display_errors", "stderr"); $app=require __DIR__."/bootstrap/app.php"; exit($app->handleCommand(new Symfony\\Component\\Console\\Input\\ArgvInput));');
     try {
         $process = new Process([PHP_BINARY, $root.'/tests/Fixtures/Concurrency/handlers.php', $directory, ...$arguments], $directory, ['PAYLOAD_TOOLS_RAN' => $directory.'/ran.txt'], timeout: 120);
@@ -152,14 +158,59 @@ class HandlerTestMagic
 
 class HandlerTestModel extends Model {}
 
+class HandlerTestEntity implements QueueableEntity
+{
+    public function getQueueableId(): int
+    {
+        return 1;
+    }
+
+    public function getQueueableRelations(): array
+    {
+        return [];
+    }
+
+    public function getQueueableConnection(): ?string
+    {
+        return null;
+    }
+}
+
+class HandlerTestEntities extends HandlerTestEntity implements QueueableCollection
+{
+    public function getQueueableClass(): string
+    {
+        return HandlerTestEntity::class;
+    }
+
+    public function getQueueableIds(): array
+    {
+        return [1];
+    }
+}
+
 class HandlerTestJob
 {
     use SerializesModels;
 }
 
+/** Handlers may be sent from this file, so it stays until this process ends. */
+function handlerTestNames(): void
+{
+    static $file = null;
+
+    if ($file === null) {
+        $file = sys_get_temp_dir().'/handler-names-'.getmypid().'.php';
+        @unlink($file);
+        register_shutdown_function(fn (): bool => @unlink($file));
+        WrittenHandlers::declareNames($file);
+    }
+}
+
 beforeEach(function (): void {
     $this->ran = tempnam(sys_get_temp_dir(), 'ran');
     putenv('PAYLOAD_TOOLS_RAN='.$this->ran);
+    handlerTestNames();
 });
 
 afterEach(function (): void {
@@ -218,6 +269,55 @@ it('runs the same handlers as the sync driver in real processes', function (): v
         ->and($report['process']['ran'])->toBe($report['sync']['ran'], "Seed {$seed}")
         ->and($report['sync']['here'])->toBe(8);
 })->repeat(2);
+
+it('sends a handler only when its code means the same in another process', function (): void {
+    $report = handlerTestProbe(['written']);
+    $cases = [...array_keys(WrittenHandlers::THERE), ...WrittenHandlers::here()];
+
+    expect($report['answers'])->toEqualCanonicalizing(array_fill_keys($cases, 'called'))
+        ->and(array_keys($report['answers']))->toEqualCanonicalizing($cases)
+        ->and($report['ran'])->toBe(array_fill(0, count($cases), 'called'))
+        ->and(array_sum($report['here']))->toBe(count(WrittenHandlers::here()));
+});
+
+it('compares the code of a handler with the code that is sent', function (): void {
+    foreach (WrittenHandlers::cases($this->ran.'.php') as $case => $handler) {
+        expect(arriveUnchanged($handler))->toBe(! in_array($case, WrittenHandlers::here(), true), $case)
+            ->and($handler())->toStartWith('called ', $case);
+    }
+});
+
+it('takes only the same code for the code of a handler', function (string $sent, bool $isExact): void {
+    $handler = fn (string $city = ''): string => strtoupper($city).PHP_EOL;
+    $as = new class($handler, $sent) extends ReflectionClosure
+    {
+        public function __construct(Closure $handler, private readonly string $sent)
+        {
+            parent::__construct($handler);
+        }
+
+        public function getCode(): string
+        {
+            return $this->sent;
+        }
+    };
+
+    expect((new SentCode)->isExact($as))->toBe($isExact);
+})->with([
+    'the same' => ["fn (string \$city = ''): string => strtoupper(\$city).PHP_EOL", true],
+    'full names and other spaces' => ["fn(string \$city='') : string\n=> \\strtoupper(\$city) . \\PHP_EOL /* a */", true],
+    'another text' => ["fn (string \$city = 'a'): string => strtoupper(\$city).PHP_EOL", false],
+    'another variable' => ["fn (string \$city = ''): string => strtoupper(\$town).PHP_EOL", false],
+    'another function' => ["fn (string \$city = ''): string => strtolower(\$city).PHP_EOL", false],
+    'another constant' => ["fn (string \$city = ''): string => strtoupper(\$city).PHP_OS", false],
+    'a function of a namespace' => ["fn (string \$city = ''): string => \\Far\\strtoupper(\$city).PHP_EOL", false],
+    'another type' => ["fn (string \$city = ''): mixed => strtoupper(\$city).PHP_EOL", false],
+    'more' => ["fn (string \$city = ''): string => strtoupper(\$city).PHP_EOL.PHP_EOL", false],
+    'less' => ["fn (string \$city = ''): string => strtoupper(\$city)", false],
+    'more behind it' => ["fn (string \$city = ''): string => strtoupper(\$city).PHP_EOL; exit", false],
+    'static' => ["static fn (string \$city = ''): string => strtoupper(\$city).PHP_EOL", false],
+    'nothing' => ['', false],
+]);
 
 it('does so with every driver that may serialize', function (string $kind): void {
     foreach ([...HandlerCases::here(), ...HandlerCases::THERE] as $case) {
@@ -326,10 +426,23 @@ it('does not take a value for known when it cannot tell', function (Closure $mak
     'tool with a method that is not there' => fn (): Tool => tap(new Tool, fn (Tool $tool): mixed => (fn (): array => $this->fn = ['No', 'method'])->call($tool)),
     'tool with a callback' => fn (): Tool => (new Tool)->using(closuresOnTheirOwnLines()[0])->failed(closuresOnTheirOwnLines()[1]),
     'model' => fn (): Model => new HandlerTestModel,
+    'collection of models' => fn (): ModelCollection => new ModelCollection,
     'object that serializes models' => fn (): HandlerTestJob => new HandlerTestJob,
     'date with something of its own' => fn (): Carbon => (new Carbon)->settings(['macros' => ['name' => fn (): string => 'a']]),
     'object of PHP' => fn (): ArrayObject => new ArrayObject,
     'object of PHP that says nothing about it' => fn (): SplFileInfo => new SplFileInfo('a'),
+    'object that is sent by its key' => fn (): QueueableEntity => new HandlerTestEntity,
+    'objects that are sent by their keys' => fn (): QueueableCollection => new HandlerTestEntities,
+    'object that serializes itself in the old way' => function (): object {
+        $file = tempnam(sys_get_temp_dir(), 'handler');
+        file_put_contents($file, '<?php class Old'.bin2hex(random_bytes(8)).' implements Serializable { public function serialize() { return ""; } public function unserialize($data) {} } return get_declared_classes();');
+        $classes = @require $file;
+        $class = end($classes);
+        // The file stays until its time was read.
+        register_shutdown_function(fn (): bool => @unlink($file));
+
+        return new $class;
+    },
     'exception' => fn (): Exception => new Exception,
     'object of a class without a name' => fn (): object => new class {},
     'resource' => fn (): mixed => STDERR,

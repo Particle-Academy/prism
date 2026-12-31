@@ -9,6 +9,8 @@ use Carbon\CarbonImmutable;
 use Closure;
 use DateTime;
 use DateTimeImmutable;
+use Illuminate\Contracts\Queue\QueueableCollection;
+use Illuminate\Contracts\Queue\QueueableEntity;
 use Illuminate\Queue\QueueServiceProvider;
 use Illuminate\Support\Carbon as LaravelCarbon;
 use Laravel\SerializableClosure\Serializers\Native;
@@ -31,7 +33,7 @@ use UnitEnum;
  */
 class SentValues
 {
-    /** More than this does not fit into what the process driver can send. */
+    /** Looking through more than this takes too long. */
     private const MOST_VALUES = 10_000;
 
     private const DATES = [DateTime::class, DateTimeImmutable::class, Carbon::class, CarbonImmutable::class, LaravelCarbon::class];
@@ -39,20 +41,17 @@ class SentValues
     /** The handler of a tool in an array of its properties. */
     private const HANDLER = "\0*\0fn";
 
-    /** The code of a sent closure has another name than the function it was. */
-    private const NAME_OF_THE_FUNCTION = [T_FUNC_C, T_METHOD_C];
-
-    /** @var array<string, array{starts: array<int, int>, names: array<int, true>, calls: array<int, list<string>>}> by file: on which lines functions start, ask for their name, and call a method of a class */
-    private array $lines = [];
-
     /** @var array<class-string, bool> */
     private array $classes = [];
 
     private readonly LoadedCode $code;
 
+    private readonly SentCode $sources;
+
     public function __construct(?LoadedCode $code = null)
     {
         $this->code = $code ?? LoadedCode::ofThisProcess();
+        $this->sources = new SentCode;
     }
 
     public function arriveUnchanged(mixed $sent): bool
@@ -116,16 +115,12 @@ class SentValues
     private function sentWith(Closure $closure): ?array
     {
         $function = new ReflectionClosure($closure);
-        // Reads the source, so it comes before the question whether the file has changed.
-        $function->getCode();
         $scope = $function->getClosureScopeClass();
 
-        if (! $this->isAloneOnItsLines($function)) {
-            return null;
-        }
-
-        // A function with a name does not arrive as a closure, unless it is a method.
-        if ($scope instanceof ReflectionClass ? ! $this->arrives($scope) : ! str_contains($function->getName(), '{closure')) {
+        // Both read the source, so they come before the question whether the file has changed.
+        if (! $this->sources->isExact($function)
+            || ! $this->code->isUnchanged((string) $function->getFileName())
+            || ($scope instanceof ReflectionClass && ! $this->arrives($scope))) {
             return null;
         }
 
@@ -134,84 +129,7 @@ class SentValues
         }
 
         // Without its object a closure belongs to the class that declares it, not to the one it was called on.
-        return $function->getClosureCalledClass()?->getName() === $scope?->getName() && ! $this->mayCallItsObject($function)
-            ? [$function->getUseVariables()]
-            : null;
-    }
-
-    /** An object the closure does not name is not sent, but self::method() would still have been called on it. */
-    private function mayCallItsObject(ReflectionClosure $closure): bool
-    {
-        if (($object = $closure->getClosureThis()) === null) {
-            return false;
-        }
-
-        $class = new ReflectionClass($object);
-
-        if ($class->hasMethod('__callStatic')) {
-            return true;
-        }
-
-        foreach ($this->lines[(string) $closure->getFileName()]['calls'] as $line => $methods) {
-            foreach ($line >= $closure->getStartLine() && $line <= $closure->getEndLine() ? $methods : [] as $method) {
-                if ($class->hasMethod($method) && ! $class->getMethod($method)->isStatic()) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    /** A closure is sent as the code found at its lines, which is certain when no other function starts there. */
-    private function isAloneOnItsLines(ReflectionClosure $closure): bool
-    {
-        $file = $closure->getFileName();
-        $first = $closure->getStartLine();
-        $last = $closure->getEndLine();
-
-        if ($file === false || $first === false || $last === false) {
-            return false;
-        }
-
-        $lines = $this->lines[$file] ??= $this->linesOf($file);
-
-        foreach (array_keys($lines['names']) as $line) {
-            if ($line >= $first && $line <= $last) {
-                return false;
-            }
-        }
-
-        return $this->code->isUnchanged($file)
-            && ($lines['starts'][$first] ?? 0) === 1
-            && ($last === $first || ! isset($lines['starts'][$last]));
-    }
-
-    /** @return array{starts: array<int, int>, names: array<int, true>, calls: array<int, list<string>>} */
-    private function linesOf(string $file): array
-    {
-        $starts = $names = $calls = [];
-        $last = null;
-
-        foreach (token_get_all((string) file_get_contents($file)) as $token) {
-            if (! is_array($token) || in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
-                $last = is_array($token) ? $last : null;
-
-                continue;
-            }
-
-            if ($last === T_DOUBLE_COLON) {
-                $calls[$token[2]][] = $token[1];
-            } elseif ($token[0] === T_FN || $token[0] === T_FUNCTION) {
-                $starts[$token[2]] = ($starts[$token[2]] ?? 0) + 1;
-            } elseif (in_array($token[0], self::NAME_OF_THE_FUNCTION, true)) {
-                $names[$token[2]] = true;
-            }
-
-            $last = $token[0];
-        }
-
-        return ['starts' => $starts, 'names' => $names, 'calls' => $calls];
+        return $function->getClosureCalledClass()?->getName() === $scope?->getName() ? [$function->getUseVariables()] : null;
     }
 
     /** @return array<array-key, mixed>|null null for an object that is not known to arrive as it is */
@@ -223,7 +141,7 @@ class SentValues
             return null;
         }
 
-        if ($object instanceof stdClass && $object::class === stdClass::class) {
+        if ($object::class === stdClass::class) {
             return (array) $object;
         }
 
@@ -274,7 +192,8 @@ class SentValues
     private function arrives(ReflectionClass $class): bool
     {
         return $this->classes[$class->getName()] ??= ! $class->isAnonymous()
-            && ! $class->implementsInterface(Serializable::class)
+            // Laravel sends the last two by their key.
+            && ! array_intersect($class->getInterfaceNames(), [Serializable::class, QueueableEntity::class, QueueableCollection::class])
             && array_filter(['__serialize', '__unserialize', '__sleep', '__wakeup'], $class->hasMethod(...)) === []
             && $this->isUnchanged($class);
     }
@@ -304,7 +223,7 @@ class SentValues
         return true;
     }
 
-    /** Laravel changes captured models only, and those are not accepted. */
+    /** Laravel changes only what it can load again by its key, and that is not accepted. */
     private function sendsCapturedValuesAsTheyAre(): bool
     {
         $change = Native::$transformUseVariables;

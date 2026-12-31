@@ -16,27 +16,57 @@ class RandomHandlers
 {
     use CallsTools;
 
+    /** A tilde is a space or a new line. */
     private const CLOSURES = [
-        "fn (string \$city = ''): string => HandlerCases::ran('NAME')",
-        "static fn (string \$city = ''): string => HandlerCases::ran('NAME')",
-        "function (string \$city = ''): string {| static \$times = 0;| return HandlerCases::ran('NAME'); }",
-        "function (string \$city = ''): string {| return (fn (): string => HandlerCases::ran('NAME'))();| }",
-        '(new CLASS)->method(...)',
-        'CLASS::handler(...)',
-        'CLASS::handlerOfThisClass()',
-        'CLASS::called(...)',
+        "fn (string \$city = ''): string => HandlerCases::ran('@name')",
+        "static fn (string \$city = ''): string => HandlerCases::ran('@name')",
+        "function (string \$city = ''): string {~ static \$times = 0;~ return HandlerCases::ran('@name'); }",
+        "function (string \$city = ''): string {~ return (fn (): string => HandlerCases::ran('@name'))();~ }",
+        "fn (string \$city = '', string \$name = @constant): string => HandlerCases::ran('@name '.\$name)",
+        "static fn (string \$city = ''): string => HandlerCases::ran('@name '.@value.@value)",
+        "function (string \$city = ''): string {~ \$value = @value;~ return HandlerCases::ran('@name '.\$value); }",
+        "function (string \$city = '', object \$of = new HandlerNamed()): string {~ return HandlerCases::ran('@name '.\$of->name()); }",
+        "function (string \$city = '', ?HandlerNamed \$of = new HandlerNamed): string {~ return HandlerCases::ran('@name '.\$of->name()); }",
+        '(new @class)->method(...)',
+        '@class::handler(...)',
+        '@class::handlerOfThisClass()',
+        '@class::called(...)',
         '(new CityService)->handler()',
         '(new CityService)->selfHandler()',
+        'Methods::plain(...)',
+        'Methods::reversed(...)',
+        'Methods::written(...)',
+        'Methods::open()',
+        '(new Methods)->bound(...)',
+        '(new Methods)->inner()',
+        '(new Methods)->anything(...)',
     ];
 
-    private const NAMED = ["[CLASS::class, 'handler']", "[new CLASS, 'method']", "[new CityService, 'forecast']"];
+    /** What a name says depends on the namespace. */
+    private const CONSTANTS = [
+        'HANDLER_NAME', 'namespace\HANDLER_NAME', '\HANDLER_NAME', 'DISTANT_NAME', 'Far\FAR_NAME',
+        'HandlerNamed::NAME', 'namespace\HandlerNamed::NAME', '\HandlerNamed::NAME', 'Distant::NAME', 'Far\FarNamed::NAME',
+        'Distant::class', '__NAMESPACE__', '__CLASS__', 'PHP_OS',
+    ];
+
+    private const VALUES = [
+        ...self::CONSTANTS,
+        'handler_name()', 'namespace\handler_name()', '\handler_name()', '\Written\handler_name()', 'distant_name()', 'grouped_name()', 'Far\far_name()',
+        '(new HandlerNamed)->name()', '__LINE__', "strtoupper('a')", "(true ? 'a' : HANDLER_NAME)",
+    ];
+
+    private const NAMED = ["[@class::class, 'handler']", "[new @class, 'method']", "[new CityService, 'forecast']", "[Methods::class, 'plain']"];
 
     private const HOLDERS = [
-        "(function () {| \$kept = CLOSURE;| return fn (string \$city = ''): string => \$kept(\$city); })()",
-        "(function () {| \$kept = ['a' => [CLOSURE]];| return fn (string \$city = ''): string => \$kept['a'][0](\$city); })()",
-        'HandlerCases::handlerWith(new Keeper(|CLOSURE))',
-        'HandlerCases::handlerWith(new \ArrayObject([|new SerializableClosure(CLOSURE)]))',
-        '(new CityService(keeper: new Keeper(CLOSURE)))->keptHandler()',
+        "(function () {~ \$kept = @closure;~ return fn (string \$city = ''): string => \$kept(\$city); })()",
+        "(function () {~ \$kept = ['a' => [@closure]];~ return fn (string \$city = ''): string => \$kept['a'][0](\$city); })()",
+        'HandlerCases::handlerWith(new Keeper(~@closure))',
+        'HandlerCases::handlerWith(new \ArrayObject([~new SerializableClosure(@closure)]))',
+        '(new CityService(keeper: new Keeper(@closure)))->keptHandler()',
+        'match (true) {~ default => @closure~ }',
+        'match (true) {~ default => @closure,~ }',
+        '(true ?~ @closure~ : null)',
+        '[~@closure][0]',
     ];
 
     private readonly Randomizer $random;
@@ -49,15 +79,13 @@ class RandomHandlers
     /** @return array<string, callable> */
     public function load(string $file, int $count): array
     {
-        $source = '<?php namespace Tests\Fixtures\Concurrency; use Laravel\SerializableClosure\SerializableClosure; return [';
+        $handlers = [];
 
         for ($i = 0; $i < $count; $i++) {
-            $source .= $this->space()."'tool{$i}' => ".$this->handler("tool{$i}").',';
+            $handlers["tool{$i}"] = $this->handler("tool{$i}");
         }
 
-        file_put_contents($file, $source.PHP_EOL.'];');
-
-        return require $file;
+        return WrittenHandlers::load($file, $handlers, $this->random->getInt(0, 3), $this->space(...));
     }
 
     /**
@@ -103,7 +131,7 @@ class RandomHandlers
         $closure = $this->written(self::CLOSURES, $name);
 
         for ($held = $this->random->getInt(-2, 2); $held > 0; $held--) {
-            $closure = str_replace('CLOSURE', $closure, $this->written(self::HOLDERS, $name));
+            $closure = str_replace('@closure', $closure, $this->written(self::HOLDERS, $name));
         }
 
         return $closure;
@@ -112,13 +140,23 @@ class RandomHandlers
     /** @param  list<string>  $ways */
     private function written(array $ways, string $name): string
     {
-        $way = str_replace(['NAME', 'CLASS'], [$name, ['CityTool', 'FarCityTool'][$this->random->getInt(0, 1)]], $ways[$this->random->getInt(0, count($ways) - 1)]);
+        return (string) preg_replace_callback('/@(?:name|class|constant|value)|~/', fn (array $place): string => match ($place[0]) {
+            '@name' => $name,
+            '@class' => $this->one(['CityTool', 'FarCityTool']),
+            '@constant' => $this->one(self::CONSTANTS),
+            '@value' => $this->one(self::VALUES),
+            default => $this->space(),
+        }, $this->one($ways));
+    }
 
-        return (string) preg_replace_callback('/[|]/', $this->space(...), $way);
+    /** @param  list<string>  $of */
+    private function one(array $of): string
+    {
+        return $of[$this->random->getInt(0, count($of) - 1)];
     }
 
     private function space(): string
     {
-        return $this->random->getInt(0, 2) === 0 ? ' ' : PHP_EOL;
+        return $this->random->getInt(0, 2) === 0 ? ' ' : "\n";
     }
 }
