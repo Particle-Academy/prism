@@ -26,7 +26,8 @@ it('preserves measured port rows and only clears agreement when the executed PHP
     file_put_contents($directory.'/vendor/autoload.php', '<?php require '.var_export($root.'/vendor/autoload.php', true).';');
 
     try {
-        $command = [PHP_BINARY, $directory.'/dev/generate-embedding-corpus.php'];
+        // Everything but deprecations: an old package may have some, and they would stand before the answer.
+        $command = [PHP_BINARY, '-d', 'error_reporting='.(E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED), $directory.'/dev/generate-embedding-corpus.php'];
         if ($scenario === 'unknown-flag') {
             $command[] = '--unknown';
         } elseif ($write) {

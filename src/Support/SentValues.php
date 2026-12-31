@@ -10,6 +10,7 @@ use Closure;
 use DateTime;
 use DateTimeImmutable;
 use DateTimeInterface;
+use DateTimeZone;
 use Illuminate\Contracts\Queue\QueueableCollection;
 use Illuminate\Contracts\Queue\QueueableEntity;
 use Illuminate\Queue\QueueServiceProvider;
@@ -149,7 +150,7 @@ class SentValues
 
         if ($object instanceof DateTimeInterface && in_array($object::class, self::DATES, true)) {
             // A date is sent as its text and zone. Whatever else was set on it may get lost, and one text can stand for two times.
-            $sent = new ($object::class)($object->format('Y-m-d H:i:s.u'), $object->getTimezone());
+            $sent = new ($object::class)($object->format('Y-m-d H:i:s.u'), new DateTimeZone($this->partsOf($object)['timezone']));
 
             return $sent->getTimestamp() === $object->getTimestamp() && $this->partsOf($sent) === $this->partsOf($object) ? [] : null;
         }
