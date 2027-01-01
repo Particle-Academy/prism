@@ -1,0 +1,199 @@
+[
+    {
+        "difference": "*",
+        "modes": [
+            "stream"
+        ],
+        "providers": [
+            "deepseek",
+            "gemini",
+            "groq",
+            "mistral",
+            "ollama",
+            "xai",
+            "z"
+        ],
+        "when": {
+            "max_steps": 0
+        },
+        "reason": "A stream with withMaxSteps(0) throws before it sends a request."
+    },
+    {
+        "difference": "*",
+        "providers": [
+            "perplexity"
+        ],
+        "when": {
+            "tools": true
+        },
+        "reason": "Perplexity: tools throw before a request is sent."
+    },
+    {
+        "difference": "*",
+        "providers": [
+            "z"
+        ],
+        "modes": [
+            "structured"
+        ],
+        "when": {
+            "tools": true
+        },
+        "reason": "Z: tools with structured output throw before a request is sent."
+    },
+    {
+        "difference": "*",
+        "providers": [
+            "deepseek",
+            "groq",
+            "ollama",
+            "xai"
+        ],
+        "modes": [
+            "structured"
+        ],
+        "when": {
+            "tools": true
+        },
+        "reason": "DeepSeek, Groq, Ollama and xAI: tools are sent and run for structured output."
+    },
+    {
+        "difference": "requests: fewer are sent",
+        "whole_case": true,
+        "reason": "A step that reports tool calls but has none to run ends the generation."
+    },
+    {
+        "difference": "events: StepStartEvent is *",
+        "reason": "A StepStartEvent comes first when a stream is empty or fails before its first content."
+    },
+    {
+        "difference": "events: *.messageId is filled in",
+        "providers": [
+            "ollama"
+        ],
+        "reason": "Ollama: every stream step has a messageId."
+    },
+    {
+        "difference": "*oolCall*d is filled in",
+        "providers": [
+            "ollama"
+        ],
+        "reason": "Ollama: a tool call without an id gets one."
+    },
+    {
+        "difference": "*.functionCall.id is added",
+        "providers": [
+            "gemini"
+        ],
+        "reason": "Gemini: a call without an id gets a unique one, which is sent back with its result."
+    },
+    {
+        "difference": "*.functionResponse.id is added",
+        "providers": [
+            "gemini"
+        ],
+        "reason": "Gemini: a call without an id gets a unique one, which is sent back with its result."
+    },
+    {
+        "difference": "response.*oolCall*d changes",
+        "providers": [
+            "gemini"
+        ],
+        "reason": "Gemini: a call without an id gets a unique one, which is sent back with its result."
+    },
+    {
+        "difference": "requests.*.body.tool_choice changes",
+        "providers": [
+            "z"
+        ],
+        "modes": [
+            "text"
+        ],
+        "reason": "Z: a forced tool choice is reset after the first step."
+    },
+    {
+        "difference": "response.*messages has fewer entries",
+        "providers": [
+            "z"
+        ],
+        "modes": [
+            "text"
+        ],
+        "reason": "Z: the final assistant message is no longer in messages twice."
+    },
+    {
+        "difference": "next request.*.messages has fewer entries",
+        "providers": [
+            "z"
+        ],
+        "modes": [
+            "text"
+        ],
+        "reason": "Z: the final assistant message is no longer in messages twice."
+    },
+    {
+        "difference": "response.steps.*.messages has more entries",
+        "modes": [
+            "structured"
+        ],
+        "reason": "A structured step's messages include its tool results, and end with the answer on OpenRouter."
+    },
+    {
+        "difference": "next request.*.messages has more entries",
+        "modes": [
+            "structured"
+        ],
+        "reason": "A structured step's messages include its tool results, and end with the answer on OpenRouter."
+    },
+    {
+        "difference": "response.* has more entries",
+        "providers": [
+            "perplexity"
+        ],
+        "whole_case": true,
+        "reason": "Perplexity: text and structured responses record a step, and messages end with the answer."
+    },
+    {
+        "difference": "response.*sage.*",
+        "providers": [
+            "mistral"
+        ],
+        "modes": [
+            "structured"
+        ],
+        "reason": "Mistral: structured output with tools counts the tokens of the text it discards."
+    },
+    {
+        "difference": "*",
+        "providers": [
+            "deepseek",
+            "xai"
+        ],
+        "modes": [
+            "structured"
+        ],
+        "when": {
+            "tools": false
+        },
+        "reason": "DeepSeek and xAI: structured output now reads tool calls, also when the request had no tools. DeepSeek also keeps its reasoning."
+    },
+    {
+        "difference": "response.*messages has fewer entries",
+        "providers": [
+            "mistral",
+            "openai"
+        ],
+        "modes": [
+            "structured"
+        ],
+        "whole_case": true,
+        "reason": "A step without tools to run has no empty ToolResultMessage."
+    },
+    {
+        "difference": "exception: TypeError *",
+        "providers": [
+            "perplexity"
+        ],
+        "reason": "Perplexity: an answer with null as its content or without usage still fails, in another place."
+    }
+]
