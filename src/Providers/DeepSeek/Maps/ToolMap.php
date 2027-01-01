@@ -14,20 +14,26 @@ class ToolMap
      */
     public static function Map(array $tools): array
     {
-        return array_map(fn (Tool $tool): array => array_filter([
-            'type' => 'function',
-            'function' => [
-                'name' => $tool->name(),
-                'description' => $tool->description(),
-                ...$tool->hasParameters() ? [
-                    'parameters' => [
-                        'type' => 'object',
-                        'properties' => $tool->parametersAsArray(),
-                        'required' => $tool->requiredParameters(),
-                    ],
-                ] : [],
-            ],
-            'strict' => $tool->providerOptions('strict'),
-        ]), $tools);
+        return array_map(function (Tool $tool): array {
+            $strict = (bool) $tool->providerOptions('strict');
+
+            return [
+                'type' => 'function',
+                'function' => [
+                    'name' => $tool->name(),
+                    'description' => $tool->description(),
+                    ...$strict ? ['strict' => true] : [],
+                    ...$tool->hasParameters() ? [
+                        'parameters' => [
+                            'type' => 'object',
+                            'properties' => $tool->parametersAsArray(),
+                            'required' => $tool->requiredParameters(),
+                            // Strict mode requires additionalProperties: false on every object.
+                            ...$strict ? ['additionalProperties' => false] : [],
+                        ],
+                    ] : [],
+                ],
+            ];
+        }, $tools);
     }
 }

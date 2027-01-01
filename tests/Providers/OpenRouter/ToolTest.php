@@ -109,6 +109,7 @@ it('maps tools with strict mode', function (): void {
         'function' => [
             'name' => $tool->name(),
             'description' => $tool->description(),
+            'strict' => true,
             'parameters' => [
                 'type' => 'object',
                 'properties' => [
@@ -118,8 +119,8 @@ it('maps tools with strict mode', function (): void {
                     ],
                 ],
                 'required' => $tool->requiredParameters(),
+                'additionalProperties' => false,
             ],
         ],
-        'strict' => true,
     ]]);
 });
