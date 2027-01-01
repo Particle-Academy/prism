@@ -7,11 +7,14 @@ use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Facades\Tool;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StreamEndEvent;
 use Prism\Prism\Streaming\Events\TextDeltaEvent;
+use Prism\Prism\Streaming\Events\ThinkingEvent;
+use Prism\Prism\Streaming\Events\ToolResultEvent;
 use Prism\Prism\Support\BodyError;
 
 /*
@@ -117,6 +120,43 @@ it('tells the error of an Ollama stream whose only line is its end', function ()
     $events = unexplainedAsk('ollama', 'stream', unexplainedStream('ollama', [['error' => ['message' => null], 'done' => true, 'done_reason' => 'stop']]));
 
     expect($events->whereInstanceOf(ErrorEvent::class)->sole()->message)->toBe('No error message provided');
+});
+
+it('ends an Ollama stream well when its last line holds only an error without a reason and an answer came', function (array $message, string $type): void {
+    config()->set('prism.providers.ollama.api_key', 'k');
+    Http::fakeSequence()
+        ->push(unexplainedStream('ollama', [['model' => 'm', 'message' => ['role' => 'assistant', ...$message], 'done' => false], ['error' => ['message' => null], 'done' => true, 'done_reason' => 'stop']]))
+        ->push(unexplainedStream('ollama', [['model' => 'm', 'message' => ['role' => 'assistant', 'content' => 'Done'], 'done' => true, 'done_reason' => 'stop']]));
+    Http::preventStrayRequests();
+    $tool = Tool::as('pay')->for('t')->using(fn (): string => 'PAID');
+    $events = collect(iterator_to_array(Prism::text()->using('ollama', 'm')->withTools([$tool])->withMaxSteps(2)->withPrompt('go')->asStream(), false));
+
+    expect($events->whereInstanceOf(ErrorEvent::class)->all())->toBe([])
+        ->and($events->whereInstanceOf($type)->count())->toBe(1);
+})->with([
+    'text' => [['content' => 'Hi'], TextDeltaEvent::class],
+    'thinking' => [['content' => '', 'thinking' => 'Hm'], ThinkingEvent::class],
+    'a call' => [['content' => '', 'tool_calls' => [['function' => ['name' => 'pay', 'arguments' => []]]]], ToolResultEvent::class],
+]);
+
+it('forgets an error without a reason with its step', function (): void {
+    config()->set('prism.providers.xai.api_key', 'k');
+    Http::fakeSequence()
+        ->push(unexplainedStream('xai', [['error' => ['message' => null]], ['id' => 'c', 'model' => 'm', 'choices' => [['index' => 0, 'delta' => ['tool_calls' => [['index' => 0, 'id' => 'call00001', 'type' => 'function', 'function' => ['name' => 'pay', 'arguments' => '{}']]]], 'finish_reason' => 'tool_calls']]]]))
+        ->push(unexplainedStream('xai', [['id' => 'c', 'model' => 'm', 'choices' => [], 'usage' => ['prompt_tokens' => 1, 'completion_tokens' => 0, 'total_tokens' => 1]]]));
+    Http::preventStrayRequests();
+    $tool = Tool::as('pay')->for('t')->using(fn (): string => 'PAID');
+    $events = collect(iterator_to_array(Prism::text()->using('xai', 'm')->withTools([$tool])->withMaxSteps(2)->withPrompt('go')->asStream(), false));
+
+    expect($events->whereInstanceOf(ToolResultEvent::class)->count())->toBe(1)
+        ->and($events->whereInstanceOf(ErrorEvent::class)->all())->toBe([]);
+});
+
+it('throws the real error of a Perplexity run whose answer was streamed', function (): void {
+    expect(fn (): mixed => unexplainedAsk('perplexity', 'stream', unexplainedStream('perplexity', [
+        ['type' => 'response.output_text.delta', 'delta' => 'Hi'],
+        ['type' => 'response.completed', 'response' => ['id' => 'r', 'status' => 'completed', 'output' => [], 'error' => ['message' => 'THE_REASON']]],
+    ])))->toThrow(PrismException::class, 'THE_REASON');
 });
 
 it('fails a Replicate run that succeeded with nothing but an error field', function (string $way, mixed $output, bool $fails): void {
