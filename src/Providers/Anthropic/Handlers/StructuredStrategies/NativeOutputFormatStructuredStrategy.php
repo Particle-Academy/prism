@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace Prism\Prism\Providers\Anthropic\Handlers\StructuredStrategies;
 
 use Illuminate\Http\Client\Response as HttpResponse;
-use Illuminate\Support\Arr;
+use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Exceptions\PrismStructuredDecodingException;
 use Prism\Prism\Structured\Response as PrismResponse;
 
 class NativeOutputFormatStructuredStrategy extends AnthropicStructuredStrategy
@@ -33,11 +34,20 @@ class NativeOutputFormatStructuredStrategy extends AnthropicStructuredStrategy
 
     public function mutateResponse(HttpResponse $httpResponse, PrismResponse $prismResponse): PrismResponse
     {
-        $structured = json_decode($this->lastText($httpResponse), associative: true) ?? [];
+        $text = $this->documentText($httpResponse);
+        $document = json_decode($text, associative: true);
+        $ended = $prismResponse->finishReason === FinishReason::Stop;
+
+        if ($ended && ! is_array($document)) {
+            throw PrismStructuredDecodingException::make($text);
+        }
+
+        $structured = is_array($document) ? $document : [];
 
         return new PrismResponse(
             steps: $prismResponse->steps,
-            text: '',
+            // A step with an empty document is read again from its text.
+            text: $ended && $structured === [] ? $text : '',
             structured: $structured,
             finishReason: $prismResponse->finishReason,
             usage: $prismResponse->usage,
@@ -48,18 +58,24 @@ class NativeOutputFormatStructuredStrategy extends AnthropicStructuredStrategy
 
     /**
      * Claude can write text around a server tool call, in blocks of its own, so
-     * the JSON is in the last text block.
+     * the JSON is in the last text block. It can also write the JSON in several
+     * blocks, with thinking between them: then only all of them together are it.
      *
      * @link https://platform.claude.com/docs/en/build-with-claude/structured-outputs#considerations
      */
-    protected function lastText(HttpResponse $httpResponse): string
+    protected function documentText(HttpResponse $httpResponse): string
     {
-        $lastTextBlock = Arr::last(
-            $httpResponse->json('content') ?? [],
-            fn (array $content): bool => data_get($content, 'type') === 'text'
-        );
+        $texts = [];
 
-        return (string) data_get($lastTextBlock, 'text', '');
+        foreach ($httpResponse->json('content') ?? [] as $content) {
+            if (data_get($content, 'type') === 'text') {
+                $texts[] = (string) data_get($content, 'text', '');
+            }
+        }
+
+        $last = $texts === [] ? '' : $texts[count($texts) - 1];
+
+        return is_array(json_decode($last, associative: true)) ? $last : implode('', $texts);
     }
 
     protected function checkStrategySupport(): void
