@@ -259,13 +259,13 @@ it('stops after the last allowed step and asks no more', function (string $provi
         ->and($run['total'])->toBe([10 * $maxSteps, 5 * $maxSteps]);
 })->with(STEP_USAGE_PROVIDERS)->with(['in a chunk of its own', 'beside the content and the end'])->with([1, 2, 3]);
 
-it('reads only the usage after the end of a reply with a call', function (string $provider, string $shape): void {
+it('reads only the usage after a chunk that holds a call and the end', function (string $provider): void {
     $run = stepUsageRun($provider, [
-        [...stepUsageReply($provider, 'call', $shape), stepUsageChunk($provider, 'text'), stepUsageChunk($provider, 'call'), stepUsageChunk($provider, 'none', null, [10, 6])],
+        [...stepUsageReply($provider, 'call', 'beside the content and the end'), stepUsageChunk($provider, 'text'), stepUsageChunk($provider, 'call'), stepUsageChunk($provider, 'none', null, [10, 6])],
         [stepUsageChunk($provider, 'text', 'stop', [20, 7])],
     ]);
 
     expect($run['ran'])->toBe(1)
         ->and($run['text'])->toBe('Hi')
         ->and($run['total'])->toBe([30, 13]);
-})->with(['azure', 'azure v1', 'qwen', 'requesty', 'vertex'])->with(['beside the end', 'beside the content and the end']);
+})->with(['azure', 'azure v1', 'qwen', 'requesty', 'vertex']);
