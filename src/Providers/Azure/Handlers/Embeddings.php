@@ -71,7 +71,7 @@ class Embeddings
             throw PrismException::providerResponseError('Azure Error: Empty embeddings response');
         }
 
-        $error = BodyError::message($response->json());
+        $error = BodyError::messageOfReply($response->json());
 
         if ($error !== null) {
             throw PrismException::providerResponseError("Azure Error: {$error}");

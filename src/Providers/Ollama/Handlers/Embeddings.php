@@ -24,7 +24,7 @@ class Embeddings
         $response = $this->sendRequest($request);
         $data = $response->json();
 
-        if (! $data || BodyError::in($data)) {
+        if (! $data || BodyError::endsReply($data)) {
             throw PrismException::providerResponseError('Ollama Error: '.(BodyError::message($data, 'unknown') ?? 'unknown'));
         }
 

@@ -17,7 +17,7 @@ trait HandlesBatchResponse
      */
     protected function handleResponseErrors(?array $data): void
     {
-        if (data_get($data, 'type') === 'error' || BodyError::in($data)) {
+        if (data_get($data, 'type') === 'error' || BodyError::endsReply($data, 'id')) {
             throw PrismException::providerResponseError('Anthropic Error: '.BodyError::line($data));
         }
     }

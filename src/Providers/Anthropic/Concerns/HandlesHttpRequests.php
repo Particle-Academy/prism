@@ -68,7 +68,7 @@ trait HandlesHttpRequests
     {
         $data = $this->httpResponse->json();
 
-        if (data_get($data, 'type') === 'error' || BodyError::in($data)) {
+        if (data_get($data, 'type') === 'error' || BodyError::endsReply($data)) {
             throw PrismException::providerResponseError('Anthropic Error: '.BodyError::line($data));
         }
     }

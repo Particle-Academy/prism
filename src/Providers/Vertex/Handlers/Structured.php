@@ -163,7 +163,7 @@ class Structured
      */
     protected function validateResponse(array $data): void
     {
-        if (! $data || BodyError::in($data)) {
+        if (! $data || BodyError::endsReply($data)) {
             throw PrismException::providerResponseError('Vertex Error: '.BodyError::line($data, 'code'));
         }
 

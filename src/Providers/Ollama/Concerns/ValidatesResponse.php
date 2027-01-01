@@ -14,7 +14,7 @@ trait ValidatesResponse
      */
     protected function validateResponse(array $data): void
     {
-        if (! $data || BodyError::in($data)) {
+        if (! $data || BodyError::endsReply($data)) {
             throw PrismException::providerResponseError('Ollama Error: '.(BodyError::message($data, 'unknown') ?? 'unknown'));
         }
     }

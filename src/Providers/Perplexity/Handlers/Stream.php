@@ -156,8 +156,9 @@ class Stream
                 }
             }
 
-            // A run that says both that it completed and that it failed.
-            if ($terminal && ($run['status'] ?? null) === 'completed') {
+            // A run that says both that it completed and that it failed. What was
+            // streamed is an answer, also where the run leaves it out.
+            if ($terminal && ($run['status'] ?? null) === 'completed' && ($text === '' || $this->hasError($run))) {
                 try {
                     $this->assertNoBodyError($run, $response->header('X-Request-ID') ?: null);
                 } catch (PrismException $exception) {

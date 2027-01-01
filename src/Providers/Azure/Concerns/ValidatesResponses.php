@@ -19,7 +19,7 @@ trait ValidatesResponses
             throw PrismException::providerResponseError('Azure Error: Empty response');
         }
 
-        $error = BodyError::message($data);
+        $error = BodyError::messageOfReply($data);
 
         if ($error !== null) {
             throw PrismException::providerResponseError("Azure Error: {$error}");

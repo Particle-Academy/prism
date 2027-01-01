@@ -176,7 +176,7 @@ class Structured
      */
     protected function validateResponse(array $data): void
     {
-        if (! $data || BodyError::in($data)) {
+        if (! $data || BodyError::endsReply($data)) {
             throw PrismException::providerResponseError('Gemini Error: '.BodyError::line($data, 'code'));
         }
 

@@ -26,12 +26,12 @@ trait ValidatesResponse
             ));
         }
 
-        if (BodyError::in($data)) {
+        if (BodyError::endsReply($data)) {
             throw PrismException::providerResponseError(vsprintf(
                 'Mistral Error: [%s] %s',
                 [
                     BodyError::label(data_get($data, 'error.type')),
-                    BodyError::text(ErrorText::of(data_get($data, 'error.message'))) ?? BodyError::message($data, 'unknown'),
+                    BodyError::text(ErrorText::of(data_get($data, 'error.message'))) ?? BodyError::message($data, 'unknown') ?? 'unknown',
                 ]
             ));
         }

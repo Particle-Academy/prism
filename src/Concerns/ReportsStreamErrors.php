@@ -88,6 +88,10 @@ trait ReportsStreamErrors
     {
         $read = StreamedChoice::first($chunk, $provider, $holds);
 
+        if (BodyError::givesNoReason($chunk)) {
+            $this->state->noteUnexplainedError();
+        }
+
         if (is_array($chunk) && ! in_array($chunk['choices'] ?? null, [null, '', []], true)) {
             $this->state->noteChoices(($read['choices'] ?? []) !== []);
         }
@@ -104,13 +108,14 @@ trait ReportsStreamErrors
      * of the provider says that the reply is whole, and it says nothing about a
      * call: one that stands without a finish reason may be cut off. The same is
      * so when only choices with another index came, as the reply Prism reads
-     * never did. That is reported and the step ends in an error.
+     * never did, and when an error without a reason is all that came. That is
+     * reported and the step ends in an error.
      *
      * @return Generator<int, ErrorEvent, mixed, FinishReason>
      */
     protected function endWithoutReason(string $provider, bool $holdsCall): Generator
     {
-        if ($this->state->hasEndMark() && ! $holdsCall && ! $this->state->holdsOnlyOtherChoices()) {
+        if ($this->state->hasEndMark() && ! $holdsCall && ! $this->state->holdsOnlyOtherChoices() && ! $this->state->holdsOnlyAnError()) {
             return FinishReason::Stop;
         }
 

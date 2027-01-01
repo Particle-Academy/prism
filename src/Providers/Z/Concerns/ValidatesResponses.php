@@ -18,7 +18,7 @@ trait ValidatesResponses
             throw PrismException::providerResponseError('Z Error: Empty response');
         }
 
-        $error = BodyError::message($data);
+        $error = BodyError::messageOfReply($data);
 
         if ($error !== null) {
             throw PrismException::providerResponseError("Z Error: {$error}");

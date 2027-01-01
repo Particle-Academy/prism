@@ -44,7 +44,7 @@ trait HandlesPredictions
         }
 
         $data = $response->json();
-        $error = isset($data['id']) ? null : BodyError::message($data);
+        $error = isset($data['id']) ? null : BodyError::messageOfReply($data);
 
         if ($error !== null) {
             throw new PrismException("Replicate prediction failed: {$error}");
