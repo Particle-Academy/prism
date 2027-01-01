@@ -36,6 +36,7 @@ use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
+use Prism\Prism\Streaming\ToolCallPieces;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -102,9 +103,14 @@ class Stream
         $thinkingOpen = false;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
-            $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($response->getBody()));
+            $callsComplete = ! $failed && ToolCallPieces::endWith($stepFinishReason, $this->state->toolCalls());
+            $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($this->streamBody($response->getBody(), $callsComplete)), $callsComplete);
 
             if ($data === null) {
+                if ($this->streamBrokeOff) {
+                    break;
+                }
+
                 continue;
             }
 

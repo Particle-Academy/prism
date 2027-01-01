@@ -202,13 +202,17 @@ class Stream
         $emptyReads = 0;
 
         while (! feof($stream)) {
+            $callsComplete = ! $failed && ToolCallPieces::endWith($stepFinishReason, $toolCalls);
             $line = yield from $this->readStreamValue(function () use ($stream, $deadline): string|false {
                 $deadline?->enforce(fn (): bool => fclose($stream));
                 $line = fgets($stream);
                 $deadline?->enforce(fn (): bool => fclose($stream));
 
                 return $line;
-            });
+            }, $callsComplete);
+            if ($this->streamBrokeOff) {
+                break;
+            }
             if ($line === false) {
                 // A read that waited out its whole timeout, or a long run of
                 // empty reads, is a silent stream: it ends here even when the
@@ -216,6 +220,10 @@ class Stream
                 $timedOut = stream_get_meta_data($stream)['timed_out'];
 
                 if ($timedOut || ++$emptyReads >= self::MAX_EMPTY_READS) {
+                    if ($callsComplete) {
+                        break;
+                    }
+
                     fclose($stream);
 
                     throw (new PrismException('The Azure v1 stream sent nothing for '.($timedOut ? 'a whole read timeout' : self::MAX_EMPTY_READS.' reads').'; it was stopped.'))
@@ -229,7 +237,7 @@ class Stream
 
             $emptyReads = 0;
 
-            $line = trim($line);
+            $line = trim((string) $line);
             if ($line === '') {
                 continue;
             }
@@ -253,6 +261,11 @@ class Stream
             try {
                 $data = $this->firstChoice(json_decode($payload, true, flags: JSON_THROW_ON_ERROR), 'Azure');
             } catch (Throwable $e) {
+                // The reply has ended with its calls: only usage is lost.
+                if ($callsComplete) {
+                    break;
+                }
+
                 fclose($stream);
 
                 throw (new PrismStreamDecodeException('Azure', $e))->withStreamFailureUsage($this->streamFailureUsage());
@@ -450,11 +463,12 @@ class Stream
         }
 
         while (true) {
-            $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($body));
+            $callsComplete = ! $failed && ToolCallPieces::endWith($stepFinishReason, $toolCalls);
+            $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($this->streamBody($body, $callsComplete)), $callsComplete);
 
             if ($data === null) {
                 // A server may keep the connection open after its end mark.
-                if ($body->eof() || ($stepFinishReason instanceof FinishReason && $this->state->hasEndMark())) {
+                if ($this->streamBrokeOff || $body->eof() || ($stepFinishReason instanceof FinishReason && $this->state->hasEndMark())) {
                     break;
                 }
 
