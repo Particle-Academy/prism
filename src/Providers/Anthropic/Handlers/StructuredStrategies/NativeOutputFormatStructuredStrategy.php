@@ -63,6 +63,8 @@ class NativeOutputFormatStructuredStrategy extends AnthropicStructuredStrategy
      * Claude can write text around a server tool call, in blocks of its own, so
      * the JSON is in the last text block. It can also write the JSON in several
      * blocks, with thinking between them: then only all of them together are it.
+     * An empty document after one that holds something answers nothing: the
+     * texts together are no JSON then, and the reply is refused.
      *
      * @link https://platform.claude.com/docs/en/build-with-claude/structured-outputs#considerations
      */
@@ -78,7 +80,27 @@ class NativeOutputFormatStructuredStrategy extends AnthropicStructuredStrategy
 
         $last = $texts === [] ? '' : $texts[count($texts) - 1];
 
-        return is_array(json_decode($last, associative: true)) ? $last : implode('', $texts);
+        $document = json_decode($last, associative: true);
+
+        return is_array($document) && ($document !== [] || ! $this->holdsDocument(array_slice($texts, 0, -1)))
+            ? $last
+            : implode('', $texts);
+    }
+
+    /**
+     * @param  list<string>  $texts
+     */
+    protected function holdsDocument(array $texts): bool
+    {
+        foreach ([...$texts, implode('', $texts)] as $text) {
+            $document = json_decode($text, associative: true);
+
+            if (is_array($document) && $document !== []) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     protected function checkStrategySupport(): void

@@ -47,6 +47,9 @@ it('reads the document of the text blocks', function (array $blocks, array $expe
     'words and then the document' => [['Let me look. ', null, '{"result":"hello"}'], ['result' => 'hello']],
     'an example and then the document' => [['{"result":"first"}', null, '{"result":"last"}'], ['result' => 'last']],
     'an empty object after words' => [['Nothing found. ', '{}'], []],
+    'an empty list after words' => [['Nothing found. ', '[]'], []],
+    'an empty object after an empty one' => [['{}', null, '{}'], []],
+    'an empty object and then the document' => [['{}', null, '{"result":"hello"}'], ['result' => 'hello']],
 ]);
 
 it('shows the text when no document is in it', function (array $blocks, string $text): void {
@@ -59,6 +62,10 @@ it('shows the text when no document is in it', function (array $blocks, string $
     'a number' => [['5'], '5'],
     'no text' => [[null], ''],
     'the document and then words' => [['{"result":"hello"}', ' Done.'], '{"result":"hello"} Done.'],
+    'the document and then an empty object' => [['{"result":"hello"}', null, '{}'], '{"result":"hello"}{}'],
+    'the document and then an empty list' => [['{"result":"hello"}', '[]'], '{"result":"hello"}[]'],
+    'the document in pieces and then an empty object' => [['{"result":', null, '"hello"}', '{}'], '{"result":"hello"}{}'],
+    'the document, words and then an empty object' => [['{"result":"hello"}', ' Or: ', '{}'], '{"result":"hello"} Or: {}'],
 ]);
 
 it('keeps a reply that was cut off without an error', function (): void {
