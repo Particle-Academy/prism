@@ -29,7 +29,7 @@ class Results
     /**
      * @return BatchResultItem[]
      */
-    public function handle(string $batchId): array
+    public function handle(#[\SensitiveParameter] string $batchId): array
     {
         $response = $this->client->withOptions(['stream' => true])->get('messages/batches/'.RequestPath::segment($batchId, 'batch id').'/results');
 

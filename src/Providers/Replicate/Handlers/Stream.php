@@ -127,7 +127,7 @@ class Stream
      *
      * @return Generator<StreamEvent>
      */
-    protected function processSSEStream(string $streamUrl, string $predictionId): Generator
+    protected function processSSEStream(string $streamUrl, #[\SensitiveParameter] string $predictionId): Generator
     {
         $this->streamFailureTracker ??= new StreamFailureUsageTracker('replicate', 0);
 
@@ -381,7 +381,7 @@ class Stream
         );
     }
 
-    protected function getPrediction(PendingRequest $client, string $predictionId): ReplicatePrediction
+    protected function getPrediction(PendingRequest $client, #[\SensitiveParameter] string $predictionId): ReplicatePrediction
     {
         $prediction = $this->getPredictionWithoutStreamUsage($client, $predictionId);
         $this->streamFailureTracker?->record(['metrics' => $prediction->metrics]);

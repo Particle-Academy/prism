@@ -20,7 +20,7 @@ class Cancel
         protected PendingRequest $client,
     ) {}
 
-    public function handle(string $batchId): BatchJob
+    public function handle(#[\SensitiveParameter] string $batchId): BatchJob
     {
         $response = $this->client->post('batches/'.RequestPath::segment($batchId, 'batch id').'/cancel');
         $data = $response->json();

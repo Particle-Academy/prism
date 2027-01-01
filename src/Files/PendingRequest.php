@@ -48,7 +48,7 @@ class PendingRequest
         }
     }
 
-    public function getMetadata(string $fileId): FileData
+    public function getMetadata(#[\SensitiveParameter] string $fileId): FileData
     {
         try {
             $request = $this->toGetMetadataRequest($fileId);
@@ -63,7 +63,7 @@ class PendingRequest
         }
     }
 
-    public function delete(string $fileId): DeleteFileResult
+    public function delete(#[\SensitiveParameter] string $fileId): DeleteFileResult
     {
         try {
             $request = $this->toDeleteRequest($fileId);
@@ -78,7 +78,7 @@ class PendingRequest
         }
     }
 
-    public function download(string $fileId): string
+    public function download(#[\SensitiveParameter] string $fileId): string
     {
         try {
             $request = $this->toDownloadRequest($fileId);
@@ -117,7 +117,7 @@ class PendingRequest
             ->withProviderOptions($this->providerOptions);
     }
 
-    public function toGetMetadataRequest(string $fileId): GetFileMetadataRequest
+    public function toGetMetadataRequest(#[\SensitiveParameter] string $fileId): GetFileMetadataRequest
     {
         return (new GetFileMetadataRequest(fileId: $fileId))
             ->withClientOptions($this->clientOptions)
@@ -125,7 +125,7 @@ class PendingRequest
             ->withProviderOptions($this->providerOptions);
     }
 
-    public function toDeleteRequest(string $fileId): DeleteFileRequest
+    public function toDeleteRequest(#[\SensitiveParameter] string $fileId): DeleteFileRequest
     {
         return (new DeleteFileRequest(fileId: $fileId))
             ->withClientOptions($this->clientOptions)
@@ -133,7 +133,7 @@ class PendingRequest
             ->withProviderOptions($this->providerOptions);
     }
 
-    public function toDownloadRequest(string $fileId): DownloadFileRequest
+    public function toDownloadRequest(#[\SensitiveParameter] string $fileId): DownloadFileRequest
     {
         return (new DownloadFileRequest(fileId: $fileId))
             ->withClientOptions($this->clientOptions)

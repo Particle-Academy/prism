@@ -59,7 +59,7 @@ trait HandlesPredictions
      *
      * @throws RequestException
      */
-    protected function getPrediction(PendingRequest $client, string $predictionId): ReplicatePrediction
+    protected function getPrediction(PendingRequest $client, #[\SensitiveParameter] string $predictionId): ReplicatePrediction
     {
         $response = $client->get('/predictions/'.RequestPath::segment($predictionId, 'prediction id'));
 
@@ -77,7 +77,7 @@ trait HandlesPredictions
      */
     protected function waitForPrediction(
         PendingRequest $client,
-        string $predictionId,
+        #[\SensitiveParameter] string $predictionId,
         int $pollingInterval = 1000,
         int $maxWaitTime = 60
     ): ReplicatePrediction {
@@ -107,7 +107,7 @@ trait HandlesPredictions
      *
      * @throws RequestException
      */
-    protected function cancelPrediction(PendingRequest $client, string $predictionId): ReplicatePrediction
+    protected function cancelPrediction(PendingRequest $client, #[\SensitiveParameter] string $predictionId): ReplicatePrediction
     {
         $response = $client->post('/predictions/'.RequestPath::segment($predictionId, 'prediction id').'/cancel');
 

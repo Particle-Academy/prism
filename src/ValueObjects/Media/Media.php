@@ -78,7 +78,7 @@ class Media implements Arrayable
         public ?string $base64 = null,
         public ?string $mimeType = null) {}
 
-    public static function fromFileId(string $fileId): static
+    public static function fromFileId(#[\SensitiveParameter] string $fileId): static
     {
         /** @phpstan-ignore-next-line */
         $instance = new static;
