@@ -20,7 +20,7 @@ class RequestPath
     {
         // No name a provider gives holds a percent sign, so every encoded
         // character is refused, not only an encoded slash or dot.
-        $plain = preg_match('/\A[^?#%\\\\\p{Z}\p{C}]+\z/u', $value) === 1;
+        $plain = trim($value, '/') !== '' && preg_match('/\A[^?#%\\\\\p{Z}\p{C}]+\z/u', $value) === 1;
 
         if (! $plain || str_contains($value, '://') || array_intersect(explode('/', $value), ['.', '..']) !== []) {
             throw new PrismException("The {$what} cannot be part of a request path.");

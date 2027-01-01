@@ -20,7 +20,7 @@ class Retrieve
         protected PendingRequest $client,
     ) {}
 
-    public function handle(string $batchId): BatchJob
+    public function handle(#[\SensitiveParameter] string $batchId): BatchJob
     {
         $response = $this->client->get('batches/'.RequestPath::segment($batchId, 'batch id'));
         $data = $response->json();

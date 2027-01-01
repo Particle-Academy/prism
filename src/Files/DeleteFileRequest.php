@@ -14,7 +14,7 @@ class DeleteFileRequest
     use HasProviderOptions;
 
     public function __construct(
-        public readonly string $fileId,
+        #[\SensitiveParameter] public readonly string $fileId,
     ) {}
 
     /**

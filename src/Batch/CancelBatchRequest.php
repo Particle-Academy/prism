@@ -14,7 +14,7 @@ class CancelBatchRequest
     use HasProviderOptions;
 
     public function __construct(
-        public readonly string $batchId,
+        #[\SensitiveParameter] public readonly string $batchId,
     ) {}
 
     /**

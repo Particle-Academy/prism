@@ -4,6 +4,7 @@ namespace Prism\Prism\Providers\OpenAI\Handlers\ChatCompletions;
 
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response as ClientResponse;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismRefusalException;
 use Prism\Prism\Providers\OpenAI\Concerns\ProcessRateLimits;
 use Prism\Prism\Providers\OpenAI\Concerns\ValidatesResponse;
@@ -41,6 +42,10 @@ class Structured
         $refusal = data_get($data, 'choices.0.message.refusal');
         if (is_string($refusal) && $refusal !== '') {
             throw new PrismRefusalException($refusal);
+        }
+
+        if (in_array(data_get($data, 'choices'), [null, []], true)) {
+            throw new PrismException('OpenAI: unhandled finish reason');
         }
 
         return $this->createResponse($request, $data, $response);

@@ -25,7 +25,7 @@ class Results
     /**
      * @return BatchResultItem[]
      */
-    public function handle(string $batchId): array
+    public function handle(#[\SensitiveParameter] string $batchId): array
     {
         /**
          * @var BatchJob $batch

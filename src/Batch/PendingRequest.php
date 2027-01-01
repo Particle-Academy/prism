@@ -36,7 +36,7 @@ class PendingRequest
         }
     }
 
-    public function retrieve(string $batchId): BatchJob
+    public function retrieve(#[\SensitiveParameter] string $batchId): BatchJob
     {
         try {
             $request = $this->toRetrieveRequest($batchId);
@@ -69,7 +69,7 @@ class PendingRequest
     /**
      * @return BatchResultItem[]
      */
-    public function getResults(string $batchId): array
+    public function getResults(#[\SensitiveParameter] string $batchId): array
     {
         try {
             $request = $this->toGetResultsRequest($batchId);
@@ -84,7 +84,7 @@ class PendingRequest
         }
     }
 
-    public function cancel(string $batchId): BatchJob
+    public function cancel(#[\SensitiveParameter] string $batchId): BatchJob
     {
         try {
             $request = $this->toCancelRequest($batchId);
@@ -113,7 +113,7 @@ class PendingRequest
             ->withProviderOptions($this->providerOptions);
     }
 
-    public function toRetrieveRequest(string $batchId): RetrieveBatchRequest
+    public function toRetrieveRequest(#[\SensitiveParameter] string $batchId): RetrieveBatchRequest
     {
         return (new RetrieveBatchRequest(batchId: $batchId))
             ->withClientOptions($this->clientOptions)
@@ -133,7 +133,7 @@ class PendingRequest
             ->withProviderOptions($this->providerOptions);
     }
 
-    public function toGetResultsRequest(string $batchId): GetBatchResultsRequest
+    public function toGetResultsRequest(#[\SensitiveParameter] string $batchId): GetBatchResultsRequest
     {
         return (new GetBatchResultsRequest(batchId: $batchId))
             ->withClientOptions($this->clientOptions)
@@ -141,7 +141,7 @@ class PendingRequest
             ->withProviderOptions($this->providerOptions);
     }
 
-    public function toCancelRequest(string $batchId): CancelBatchRequest
+    public function toCancelRequest(#[\SensitiveParameter] string $batchId): CancelBatchRequest
     {
         return (new CancelBatchRequest(batchId: $batchId))
             ->withClientOptions($this->clientOptions)

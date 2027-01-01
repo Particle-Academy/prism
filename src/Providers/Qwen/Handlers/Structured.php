@@ -8,6 +8,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
 use Prism\Prism\Enums\StructuredMode;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\Qwen\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\Qwen\Concerns\ValidatesResponses;
 use Prism\Prism\Providers\Qwen\Maps\FinishReasonMap;
@@ -47,6 +48,10 @@ class Structured
         $data = $this->sendRequest($request, $mode);
 
         $this->validateResponse($data);
+
+        if (in_array(data_get($data, 'output.choices'), [null, []], true)) {
+            throw new PrismException('Qwen: unknown finish reason');
+        }
 
         return $this->createResponse($request, $data);
     }

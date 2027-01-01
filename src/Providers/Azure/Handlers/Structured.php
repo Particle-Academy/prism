@@ -8,6 +8,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\Azure\Azure;
 use Prism\Prism\Providers\Azure\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\Azure\Concerns\ValidatesResponses;
@@ -45,6 +46,10 @@ class Structured
 
         $this->validateResponse($data);
         $this->throwOnRefusal($data);
+
+        if (in_array(data_get($data, 'choices'), [null, []], true)) {
+            throw new PrismException('Azure: unknown finish reason');
+        }
 
         return $this->createResponse($request, $data);
     }
