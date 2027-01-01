@@ -243,6 +243,12 @@ it('runs no call when the application or its deadline stops the run after they a
     'the deadline' => fn (): Throwable => new PrismStreamDeadlineExceededException(1.0, 1.5),
 ]);
 
+it('throws a failed read after an error that ended the reply', function (string $provider, Throwable $failure): void {
+    $run = brokenOffRun($provider, brokenOffReply($provider, 'stop', false).'data: {"error":{"message":"overloaded","type":"t"}}'."\n\n", brokenOffThrows($failure));
+
+    expect([$run['ran'], $run['requests'], $run['errors'], $run['thrown']])->toBe([0, 1, 1, $failure]);
+})->with(['azure', 'azure v1', 'qwen', 'vertex'])->with('reads that fail');
+
 it('runs no call when the stream breaks off before the reply has ended', function (string $provider, Throwable $failure): void {
     $run = brokenOffRun($provider, brokenOffChunk($provider, true, null), brokenOffThrows($failure));
 
