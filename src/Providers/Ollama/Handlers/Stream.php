@@ -31,6 +31,7 @@ use Prism\Prism\Streaming\Events\ThinkingCompleteEvent;
 use Prism\Prism\Streaming\Events\ThinkingEvent;
 use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
+use Prism\Prism\Streaming\StreamedToolCalls;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -333,18 +334,23 @@ class Stream
 
             // Ollama sends each call whole, so a named call is always a new one. Its function.index
             // can't tell calls apart: some versions up to 0.20.5 number every call 0
-            $index = $name ? count($toolCalls) : (data_get($toolCall, 'function.index') ?? array_key_last($toolCalls) ?? 0);
+            $index = data_get($toolCall, 'function.index');
+            $id = data_get($toolCall, 'id');
+
+            $key = $name
+                ? StreamedToolCalls::start($toolCalls, $index ?? count($toolCalls), $id)
+                : StreamedToolCalls::locate($toolCalls, $index ?? data_get(end($toolCalls), 'index') ?? 0, $id);
+
+            $toolCalls[$key] += ['name' => '', 'arguments' => ''];
 
             if ($name) {
-                $toolCalls[$index]['name'] = $name;
-                $toolCalls[$index]['arguments'] = '';
-                $toolCalls[$index]['id'] = data_get($toolCall, 'id');
+                $toolCalls[$key]['name'] = $name;
             }
 
             if ($arguments = data_get($toolCall, 'function.arguments')) {
 
                 $argumentValue = is_array($arguments) ? json_encode($arguments) : $arguments;
-                $toolCalls[$index]['arguments'] .= $argumentValue;
+                $toolCalls[$key]['arguments'] .= $argumentValue;
             }
         }
 

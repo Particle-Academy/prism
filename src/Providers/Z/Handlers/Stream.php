@@ -31,6 +31,7 @@ use Prism\Prism\Streaming\Events\TextCompleteEvent;
 use Prism\Prism\Streaming\Events\TextDeltaEvent;
 use Prism\Prism\Streaming\Events\TextStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
+use Prism\Prism\Streaming\StreamedToolCalls;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -246,28 +247,18 @@ class Stream
         $deltaToolCalls = data_get($data, 'choices.0.delta.tool_calls', []);
 
         foreach ($deltaToolCalls as $deltaToolCall) {
-            $index = data_get($deltaToolCall, 'index', 0);
+            $key = StreamedToolCalls::locate($toolCalls, data_get($deltaToolCall, 'index') ?? 0, data_get($deltaToolCall, 'id'));
 
-            if (! isset($toolCalls[$index])) {
-                $toolCalls[$index] = [
-                    'id' => '',
-                    'name' => '',
-                    'arguments' => '',
-                ];
-            }
-
-            if ($id = data_get($deltaToolCall, 'id')) {
-                $toolCalls[$index]['id'] = $id;
-            }
+            $toolCalls[$key] += ['name' => '', 'arguments' => ''];
 
             if ($name = data_get($deltaToolCall, 'function.name')) {
-                $toolCalls[$index]['name'] = $name;
+                $toolCalls[$key]['name'] = $name;
             }
 
             $arguments = data_get($deltaToolCall, 'function.arguments');
 
             if (is_string($arguments) && $arguments !== '') {
-                $toolCalls[$index]['arguments'] .= $arguments;
+                $toolCalls[$key]['arguments'] .= $arguments;
             }
         }
 

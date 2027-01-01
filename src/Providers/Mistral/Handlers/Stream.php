@@ -33,6 +33,7 @@ use Prism\Prism\Streaming\Events\ThinkingCompleteEvent;
 use Prism\Prism\Streaming\Events\ThinkingEvent;
 use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
+use Prism\Prism\Streaming\StreamedToolCalls;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -293,11 +294,27 @@ class Stream
     {
         $parts = data_get($data, 'choices.0.delta.tool_calls', []);
 
-        foreach ($parts as $index => $part) {
+        foreach ($parts as $position => $part) {
             if (isset($part['function'])) {
-                $toolCalls[$index]['id'] = data_get($part, 'id', Str::random(8));
-                $toolCalls[$index]['name'] = data_get($part, 'function.name');
-                $toolCalls[$index]['arguments'] = data_get($part, 'function.arguments', '');
+                // The position in this chunk is not the call's identity: a call can arrive in
+                // its own chunk, or in pieces, and Mistral sends its index with each.
+                $index = data_get($part, 'index') ?? $position;
+
+                // Mistral uses the string "null" for a missing id, and its older models only accept
+                // ids of 9 letters and digits.
+                // https://github.com/mistralai/mistral-common/blob/9db9a26128ca9956cede7d59a5d5d37ae4fea330/src/mistral_common/protocol/instruct/validator.py
+                $id = data_get($part, 'id');
+                $key = StreamedToolCalls::locate($toolCalls, $index, $id === 'null' ? null : $id, fn (): string => Str::random(9));
+
+                if ($name = data_get($part, 'function.name')) {
+                    $toolCalls[$key]['name'] = $name;
+                }
+
+                $arguments = data_get($part, 'function.arguments') ?? '';
+
+                $toolCalls[$key]['arguments'] = is_string($arguments)
+                    ? ($toolCalls[$key]['arguments'] ?? '').$arguments
+                    : $arguments;
             }
         }
 
