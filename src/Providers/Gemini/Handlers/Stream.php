@@ -497,7 +497,7 @@ class Stream
         }
 
         return new ToolCall(
-            id: empty($toolCallData['id']) ? EventID::generate('gm') : $toolCallData['id'],
+            id: in_array($toolCallData['id'] ?? null, [null, ''], true) ? EventID::generate('gm') : $toolCallData['id'],
             name: ToolCallIds::receivedName(data_get($toolCallData, 'name')),
             arguments: $arguments,
             reasoningId: data_get($toolCallData, 'reasoningId')
