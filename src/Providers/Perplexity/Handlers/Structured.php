@@ -36,6 +36,7 @@ class Structured
         // A failed or cancelled run arrives as HTTP 200, so check the run
         // status before trying to parse an answer out of it.
         $this->assertRunSucceeded($data, $response->header('X-Request-ID') ?: null);
+        $this->assertNoBodyError($data, $response->header('X-Request-ID') ?: null);
 
         $rawContent = $this->extractsText($data);
 

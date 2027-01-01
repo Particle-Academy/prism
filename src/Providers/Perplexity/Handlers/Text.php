@@ -33,6 +33,7 @@ class Text
         // Before anything is read: a failed or cancelled run arrives as HTTP
         // 200, so the transport status proves nothing on its own.
         $this->assertRunSucceeded($data, $response->header('X-Request-ID') ?: null);
+        $this->assertNoBodyError($data, $response->header('X-Request-ID') ?: null);
 
         return new TextResponse(
             steps: collect(),

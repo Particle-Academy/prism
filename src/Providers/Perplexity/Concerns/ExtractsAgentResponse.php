@@ -65,6 +65,28 @@ trait ExtractsAgentResponse
     }
 
     /**
+     * A body without a run can hold an error too. A stream reports such an
+     * error as an event of its own.
+     *
+     * @param  array<string, mixed>  $data
+     *
+     * @throws PrismException
+     */
+    protected function assertNoBodyError(#[\SensitiveParameter] array $data, ?string $requestId = null): void
+    {
+        if (data_get($data, 'status') !== null || ! data_get($data, 'error')) {
+            return;
+        }
+
+        throw PrismException::providerRequestErrorWithDetails(
+            provider: 'Perplexity',
+            statusCode: 200,
+            errorType: null,
+            errorMessage: ResponseDiagnostics::message($data, ResponseDiagnostics::requestId($data, $requestId)),
+        );
+    }
+
+    /**
      * The answer text, concatenated across message items.
      *
      * @param  array<string, mixed>  $data

@@ -8,6 +8,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\Replicate\ValueObjects\ReplicatePrediction;
+use Prism\Prism\Support\BodyError;
 
 trait HandlesPredictions
 {
@@ -19,6 +20,7 @@ trait HandlesPredictions
      * @param  int  $waitTimeout  Timeout in seconds for sync mode (max 60)
      *
      * @throws RequestException
+     * @throws PrismException
      */
     protected function createPrediction(
         PendingRequest $client,
@@ -41,7 +43,14 @@ trait HandlesPredictions
             throw new RequestException($response);
         }
 
-        return ReplicatePrediction::fromArray($response->json());
+        $data = $response->json();
+        $error = isset($data['id']) ? null : BodyError::message($data);
+
+        if ($error !== null) {
+            throw new PrismException("Replicate prediction failed: {$error}");
+        }
+
+        return ReplicatePrediction::fromArray($data);
     }
 
     /**

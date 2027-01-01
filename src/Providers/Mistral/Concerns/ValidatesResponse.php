@@ -24,6 +24,20 @@ trait ValidatesResponse
                 ]
             ));
         }
+
+        $error = data_get($data, 'error');
+
+        if ($error) {
+            $type = data_get($error, 'type');
+
+            throw PrismException::providerResponseError(vsprintf(
+                'Mistral Error: [%s] %s',
+                [
+                    is_string($type) ? $type : 'unknown',
+                    ErrorText::of(is_array($error) ? ($error['message'] ?? null) : $error) ?? 'unknown',
+                ]
+            ));
+        }
     }
 
     /**

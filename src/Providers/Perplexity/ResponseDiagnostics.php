@@ -34,7 +34,7 @@ class ResponseDiagnostics
     /** @param array<string, mixed> $data */
     public static function message(array $data, ?string $requestId): string
     {
-        $message = self::text(data_get($data, 'error.message'));
+        $message = self::text(data_get($data, 'error.message')) ?? self::text($data['error'] ?? null);
         $reason = self::text(data_get($data, 'incomplete_details.reason'));
         $type = self::text(data_get($data, 'error.type'));
         $code = data_get($data, 'error.code');
