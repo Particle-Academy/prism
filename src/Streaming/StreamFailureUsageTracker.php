@@ -100,14 +100,6 @@ class StreamFailureUsageTracker
         foreach ($paths as $field => $key) {
             $value = data_get($raw, $key);
             if ($field === 'cost' ? (is_int($value) || is_float($value)) && is_finite((float) $value) && $value >= 0 : is_int($value) && $value >= 0) {
-                if ($this->provider === 'requesty' && isset($this->reported[$field])) {
-                    if ($value > PHP_INT_MAX - $this->reported[$field]) {
-                        unset($this->reported[$field]);
-
-                        continue;
-                    }
-                    $value += $this->reported[$field];
-                }
                 $this->reported[$field] = $value;
             }
         }

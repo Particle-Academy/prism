@@ -46,12 +46,9 @@ it('reports the usage so far when a piece of a call is refused', function (strin
 
     $reported = $thrown?->streamFailureUsage();
 
-    // Requesty reports the usage of each chunk, every other one the usage so far.
-    $times = $provider === 'requesty' ? 2 : 1;
-
     expect($thrown)->not->toBeNull()
-        ->and($reported?->usage->promptTokens)->toBe(11 * $times)
-        ->and($reported?->usage->completionTokens)->toBe(3 * $times)
+        ->and($reported?->usage->promptTokens)->toBe(11)
+        ->and($reported?->usage->completionTokens)->toBe(3)
         ->and($reported?->stepIndex)->toBe(0)
         ->and($ran)->toBe(0);
     Http::assertSentCount(1);

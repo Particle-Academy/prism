@@ -184,7 +184,8 @@ class Stream
         $stepFinishReason = null;
         $endedAs = null;
         $failed = false;
-        $lateUsage = null;
+        $usage = null;
+        $callsToRun = false;
         $dataChunkCount = 0;
 
         if ($this->state->shouldEmitStreamStart()) {
@@ -241,6 +242,11 @@ class Stream
                 continue;
             }
             if ($payload === '[DONE]') {
+                // A server may keep the connection open after its end mark.
+                if ($stepFinishReason instanceof FinishReason) {
+                    break;
+                }
+
                 continue;
             }
 
@@ -260,10 +266,17 @@ class Stream
 
             $dataChunkCount++;
 
+            // The last one counts: it stands for the whole reply, also where a
+            // server sends the count so far with every chunk.
+            $usage = $this->extractUsage($data) ?? $usage;
+
+            // The calls are complete: of what comes after them, only usage counts.
+            if ($callsToRun) {
+                continue;
+            }
+
             // An error ends the reply: of what comes after it, only usage counts.
             if ($failed) {
-                $lateUsage = $this->extractUsage($data) ?? $lateUsage;
-
                 continue;
             }
 
@@ -271,7 +284,6 @@ class Stream
                 yield $error;
 
                 $failed = true;
-                $lateUsage = $this->extractUsage($data) ?? $lateUsage;
 
                 continue;
             }
@@ -305,10 +317,7 @@ class Stream
                         );
                     }
 
-                    fclose($stream);
-                    yield from $this->handleToolCalls($request, $text, $toolCalls, $depth);
-
-                    return;
+                    $callsToRun = true;
                 }
 
                 continue;
@@ -342,11 +351,6 @@ class Stream
             if ($rawFinishReason !== null) {
                 $finishReason = $this->mapFinishReason($data);
                 $this->state->withFinishReason($finishReason);
-
-                $usage = $this->extractUsage($data);
-                if ($usage instanceof Usage) {
-                    $this->state->addUsage($usage);
-                }
             }
         }
 
@@ -354,6 +358,10 @@ class Stream
 
         if ($refusal !== '') {
             throw (new PrismRefusalException($refusal, 'Azure'))->withStreamFailureUsage($this->streamFailureUsage());
+        }
+
+        if ($usage instanceof Usage) {
+            $this->state->addUsage($usage);
         }
 
         // Only a reply the server finished is acted on.
@@ -367,10 +375,6 @@ class Stream
             // The end of a finished reply closes its text.
             if (! $stepFinishReason instanceof FinishReason) {
                 yield from $this->completeFailedBlocks($this->state);
-            }
-
-            if ($lateUsage instanceof Usage) {
-                $this->state->addUsage($lateUsage);
             }
 
             $this->state->withFinishReason(FinishReason::Error);
@@ -420,7 +424,8 @@ class Stream
         $stepFinishReason = null;
         $endedAs = null;
         $failed = false;
-        $lateUsage = null;
+        $usage = null;
+        $callsToRun = false;
         $dataChunkCount = 0;
 
         $body = $response->getBody();
@@ -444,7 +449,8 @@ class Stream
             $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($body));
 
             if ($data === null) {
-                if ($body->eof()) {
+                // A server may keep the connection open after its end mark.
+                if ($body->eof() || ($stepFinishReason instanceof FinishReason && $this->state->hasEndMark())) {
                     break;
                 }
 
@@ -453,10 +459,17 @@ class Stream
 
             $dataChunkCount++;
 
+            // The last one counts: it stands for the whole reply, also where a
+            // server sends the count so far with every chunk.
+            $usage = $this->extractUsage($data) ?? $usage;
+
+            // The calls are complete: of what comes after them, only usage counts.
+            if ($callsToRun) {
+                continue;
+            }
+
             // An error ends the reply: of what comes after it, only usage counts.
             if ($failed) {
-                $lateUsage = $this->extractUsage($data) ?? $lateUsage;
-
                 continue;
             }
 
@@ -464,7 +477,6 @@ class Stream
                 yield $error;
 
                 $failed = true;
-                $lateUsage = $this->extractUsage($data) ?? $lateUsage;
 
                 continue;
             }
@@ -496,9 +508,7 @@ class Stream
                         );
                     }
 
-                    yield from $this->handleToolCalls($request, $text, $toolCalls, $depth);
-
-                    return;
+                    $callsToRun = true;
                 }
 
                 continue;
@@ -552,16 +562,15 @@ class Stream
                 }
 
                 $this->state->withFinishReason($finishReason);
-
-                $usage = $this->extractUsage($data);
-                if ($usage instanceof Usage) {
-                    $this->state->addUsage($usage);
-                }
             }
         }
 
         if ($refusal !== '') {
             throw (new PrismRefusalException($refusal, 'Azure'))->withStreamFailureUsage($this->streamFailureUsage());
+        }
+
+        if ($usage instanceof Usage) {
+            $this->state->addUsage($usage);
         }
 
         // Only a reply the server finished is acted on.
@@ -575,10 +584,6 @@ class Stream
             // The end of a finished reply closes its text.
             if (! $stepFinishReason instanceof FinishReason) {
                 yield from $this->completeFailedBlocks($this->state);
-            }
-
-            if ($lateUsage instanceof Usage) {
-                $this->state->addUsage($lateUsage);
             }
 
             $this->state->withFinishReason(FinishReason::Error);
@@ -632,6 +637,8 @@ class Stream
         $line = ltrim(substr($line, strlen('data:')));
 
         if ($line === '[DONE]') {
+            $this->state->noteEndMark();
+
             return null;
         }
 
