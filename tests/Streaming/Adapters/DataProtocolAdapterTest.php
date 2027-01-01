@@ -9,6 +9,7 @@ use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Streaming\Adapters\DataProtocolAdapter;
 use Prism\Prism\Streaming\Events\ArtifactEvent;
 use Prism\Prism\Streaming\Events\ErrorEvent;
+use Prism\Prism\Streaming\Events\ProviderToolEvent;
 use Prism\Prism\Streaming\Events\StreamEndEvent;
 use Prism\Prism\Streaming\Events\StreamEvent;
 use Prism\Prism\Streaming\Events\StreamStartEvent;
@@ -595,3 +596,25 @@ it('formats artifact events using data- prefix convention', function (): void {
         fclose($outputBuffer);
     }
 });
+
+it('sends the input of a tool call without arguments as an object', function (StreamEvent $event): void {
+    $response = (new DataProtocolAdapter)(createDataEventGenerator([$event]));
+
+    ob_start();
+    $output = '';
+    ob_start(function (string $buffer) use (&$output): string {
+        $output .= $buffer;
+
+        return '';
+    });
+    $response->getCallback()();
+    ob_end_flush();
+    ob_end_clean();
+
+    expect($output)->toContain('"type":"tool-input-available"')
+        ->and($output)->toContain('"input":{}');
+})->with([
+    'a tool call' => [fn (): ToolCallEvent => new ToolCallEvent('evt-1', 1640995200, new ToolCall('call-1', 'get_time', []), 'msg-1')],
+    'a provider tool that started' => [fn (): ProviderToolEvent => new ProviderToolEvent('evt-1', 1640995200, 'web_search', 'started', 'item-1', [])],
+    'a provider tool that completed' => [fn (): ProviderToolEvent => new ProviderToolEvent('evt-1', 1640995200, 'web_search', 'completed', 'item-1', ['input' => '{}'])],
+]);
