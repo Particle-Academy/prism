@@ -180,6 +180,20 @@ describe('Anthropic user message mapping', function (): void {
             ->toBe('text/plain');
     });
 
+    it('sends every text document as text/plain', function (string $mimeType): void {
+        $mappedMessage = MessageMap::map([
+            new UserMessage('Here is the document', [
+                Document::fromRawContent('name,city', $mimeType),
+            ]),
+        ]);
+
+        expect(data_get($mappedMessage, '0.content.1.source'))->toBe([
+            'type' => 'text',
+            'media_type' => 'text/plain',
+            'data' => 'name,city',
+        ]);
+    })->with(['text/csv', 'text/markdown', 'text/html', 'text/plain; charset=utf-8']);
+
     it('maps user messages with txt documents from text string', function (): void {
         $mappedMessage = MessageMap::map([
             new UserMessage('Here is the document', [
