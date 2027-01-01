@@ -1,0 +1,27 @@
+name: Comparison on Linux
+on: { push: { branches: ['checks/loop-comparison-linux'] } }
+permissions: { contents: read }
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy: { fail-fast: false, matrix: { php: ['8.2', '8.4'] } }
+    steps:
+      - uses: actions/checkout@v6
+        with: { fetch-depth: 0 }
+      - uses: shivammathur/setup-php@v2
+        with: { php-version: '${{ matrix.php }}', coverage: none }
+      - run: composer update --no-interaction --no-progress --prefer-dist
+      - run: |
+          git fetch -q https://github.com/prism-php/prism 8a0482907ea1cd378c2f35250b3dbab8771a0b96
+          git worktree add ../base HEAD
+          git worktree add ../old FETCH_HEAD
+          git fetch -q https://github.com/prism-php/prism 872cf1511b01bd045aa38b36ec801756c2a5f1ea
+          git worktree add ../loop FETCH_HEAD
+      - name: The same version twice, no difference
+        run: php tests/Comparison/compare.php ../base .
+      - name: Known differences, all accepted
+        run: php tests/Comparison/compare.php ../old ../loop --accepted=tests/Comparison/accepted.example.json
+      - name: Known differences, not accepted, must be reported
+        run: |
+          set +e; php tests/Comparison/compare.php ../old ../loop > out.txt; code=$?; tail -5 out.txt; test $code -eq 1
