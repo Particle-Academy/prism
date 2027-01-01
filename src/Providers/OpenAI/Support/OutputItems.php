@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\OpenAI\Support;
 use Illuminate\Support\Arr;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Providers\OpenAI\Maps\FinishReasonMap;
 use Prism\Prism\ValueObjects\ToolCall;
 
 class OutputItems
@@ -131,6 +132,44 @@ class OutputItems
     {
         foreach ($output as $item) {
             if (is_array($item) && ($item['type'] ?? null) === 'function_call') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the output ends with a tool that OpenAI ran itself and a call
+     * before it waits for the application. A message after the call is the
+     * answer, and a result in the output answers the call.
+     *
+     * @param  array<array-key, mixed>  $output
+     */
+    public static function hostedToolFollowsOpenCall(array $output): bool
+    {
+        $items = array_reverse(array_values(array_filter($output, is_array(...))));
+
+        if ($items === [] || ($items[0]['type'] ?? null) === 'message' || ! self::isOfType($items[0], FinishReason::Stop)) {
+            return false;
+        }
+
+        $answered = [];
+
+        foreach ($items as $item) {
+            $type = $item['type'] ?? null;
+
+            if ($type === 'message') {
+                return false;
+            }
+
+            if (is_string($type) && str_ends_with($type, '_output')) {
+                $answered[] = $item['call_id'] ?? null;
+            } elseif (
+                ($item['status'] ?? 'completed') === 'completed'
+                && ($type === 'mcp_approval_request' || self::isOfType($item, FinishReason::ToolCalls))
+                && ! in_array($item['call_id'] ?? null, $answered, true)
+            ) {
                 return true;
             }
         }
@@ -266,7 +305,7 @@ class OutputItems
     {
         $items = self::replayable($output);
 
-        if ($finishReason !== FinishReason::ToolCalls) {
+        if ($finishReason !== FinishReason::ToolCalls || ! self::hasFunctionCall($items)) {
             $items = self::withoutUnansweredCalls($items);
         }
 
@@ -308,6 +347,15 @@ class OutputItems
         }
 
         return array_reverse($kept);
+    }
+
+    /**
+     * @param  array<string, mixed>  $item
+     * @param  FinishReason  $end  what a completed reply ends with when this is its last item
+     */
+    protected static function isOfType(array $item, FinishReason $end): bool
+    {
+        return is_string($item['type'] ?? null) && FinishReasonMap::map('completed', $item['type']) === $end;
     }
 
     /**

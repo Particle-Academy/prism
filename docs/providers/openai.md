@@ -581,7 +581,7 @@ Add `promptTokens`, `cacheReadInputTokens` and `cacheWriteInputTokens` together 
 
 OpenAI offers built-in provider tools that can be used alongside your custom tools. These tools are executed by OpenAI's infrastructure and provide specialized capabilities. For more information about the difference between custom tools and provider tools, see [Tools & Function Calling](/core-concepts/tools-function-calling#provider-tools).
 
-When a reply ends with a call to a tool that OpenAI runs itself (`web_search_call`, `file_search_call`, `code_interpreter_call`, `image_generation_call` or `mcp_call`), its finish reason is `Stop`. A call that your application has to run, such as `computer_call`, gives `ToolCalls`, and Prism ends there: it only goes on by itself after a function call.
+When a reply ends with a call to a tool that OpenAI runs itself (`web_search_call`, `file_search_call`, `code_interpreter_call`, `image_generation_call` or `mcp_call`), its finish reason is `Stop`. A call that your application has to run, such as `computer_call`, gives `ToolCalls`, and Prism ends there: it only goes on by itself after a function call. This also holds when a tool that OpenAI runs comes after that call. With a message after it, the finish reason is `Stop`. Read the call from the step's `raw` response or, for a text request, its `providerToolCalls`, and in a stream from the `ProviderToolEvent`.
 
 ### Code Interpreter
 

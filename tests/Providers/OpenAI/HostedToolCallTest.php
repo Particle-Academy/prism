@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Providers\OpenAI;
 
+use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismStructuredDecodingException;
@@ -303,4 +304,83 @@ it('sends reasoning, a hosted call and a message on as reasoning and message', f
 
     expect(array_map(fn (array $item): string => $item['type'] ?? $item['role'], $input))->toBe(['user', 'reasoning', 'message', 'user'])
         ->and([$input[1]['id'], $input[2]['id']])->toBe(['rs_1', 'msg_1']);
+});
+
+/**
+ * The finish reasons a text request, a stream and a structured request end with for a reply with this output.
+ *
+ * @return list<FinishReason|string>
+ */
+function openAIEndsOf(array $output): array
+{
+    $events = [
+        ['type' => 'response.created', 'response' => ['id' => 'resp_1', 'model' => 'gpt-5.2']],
+        ...array_map(fn (int $index, array $item): array => ['type' => 'response.output_item.done', 'output_index' => $index, 'item' => $item], array_keys($output), $output),
+        ['type' => 'response.completed', 'response' => openAIAnswer($output)],
+    ];
+    Http::swap(new Factory);
+    Http::fake(['*' => Http::sequence()
+        ->push(openAIAnswer($output))
+        ->push(implode('', array_map(fn (array $event): string => 'data: '.json_encode($event)."\n\n", $events)), 200, ['Content-Type' => 'text/event-stream'])
+        ->push(openAIAnswer($output)),
+    ]);
+    $set = fn ($request) => $request->using('openai', 'gpt-5.2')->withPrompt('Go')->withProviderTools([new ProviderTool('web_search')])->withMaxSteps(3);
+
+    $ends = [
+        $set(Prism::text())->asText()->finishReason,
+        collect(iterator_to_array($set(Prism::text())->asStream(), false))->whereInstanceOf(StreamEndEvent::class)->sole()->finishReason,
+    ];
+
+    try {
+        $ends[] = $set(Prism::structured())->withSchema(new ObjectSchema('answer', 'The answer', [new StringSchema('city', 'The city')], ['city']))->asStructured()->finishReason;
+    } catch (PrismStructuredDecodingException) {
+        $ends[] = 'no document';
+    }
+
+    Http::assertSentCount(3);
+
+    return $ends;
+}
+
+it('ends with tool calls when a hosted tool call follows a call that Prism cannot answer', function (string $type): void {
+    $call = ['id' => 'call_1', 'call_id' => 'call_1', 'type' => $type, 'status' => 'completed'];
+    $hosted = ['id' => 'ws_1', 'type' => 'web_search_call', 'status' => 'completed'];
+    $reasoning = ['id' => 'rs_1', 'type' => 'reasoning', 'summary' => []];
+    $calls = [FinishReason::ToolCalls, FinishReason::ToolCalls, FinishReason::ToolCalls];
+
+    expect(openAIEndsOf([$call, $hosted]))->toBe($calls)
+        ->and(openAIEndsOf([openAIMessage('{"city":"Detroit"}'), $call, $reasoning, $hosted, [...$hosted, 'id' => 'ws_2']]))->toBe($calls);
+})->with('other tool calls');
+
+it('ends with tool calls when a hosted tool call follows a request for an approval', function (): void {
+    expect(openAIEndsOf([
+        ['id' => 'mcpr_1', 'type' => 'mcp_approval_request', 'name' => 'roll', 'arguments' => '{}', 'server_label' => 's'],
+        ['id' => 'ws_1', 'type' => 'web_search_call', 'status' => 'completed'],
+    ]))->toBe([FinishReason::ToolCalls, FinishReason::ToolCalls, FinishReason::ToolCalls]);
+});
+
+it('ends with stop when nothing is left to answer', function (array $output): void {
+    $ends = openAIEndsOf($output);
+
+    expect([$ends[0], $ends[1]])->toBe([FinishReason::Stop, FinishReason::Stop])
+        ->and($ends[2])->not->toBe(FinishReason::ToolCalls);
+})->with(function (): array {
+    $call = ['id' => 'call_1', 'call_id' => 'call_1', 'type' => 'shell_call', 'status' => 'completed'];
+    $hosted = ['id' => 'ws_1', 'type' => 'web_search_call', 'status' => 'completed'];
+
+    return [
+        'a message after the call' => [[$call, openAIMessage('{"city":"Detroit"}')]],
+        'a message, then a hosted call' => [[$call, openAIMessage('{"city":"Detroit"}'), $hosted]],
+        'the result of the call stands beside it' => [[$call, ['id' => 'out_1', 'call_id' => 'call_1', 'type' => 'shell_call_output', 'status' => 'completed'], $hosted]],
+        'a tool search that OpenAI ran' => [[['id' => 'ts_1', 'call_id' => null, 'type' => 'tool_search_call', 'status' => 'completed'], ['id' => 'ts_2', 'call_id' => null, 'type' => 'tool_search_output', 'status' => 'completed'], $hosted]],
+        'a call that failed' => [[[...$call, 'status' => 'failed'], $hosted]],
+    ];
+});
+
+it('stores no reasoning that led only to a call that Prism cannot answer', function (): void {
+    expect(openAIStoredItems([
+        ['id' => 'rs_1', 'type' => 'reasoning', 'summary' => []],
+        ['id' => 'call_1', 'call_id' => 'call_1', 'type' => 'computer_call', 'status' => 'completed'],
+        ['id' => 'ws_1', 'type' => 'web_search_call', 'status' => 'completed'],
+    ]))->toBe([[], []]);
 });
