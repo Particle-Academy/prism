@@ -79,6 +79,39 @@ $tool = Tool::as('calculate')
 // "Parameter validation error: Type mismatch. Expected: [a (NumberSchema, required), b (NumberSchema, required)]. Received: {"a":"five","b":10}"
 ```
 
+### Custom Error Messages
+
+You can decide what the model is told when a tool fails. For one tool, use `failed()`:
+
+```php
+$tool->failed(fn (Throwable $error, array $params): string => 'The calculator is not available. Answer without it.');
+```
+
+For all tools, register a handler in the `boot()` method of a service provider:
+
+```php
+use Prism\Prism\Facades\Prism;
+use Prism\Prism\Tool;
+use Throwable;
+
+public function boot(): void
+{
+    Prism::handleToolErrorsUsing(function (Throwable $error, Tool $tool, array $params): string {
+        report($error);
+
+        return "The {$tool->name()} tool is not available right now.";
+    });
+}
+```
+
+The handler gets every error a tool throws, invalid parameters included. Prism asks in this order:
+
+1. The tool's own `failed()` handler
+2. Your handler for all tools
+3. Prism's default message
+
+If your handler for all tools throws an exception or returns something other than a string, the model is told `The tool failed.` When it throws, Prism reports its exception and the tool's error. Pass `null` to `handleToolErrorsUsing()` to remove the handler.
+
 ### Opting Out
 
 If you prefer exceptions for invalid parameters:
