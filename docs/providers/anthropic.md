@@ -51,7 +51,7 @@ We support Anthropic explicit cache breakpoints on:
 - Assistant Messages (text only)
 - Tools
 
-The API for enabling prompt caching is the same for all, enabled via the `withProviderOptions()` method. Where a UserMessage contains both text and an image or document, both will be cached.
+The API for enabling prompt caching is the same for all, enabled via the `withProviderOptions()` method. Where a UserMessage contains both text and images or documents, Prism sets one breakpoint on the last of them, which caches the whole message.
 
 ```php
 use Prism\Prism\Enums\Provider;
