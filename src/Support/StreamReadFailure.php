@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace Prism\Prism\Support;
 
 use ErrorException;
-use GuzzleHttp\Exception\GuzzleException;
-use Illuminate\Http\Client\ConnectionException;
 use JsonException;
 use Prism\Prism\Exceptions\PrismStreamDecodeException;
 use RuntimeException;
@@ -23,11 +21,9 @@ class StreamReadFailure
     public static function is(Throwable $exception): bool
     {
         // PSR-7 reports a failed read as a plain RuntimeException, PHP as a
-        // warning. Newer versions of Guzzle have a class for a read that timed
+        // warning. Guzzle has classes too, such as one for a read that timed
         // out. Any other class is somebody else's.
         $known = $exception instanceof PrismStreamDecodeException
-            || $exception instanceof ConnectionException
-            || $exception instanceof GuzzleException
             || str_starts_with($exception::class, 'GuzzleHttp\\')
             || in_array($exception::class, [RuntimeException::class, ErrorException::class, JsonException::class], true);
 

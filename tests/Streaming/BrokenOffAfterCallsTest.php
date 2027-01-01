@@ -221,6 +221,15 @@ it('runs the calls once when the stream is silent for a whole read timeout', fun
     expect($run)->toBe(['ran' => 1, 'requests' => 2, 'text' => 'Done', 'errors' => 0, 'usage' => [30, 12], 'thrown' => null]);
 })->with(BROKEN_OFF_PROVIDERS)->with('ends with a call');
 
+it('reads on after an empty read that did not time out', function (string $provider): void {
+    $reads = ['', ...str_split(brokenOffChunk($provider, false, 'stop', [10, 5]))];
+    $run = brokenOffRun($provider, brokenOffReply($provider, 'stop', true), function () use (&$reads): string {
+        return array_shift($reads) ?? throw new RuntimeException('Unable to read from stream');
+    });
+
+    expect($run)->toBe(['ran' => 1, 'requests' => 2, 'text' => 'Done', 'errors' => 0, 'usage' => [30, 12], 'thrown' => null]);
+})->with(['azure', 'qwen', 'requesty', 'vertex', 'openai chat']);
+
 it('runs no call when the application or its deadline stops the run after they are complete', function (string $provider, string $finish, bool $beside, Throwable $exception): void {
     $run = brokenOffRun($provider, brokenOffReply($provider, $finish, $beside, [10, 5]), brokenOffThrows($exception));
 
