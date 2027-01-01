@@ -159,7 +159,7 @@ function streamErrorPlay(string $provider, array $chunks, bool $approval = false
 {
     $v1 = $provider === 'azure v1';
 
-    foreach (['azure', 'deepseek', 'qwen', 'xai', 'z', 'mistral', 'requesty', 'gemini', 'openai'] as $name) {
+    foreach (['azure', 'deepseek', 'qwen', 'xai', 'z', 'mistral', 'requesty', 'gemini', 'openai', 'groq', 'openrouter'] as $name) {
         config()->set("prism.providers.{$name}.api_key", 'k');
     }
 
@@ -368,7 +368,7 @@ it('reads the forms an error comes in', function (string $provider, mixed $error
     'deepseek, a text' => ['deepseek', 'Overloaded', 'unknown_error: Overloaded'],
     'openai chat, a code without a type' => ['openai chat', ['type' => null, 'code' => 500, 'message' => 'Down'], '500: Down'],
     'openai chat, a text' => ['openai chat', 'Overloaded', 'unknown_error: Overloaded'],
-    'xai, an empty object' => ['xai', new stdClass, 'unknown_error: No error message provided'],
+    'xai, an empty object' => ['xai', new stdClass, 'incomplete_stream: The stream ended before XAI finished the message.'],
 ]);
 
 it('throws the rate limit it is told of in the stream', function (string $provider, array $error): void {
@@ -469,3 +469,52 @@ it('ends with Error when an app handles the error itself and sends no event', fu
 
     streamErrorExpect(['handled' => $handler->handled, 'ran' => $ran, 'errors' => $errors, 'ends' => $ends, 'sent' => $sent], ['handled' => 1, 'ran' => 0, 'errors' => [], 'ends' => ['Error'], 'sent' => 1]);
 });
+
+/** Every provider that reads a stream in Chat Completions form, Qwen, Gemini and Vertex. */
+const STREAM_ERROR_ALL = [...STREAM_ERROR_PIECES, 'groq', 'openrouter', ...STREAM_ERROR_WHOLE];
+
+it('takes an error whose values are all empty for none', function (string $provider, mixed $error): void {
+    streamErrorExpect(streamErrorPlay($provider, [['raw' => ['error' => $error]], ['call' => 'whole'], ['raw' => ['error' => $error]], ['finish' => 'tool_calls']])['seen'], streamErrorActed(false));
+})->with(STREAM_ERROR_ALL)->with([
+    'a list' => [[]],
+    'an object' => [new stdClass],
+    'no text' => [''],
+    'blank text' => [' '],
+    'false' => [false],
+    'empty fields' => [['message' => null, 'code' => null, 'type' => '', 'metadata' => []]],
+]);
+
+it('reports an error that holds only a code or a type', function (string $provider, array $error): void {
+    $seen = streamErrorPlay($provider, [['call' => 'whole'], ['raw' => ['error' => $error]], ['finish' => 'tool_calls']])['seen'];
+
+    expect($seen['ran'])->toBe([])
+        ->and($seen['finish'])->toBe('Error')
+        ->and($seen['errors'])->toHaveCount(1)
+        ->and($seen['errors'][0])->toMatch('/\S: \S/');
+})->with(STREAM_ERROR_ALL)->with([
+    'a code' => [['message' => null, 'code' => 'c1']],
+    'a type' => [['message' => '', 'type' => 't1']],
+]);
+
+it('reports an error that comes after the end of the reply', function (string $provider, array $reply, bool $usage): void {
+    $chunks = [...$reply, ...($usage ? [['usage' => [7, 3]]] : []), ['error' => true], ['error' => true]];
+    $played = streamErrorPlay($provider, $chunks);
+
+    expect($played['seen']['ran'])->toBe([])
+        ->and($played['seen']['errors'])->toHaveCount(1)
+        ->and($played['seen']['errors'][0])->toContain('The server had an error')
+        ->and($played['seen']['finish'])->toBe('Error')
+        ->and($played['seen']['sent'])->toBe(1)
+        ->and($played['open'])->toBe(0)
+        ->and($played['ends'])->toBe(1)
+        ->and($played['usage'])->toBe($usage ? '7/3' : $played['usage']);
+})->with(function () {
+    foreach (STREAM_ERROR_ALL as $provider) {
+        yield "{$provider}, text" => [$provider, [['text' => 'Hello'], ['finish' => 'stop']]];
+    }
+
+    foreach (['deepseek', 'openrouter', 'xai', 'z'] as $provider) {
+        yield "{$provider}, a call" => [$provider, [['call' => 'whole'], ['finish' => 'tool_calls']]];
+        yield "{$provider}, a call that ends with stop" => [$provider, [['call' => 'whole'], ['finish' => 'stop']]];
+    }
+})->with(['after the usage' => [true], 'without usage' => [false]]);

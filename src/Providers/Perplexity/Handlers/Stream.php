@@ -34,6 +34,7 @@ use Prism\Prism\Streaming\Events\TextDeltaEvent;
 use Prism\Prism\Streaming\Events\TextStartEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Citation;
 use Prism\Prism\ValueObjects\MessagePartWithCitations;
@@ -129,11 +130,13 @@ class Stream
             $searchResults = $this->nonEmptyList($this->extractsSearchResults($run))
                 ?? $this->nonEmptyList($data['search_results'] ?? null)
                 ?? $searchResults;
-
             // Once the run has ended (an unrecoverable error or its first terminal),
             // later chunks only update usage and sources: content after the ending is not part
-            // of the run, and a repeated terminal must not end the stream twice.
-            if ($finishReason instanceof FinishReason) {
+            // of the run, and a repeated terminal must not end the stream twice. An error is told.
+            if ($finishReason === FinishReason::Error) {
+                continue;
+            }
+            if ($finishReason instanceof FinishReason && ! $this->hasError($data) && ! $this->hasError($run)) {
                 continue;
             }
 
@@ -148,6 +151,15 @@ class Stream
                 // before emitting completion events or handling generic errors.
                 try {
                     $this->assertRunSucceeded($run, $response->header('X-Request-ID') ?: null);
+                } catch (PrismException $exception) {
+                    throw $exception->withStreamFailureUsage($this->streamFailureUsage());
+                }
+            }
+
+            // A run that says both that it completed and that it failed.
+            if ($terminal && ($run['status'] ?? null) === 'completed') {
+                try {
+                    $this->assertNoBodyError($run, $response->header('X-Request-ID') ?: null);
                 } catch (PrismException $exception) {
                     throw $exception->withStreamFailureUsage($this->streamFailureUsage());
                 }
@@ -390,7 +402,7 @@ class Stream
      */
     protected function hasError(array $data): bool
     {
-        return data_get($data, 'error') !== null;
+        return BodyError::in($data);
     }
 
     /**
@@ -410,8 +422,8 @@ class Stream
     protected function handleErrors(array $data, Request $request): Generator
     {
         $error = data_get($data, 'error', []);
-        $type = (string) data_get($error, 'type', 'unknown_error');
-        $message = (string) data_get($error, 'message', 'No error message provided');
+        $type = BodyError::label(data_get($error, 'type'), 'unknown_error');
+        $message = BodyError::message($data, 'No error message provided') ?? 'No error message provided';
 
         // If rate limit, throw so caller can handle retry semantics
         if ($this->isRateLimitError($data)) {

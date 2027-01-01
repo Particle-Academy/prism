@@ -6,6 +6,7 @@ namespace Prism\Prism\Providers\Anthropic\Concerns;
 
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Files\FileData;
+use Prism\Prism\Support\BodyError;
 
 trait HandlesFileResponse
 {
@@ -14,14 +15,8 @@ trait HandlesFileResponse
      */
     protected function handleResponseErrors(?array $data): void
     {
-        if (data_get($data, 'type') === 'error') {
-            throw PrismException::providerResponseError(vsprintf(
-                'Anthropic Error: [%s] %s',
-                [
-                    data_get($data, 'error.type', 'unknown'),
-                    data_get($data, 'error.message'),
-                ]
-            ));
+        if (data_get($data, 'type') === 'error' || BodyError::in($data)) {
+            throw PrismException::providerResponseError('Anthropic Error: '.BodyError::line($data));
         }
     }
 

@@ -160,3 +160,15 @@ it('pairs a result with a call that stands in a cached prefix', function (string
     expect(functionCallIdsOnWire($calls()['contents'])[0])->toBe([$sent])
         ->and(functionCallIdsOnWire($results()['contents'])[1])->toBe([$sent]);
 })->with([['a1', 'a1'], ['get_weather', null], ['gm_01KB5V7ZQ8N4XJ2M6T9WCRDFGH', null]]);
+
+it('keeps the id 0 of a function call', function (string $path): void {
+    $run = functionCallIdsRun('gemini', $path, [new UserMessage('go')], ['0', 'q7rt2k5w']);
+
+    expect(functionCallIdsOnWire($run['bodies'][1]['contents']))->toBe([['0', 'q7rt2k5w'], ['0', 'q7rt2k5w'], ['Sunny in city 0', 'Sunny in city 1']]);
+})->with(['text', 'structured', 'stream']);
+
+it('keeps the id 0 that Vertex gives', function (string $path): void {
+    $call = collect(functionCallIdsRun('vertex', $path, [new UserMessage('go')], ['0'])['messages'])->whereInstanceOf(AssistantMessage::class)->first()->toolCalls[0];
+
+    expect($call->id)->toBe('0');
+})->with(['text', 'structured', 'stream']);

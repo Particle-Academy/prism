@@ -14,7 +14,7 @@ class ToolCallMap
      * @param  array<int, array<string, mixed>>  $toolCalls
      * @param  null|array<int, array<string, mixed>>  $reasonings
      * @param  bool  $endedEarly  whether the response stopped at the token limit, so that its last call can have lost its arguments
-     * @return array<int, ToolCall>
+     * @return list<ToolCall>
      */
     public static function map(?array $toolCalls, ?array $reasonings = null, bool $endedEarly = false): array
     {
@@ -35,6 +35,6 @@ class ToolCallMap
             resultId: ToolCallIds::receivedId($toolCall['call_id'] ?? $toolCall['id'] ?? null),
             reasoningId: data_get($reasonings, '0.id'),
             reasoningSummary: data_get($reasonings, '0.summary'),
-        ), $toolCalls);
+        ), array_values($toolCalls));
     }
 }

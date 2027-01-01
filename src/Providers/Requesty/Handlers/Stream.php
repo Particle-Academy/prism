@@ -90,13 +90,28 @@ class Stream
         $failed = false;
         $stepFinishReason = null;
         $endedAs = null;
-        $lateUsage = null;
+        $usage = null;
+        $callsToRun = false;
         $thinkingOpen = false;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
             $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($response->getBody()));
 
             if ($data === null) {
+                // A server may keep the connection open after its end mark.
+                if ($callsToRun && $this->state->hasEndMark()) {
+                    break;
+                }
+
+                continue;
+            }
+
+            // The last one counts: it stands for the whole reply, also where a
+            // server sends the count so far with every chunk.
+            $usage = $this->extractUsage($data) ?? $usage;
+
+            // The calls are complete: of what comes after them, only usage counts.
+            if ($callsToRun) {
                 continue;
             }
 
@@ -124,8 +139,6 @@ class Stream
 
             // An error ends the reply: of what comes after it, only usage counts.
             if ($failed) {
-                $lateUsage = $this->extractUsage($data) ?? $lateUsage;
-
                 continue;
             }
 
@@ -133,7 +146,6 @@ class Stream
                 yield $error;
 
                 $failed = true;
-                $lateUsage = $this->extractUsage($data) ?? $lateUsage;
 
                 continue;
             }
@@ -166,9 +178,10 @@ class Stream
                         );
                     }
 
-                    yield from $this->handleToolCalls($request, $text, $toolCalls, $depth);
+                    $thinkingOpen = false;
+                    $callsToRun = true;
 
-                    return;
+                    continue;
                 }
 
                 // With `stop` the rest of the chunk is read before the calls.
@@ -197,9 +210,10 @@ class Stream
                     );
                 }
 
-                yield from $this->handleToolCalls($request, $text, $toolCalls, $depth);
+                $thinkingOpen = false;
+                $callsToRun = true;
 
-                return;
+                continue;
             }
 
             if ($this->hasReasoningDelta($data)) {
@@ -283,27 +297,23 @@ class Stream
                 $this->state->withFinishReason($finishReason);
             }
 
-            // Extract usage from any chunk that has it
-            // Requesty sends usage in a separate final chunk when stream_options.include_usage=true
-            $usage = $this->extractUsage($data);
-            if ($usage instanceof Usage) {
-                $this->state->addUsage($usage);
-            }
-
-            if (ToolCallPieces::endWith($this->mapFinishReason($data), $toolCalls)) {
-                yield from $this->handleToolCalls($request, $text, $toolCalls, $depth);
-
-                return;
-            }
+            // `stop`: the text of its chunk comes before the calls.
+            $callsToRun = ToolCallPieces::endWith($this->mapFinishReason($data), $toolCalls);
         }
 
         yield from $this->completeFailedBlocks($this->state, $thinkingOpen);
 
-        if ($failed) {
-            if ($lateUsage instanceof Usage) {
-                $this->state->addUsage($lateUsage);
-            }
+        if ($usage instanceof Usage) {
+            $this->state->addUsage($usage);
+        }
 
+        if ($callsToRun) {
+            yield from $this->handleToolCalls($request, $text, $toolCalls, $depth);
+
+            return;
+        }
+
+        if ($failed) {
             $stepFinishReason = FinishReason::Error;
         }
 

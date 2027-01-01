@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prism\Prism\Providers\Qwen\Concerns;
 
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Support\BodyError;
 
 trait ValidatesResponses
 {
@@ -18,9 +19,17 @@ trait ValidatesResponses
         }
 
         $code = data_get($data, 'code');
-        if ($code !== null && $code !== '') {
+        if (! in_array($code, [null, '', []], true)) {
             throw PrismException::providerResponseError(
-                sprintf('Qwen Error [%s]: %s', $code, data_get($data, 'message', 'Unknown error'))
+                sprintf('Qwen Error [%s]: %s', BodyError::label($code), BodyError::text(data_get($data, 'message')) ?? 'Unknown error')
+            );
+        }
+
+        $error = BodyError::message($data);
+
+        if ($error !== null) {
+            throw PrismException::providerResponseError(
+                sprintf('Qwen Error [%s]: %s', BodyError::label(data_get($data, 'error.code') ?? data_get($data, 'error.type')), $error)
             );
         }
     }

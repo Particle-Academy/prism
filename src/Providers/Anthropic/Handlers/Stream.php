@@ -40,6 +40,7 @@ use Prism\Prism\Streaming\Events\ToolCallDeltaEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StatedArguments;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\Support\LostToolCall;
 use Prism\Prism\Support\MessageFields;
 use Prism\Prism\Support\ToolCallIds;
@@ -785,8 +786,8 @@ class Stream
         return new ErrorEvent(
             id: EventID::generate(),
             timestamp: time(),
-            errorType: $event['error']['type'] ?? 'unknown_error',
-            message: $event['error']['message'] ?? 'Unknown error occurred',
+            errorType: BodyError::label(data_get($event, 'error.type'), 'unknown_error'),
+            message: BodyError::message($event, 'Unknown error occurred') ?? 'Unknown error occurred',
             recoverable: false,
             failureUsage: $this->streamFailureUsage(),
         );

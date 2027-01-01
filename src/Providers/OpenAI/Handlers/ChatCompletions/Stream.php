@@ -36,6 +36,7 @@ use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Streaming\ToolCallId;
 use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\Support\FinishReasonText;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
@@ -469,7 +470,7 @@ class Stream
      */
     protected function hasError(array $data): bool
     {
-        return ! in_array($data['error'] ?? null, [null, false, ''], true);
+        return BodyError::in($data);
     }
 
     /**

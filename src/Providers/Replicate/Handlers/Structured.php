@@ -58,7 +58,7 @@ class Structured
 
         if ($completedPrediction->isFailed()) {
             throw new PrismException(
-                "Replicate prediction failed: {$completedPrediction->error}"
+                "Replicate prediction failed: {$completedPrediction->failure()}"
             );
         }
 

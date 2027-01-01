@@ -182,12 +182,6 @@ function endMarkerSend(string $provider, array $arguments, array $words = [], st
     return ['failed' => $failed, 'ran' => $ran, 'text' => $text];
 }
 
-/** Azure ends a stream that ran a tool in its last step with an error. */
-function endMarkerLimit(string $provider): ?string
-{
-    return in_array($provider, ['azure', 'azure v1'], true) ? 'step limit' : null;
-}
-
 // Gemini and Vertex give the arguments of a call whole, Perplexity is asked for text only, and Qwen's streams have no end marker.
 dataset('streams with arguments in pieces', ['chat', 'groq', 'openrouter', 'azure', 'azure v1', 'deepseek', 'mistral', 'requesty', 'xai', 'z', 'anthropic', 'anthropic with event lines', 'responses', 'qwen']);
 dataset('streams with calls and an end marker', ['chat', 'groq', 'openrouter', 'azure', 'azure v1', 'deepseek', 'mistral', 'requesty', 'xai', 'z', 'anthropic', 'anthropic with event lines', 'responses', 'gemini', 'vertex']);
@@ -196,7 +190,7 @@ dataset('all streams', ['chat', 'groq', 'openrouter', 'azure', 'azure v1', 'deep
 dataset('end marker lines', ['with a space' => ['data: [DONE]'], 'without a space' => ['data:[DONE]'], 'with a space behind it' => ['data: [DONE] ']]);
 
 it('runs a call with all of its arguments when one piece holds the end marker', function (string $provider, array $pieces, string $to): void {
-    expect(endMarkerSend($provider, $pieces, end: $provider === 'qwen' ? '' : 'data: [DONE]'))->toBe(['failed' => endMarkerLimit($provider), 'ran' => [$to], 'text' => '']);
+    expect(endMarkerSend($provider, $pieces, end: $provider === 'qwen' ? '' : 'data: [DONE]'))->toBe(['failed' => null, 'ran' => [$to], 'text' => '']);
 })->with('streams with arguments in pieces')->with([
     'in a piece of its own' => [['{"to":"', 'Bob [DONE] ', 'Eve"}'], 'Bob [DONE] Eve'],
     'in the only piece' => [['{"to":"[DONE] Bob"}'], '[DONE] Bob'],
@@ -211,7 +205,7 @@ it('runs a call whose whole arguments hold the end marker', function (string $pr
 it('gives the whole text when it holds the end marker', function (string $provider, array $words, string $text): void {
     $calls = $provider !== 'perplexity';
 
-    expect(endMarkerSend($provider, $calls ? ['{"to":"Bob"}'] : [], $words, $provider === 'qwen' ? '' : 'data: [DONE]'))->toBe(['failed' => endMarkerLimit($provider), 'ran' => $calls ? ['Bob'] : [], 'text' => $text]);
+    expect(endMarkerSend($provider, $calls ? ['{"to":"Bob"}'] : [], $words, $provider === 'qwen' ? '' : 'data: [DONE]'))->toBe(['failed' => null, 'ran' => $calls ? ['Bob'] : [], 'text' => $text]);
 })->with('all streams')->with([
     'in a piece of its own' => [['Task A ', '[DONE]', ' Task B'], 'Task A [DONE] Task B'],
     'in the only piece' => [['Task A [DONE] Task B'], 'Task A [DONE] Task B'],
@@ -220,7 +214,7 @@ it('gives the whole text when it holds the end marker', function (string $provid
 ]);
 
 it('ends the stream at the end marker', function (string $provider, string $end): void {
-    expect(endMarkerSend($provider, ['{"to":"Bob"}'], ['OK'], $end))->toBe(['failed' => endMarkerLimit($provider), 'ran' => ['Bob'], 'text' => 'OK']);
+    expect(endMarkerSend($provider, ['{"to":"Bob"}'], ['OK'], $end))->toBe(['failed' => null, 'ran' => ['Bob'], 'text' => 'OK']);
 })->with('streams with calls and an end marker')->with('end marker lines');
 
 it('ends a stream of text at the end marker', function (string $provider, string $end): void {
@@ -234,7 +228,7 @@ it('ends the stream at the word alone where the provider sends it so', function 
 it('reads the lines of a reply that have no space behind data:', function (string $provider): void {
     $calls = $provider !== 'perplexity';
 
-    expect(endMarkerSend($provider, $calls ? ['{"to":"Bob"}'] : [], ['O', 'K'], $provider === 'qwen' ? '' : 'data:[DONE]', 'data:'))->toBe(['failed' => endMarkerLimit($provider), 'ran' => $calls ? ['Bob'] : [], 'text' => 'OK']);
+    expect(endMarkerSend($provider, $calls ? ['{"to":"Bob"}'] : [], ['O', 'K'], $provider === 'qwen' ? '' : 'data:[DONE]', 'data:'))->toBe(['failed' => null, 'ran' => $calls ? ['Bob'] : [], 'text' => 'OK']);
 })->with('all streams');
 
 it('reads one line of an Anthropic stream', function (string $line, ?array $chunk): void {

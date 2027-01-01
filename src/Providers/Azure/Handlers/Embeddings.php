@@ -12,6 +12,7 @@ use Prism\Prism\Embeddings\Request;
 use Prism\Prism\Embeddings\Response as EmbeddingsResponse;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\Azure\Azure;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\ValueObjects\Embedding;
 use Prism\Prism\ValueObjects\EmbeddingsUsage;
 use Prism\Prism\ValueObjects\Meta;
@@ -70,10 +71,10 @@ class Embeddings
             throw PrismException::providerResponseError('Azure Error: Empty embeddings response');
         }
 
-        if ($response->json('error')) {
-            throw PrismException::providerResponseError(
-                sprintf('Azure Error: %s', data_get($response->json(), 'error.message', 'Unknown error'))
-            );
+        $error = BodyError::message($response->json());
+
+        if ($error !== null) {
+            throw PrismException::providerResponseError("Azure Error: {$error}");
         }
     }
 }

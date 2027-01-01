@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\Perplexity\Concerns;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismRunException;
 use Prism\Prism\Providers\Perplexity\ResponseDiagnostics;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\Support\FinishReasonText;
 
 /**
@@ -65,8 +66,8 @@ trait ExtractsAgentResponse
     }
 
     /**
-     * A body without a run can hold an error too. A stream reports such an
-     * error as an event of its own.
+     * A body without a run can hold an error too, and so can a run that says
+     * it completed. Neither is a good answer.
      *
      * @param  array<string, mixed>  $data
      *
@@ -74,7 +75,7 @@ trait ExtractsAgentResponse
      */
     protected function assertNoBodyError(#[\SensitiveParameter] array $data, ?string $requestId = null): void
     {
-        if (data_get($data, 'status') !== null || ! data_get($data, 'error')) {
+        if (! BodyError::in($data)) {
             return;
         }
 

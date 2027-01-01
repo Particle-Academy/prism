@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prism\Prism\Providers\OpenRouter\Concerns;
 
 use JsonException;
+use Prism\Prism\Support\BodyError;
 
 trait ExtractsErrorDetails
 {
@@ -28,7 +29,8 @@ trait ExtractsErrorDetails
         $rawMessage = $this->extractMessageFromRaw($raw);
 
         $message = $rawMessage
-            ?? (is_string($topMessage) && $topMessage !== '' ? $topMessage : 'Unknown error');
+            ?? BodyError::text($topMessage)
+            ?? 'Unknown error';
 
         return [
             'message' => $message,

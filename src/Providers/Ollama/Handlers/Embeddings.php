@@ -10,6 +10,7 @@ use Illuminate\Support\Arr;
 use Prism\Prism\Embeddings\Request;
 use Prism\Prism\Embeddings\Response as EmbeddingsResponse;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\ValueObjects\Embedding;
 use Prism\Prism\ValueObjects\EmbeddingsUsage;
 use Prism\Prism\ValueObjects\Meta;
@@ -23,11 +24,8 @@ class Embeddings
         $response = $this->sendRequest($request);
         $data = $response->json();
 
-        if (! $data || data_get($data, 'error')) {
-            throw PrismException::providerResponseError(sprintf(
-                'Ollama Error: %s',
-                data_get($data, 'error', 'unknown'),
-            ));
+        if (! $data || BodyError::in($data)) {
+            throw PrismException::providerResponseError('Ollama Error: '.(BodyError::message($data, 'unknown') ?? 'unknown'));
         }
 
         return new EmbeddingsResponse(

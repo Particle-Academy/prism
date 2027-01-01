@@ -29,7 +29,7 @@ it('throws the error Requesty sends in the body of a 200 response', function (ar
 })->with([
     'an error of Requesty' => [['error' => ['code' => 429, 'message' => 'Rate limit exceeded']], 'Requesty Error [429]: Rate limit exceeded'],
     'an error of the provider' => [['error' => ['code' => 502, 'message' => 'The server had an error', 'metadata' => ['provider_name' => 'Azure']]], 'Requesty Provider Error (Azure): The server had an error'],
-    'flagged input' => [['error' => ['code' => 403, 'message' => 'Flagged', 'metadata' => ['reasons' => ['violence'], 'flagged_input' => 'text']]], 'Requesty Moderation Error: Flagged. Flagged input: text'],
+    'flagged input' => [['error' => ['code' => 403, 'message' => 'Flagged', 'metadata' => ['reasons' => ['violence'], 'flagged_input' => 'text']]], 'Requesty Moderation Error: Flagged. Reasons: violence'],
     'an empty body' => [[], 'Requesty Error: Empty response'],
 ]);
 
