@@ -85,6 +85,7 @@ class Text
             'tool_choice' => ToolChoiceMap::map($request->toolChoice()),
             'mcp_servers' => $request->providerOptions('mcp_servers'),
             'cache_control' => $request->providerOptions('cache_control'),
+            'context_management' => $request->providerOptions('context_management'),
             'output_config' => $request->providerOptions('effort') !== null
                 ? ['effort' => $request->providerOptions('effort')]
                 : null,

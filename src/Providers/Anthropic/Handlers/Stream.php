@@ -168,6 +168,7 @@ class Stream
             'stop_reason' => $this->state->stopReason(),
             'stop_details' => $this->state->stopDetails(),
             'usage' => ['iterations' => $this->state->usageIterations()],
+            'context_management' => $this->state->contextManagement(),
         ], $this->state->finishReason());
     }
 
@@ -394,6 +395,10 @@ class Stream
             $this->state->withUsageIterations($usageData['iterations']);
         }
 
+        if (is_array($event['context_management'] ?? null)) {
+            $this->state->withContextManagement($event['context_management']);
+        }
+
         $this->reconcileStepUsage($usageData);
 
         return null;
@@ -451,7 +456,7 @@ class Stream
             additionalContent: [
                 'thinking' => $stepAdditionalContent['thinking'] ?? null,
                 'thinking_signature' => $stepAdditionalContent['thinking_signature'] ?? null,
-                ...Arr::only($stepAdditionalContent, ['stop_reason', 'stop_details', 'fallbacks', 'usage_iterations']),
+                ...Arr::only($stepAdditionalContent, ['stop_reason', 'stop_details', 'fallbacks', 'usage_iterations', 'context_management']),
             ]
         );
     }

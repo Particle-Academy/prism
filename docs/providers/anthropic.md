@@ -11,7 +11,7 @@
 ]
 ```
 
-You can also override `anthropic_beta` per request with `->using('anthropic', $model, ['anthropic_beta' => '...'])`. On top of the configured list, Prism adds the betas a request's provider options need (`fallbacks`, `thinking.display: updates`, `thinking.block_binding`), de-duplicated, on every request and step.
+You can also override `anthropic_beta` per request with `->using('anthropic', $model, ['anthropic_beta' => '...'])`. On top of the configured list, Prism adds the betas a request's provider options need (`fallbacks`, `context_management`, `thinking.display: updates`, `thinking.block_binding`), de-duplicated, on every request and step.
 ## Prompt caching
 
 Anthropic's prompt caching feature allows you to drastically reduce latency and your API bill when repeatedly re-using blocks of content within five minutes or one hour of each other, depending on the Anthropic compatible TTL option you provide.
@@ -322,8 +322,8 @@ For complete streaming documentation including Vercel Data Protocol and WebSocke
 
 Streams carry the same metadata as `asText()`, split across two events:
 
-- Each `StepFinishEvent` has the step's `additionalContent`: `content_blocks`, `thinking_blocks`, `thinking`, `thinking_signature`, `stop_reason`, `stop_details`, `fallbacks`, `usage_iterations` and the citation/provider tool keys, plus that step's `usage`. These replay blobs stay out of `toArray()`, so they never reach SSE, Data Protocol or broadcast output.
-- The `StreamEndEvent` carries the final step's `thinking`, `thinking_signature`, `stop_reason`, `stop_details`, `fallbacks` and `usage_iterations`, but not `content_blocks` or `thinking_blocks`.
+- Each `StepFinishEvent` has the step's `additionalContent`: `content_blocks`, `thinking_blocks`, `thinking`, `thinking_signature`, `stop_reason`, `stop_details`, `fallbacks`, `usage_iterations`, `context_management` and the citation/provider tool keys, plus that step's `usage`. These replay blobs stay out of `toArray()`, so they never reach SSE, Data Protocol or broadcast output.
+- The `StreamEndEvent` carries the final step's `thinking`, `thinking_signature`, `stop_reason`, `stop_details`, `fallbacks`, `usage_iterations` and `context_management`, but not `content_blocks` or `thinking_blocks`.
 
 If you persist streamed conversations, pass the events your stream callback receives to `Prism\Prism\Streaming\StreamedMessages::fromEvents()` (see [Persisting Streamed Conversations](/core-concepts/streaming-output#persisting-streamed-conversations)). It builds one `AssistantMessage` per step and attaches that step's `additionalContent`, so the stored messages replay exactly like the ones Prism sends inside its own tool loop.
 
@@ -402,6 +402,37 @@ A few things worth knowing:
 - `usage_iterations` is Anthropic's raw `usage.iterations` for that step. Prism's `Usage` keeps the API's meaning: the attempt that produced the returned message, never tokens from different models added together. Bill each attempt at its own `model`'s rates, and for a tool loop sum `usage_iterations` across `$response->steps`, since each step is a separate API call.
 - Replayed turns follow Anthropic's echo rules for you: the `fallback` blocks stay where they appeared, text and everything after the last fallback is kept, and declined thinking, connector text, tool calls and unpaired server tool calls before it are dropped. Tool calls made before the last fallback are never executed.
 - Claude Haiku 5.5 has no server-side fallback, and `fallbacks` isn't available on the Message Batches API or on Bedrock, Google Cloud or Foundry.
+
+## Context management
+
+In a long tool loop, Anthropic can clear older tool results or thinking blocks before the model reads the conversation. Pass the edits as the `context_management` provider option. Prism sends it as the top-level field and adds the `context-management-2025-06-27` beta header for you, on text, structured and streaming requests and on every step of a tool loop.
+
+```php
+$response = Prism::text()
+    ->using('anthropic', 'claude-opus-5-5')
+    ->withTools($tools)
+    ->withMaxSteps(20)
+    ->withPrompt('Check every page of the report.')
+    ->withProviderOptions([
+        'context_management' => [
+            'edits' => [[
+                'type' => 'clear_tool_uses_20250919',
+                'trigger' => ['type' => 'input_tokens', 'value' => 30000],
+                'keep' => ['type' => 'tool_uses', 'value' => 3],
+            ]],
+        ],
+    ])
+    ->asText();
+
+foreach ($response->steps as $step) {
+    // [['type' => 'clear_tool_uses_20250919', 'cleared_tool_uses' => 8, 'cleared_input_tokens' => 50000]]
+    $edits = $step->additionalContent['context_management']['applied_edits'] ?? [];
+}
+```
+
+Each step is a separate API call and reports its own edits; the response's `additionalContent` has those of the final step. An empty `applied_edits` means that nothing was cleared. The edits happen at Anthropic: the messages Prism holds and returns stay complete.
+
+See Anthropic's [context editing documentation](https://platform.claude.com/docs/en/build-with-claude/context-editing) for the available edits and their options. Clearing content changes the cached prefix, so read its notes on prompt caching too.
 
 ## Documents
 

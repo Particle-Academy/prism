@@ -30,6 +30,8 @@ class Anthropic extends Provider
 
     public const FALLBACKS_BETA = 'server-side-fallback-2026-07-01';
 
+    public const CONTEXT_MANAGEMENT_BETA = 'context-management-2025-06-27';
+
     public const THINKING_DISPLAY_UPDATES_BETA = 'thinking-display-updates-2026-08-18';
 
     public const THINKING_BINDING_CONTROLS_BETA = 'thinking-binding-controls-2026-08-01';
@@ -112,6 +114,10 @@ class Anthropic extends Provider
 
         if ($request->providerOptions('fallbacks') !== null) {
             $betas[] = self::FALLBACKS_BETA;
+        }
+
+        if ($request->providerOptions('context_management') !== null) {
+            $betas[] = self::CONTEXT_MANAGEMENT_BETA;
         }
 
         if ($request->providerOptions('thinking.display') === 'updates') {
