@@ -59,6 +59,12 @@ readonly class ReplicatePrediction
 
     public function isFailed(): bool
     {
-        return in_array($this->status, ['failed', 'canceled']);
+        return in_array($this->status, ['failed', 'canceled']) || $this->contradictsItself();
+    }
+
+    /** Whether the run says that it succeeded and holds an error all the same. */
+    public function contradictsItself(): bool
+    {
+        return $this->status === 'succeeded' && BodyError::holds($this->error);
     }
 }

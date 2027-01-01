@@ -130,11 +130,13 @@ class Stream
             $searchResults = $this->nonEmptyList($this->extractsSearchResults($run))
                 ?? $this->nonEmptyList($data['search_results'] ?? null)
                 ?? $searchResults;
-
             // Once the run has ended (an unrecoverable error or its first terminal),
             // later chunks only update usage and sources: content after the ending is not part
-            // of the run, and a repeated terminal must not end the stream twice.
-            if ($finishReason instanceof FinishReason) {
+            // of the run, and a repeated terminal must not end the stream twice. An error is told.
+            if ($finishReason === FinishReason::Error) {
+                continue;
+            }
+            if ($finishReason instanceof FinishReason && ! $this->hasError($data) && ! $this->hasError($run)) {
                 continue;
             }
 
@@ -149,6 +151,15 @@ class Stream
                 // before emitting completion events or handling generic errors.
                 try {
                     $this->assertRunSucceeded($run, $response->header('X-Request-ID') ?: null);
+                } catch (PrismException $exception) {
+                    throw $exception->withStreamFailureUsage($this->streamFailureUsage());
+                }
+            }
+
+            // A run that says both that it completed and that it failed.
+            if ($terminal && ($run['status'] ?? null) === 'completed') {
+                try {
+                    $this->assertNoBodyError($run, $response->header('X-Request-ID') ?: null);
                 } catch (PrismException $exception) {
                     throw $exception->withStreamFailureUsage($this->streamFailureUsage());
                 }
@@ -391,7 +402,7 @@ class Stream
      */
     protected function hasError(array $data): bool
     {
-        return data_get($data, 'error') !== null;
+        return BodyError::in($data);
     }
 
     /**

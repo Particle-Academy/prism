@@ -9,6 +9,7 @@ use Prism\Prism\Facades\Prism;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
 use Prism\Prism\Streaming\Events\ErrorEvent;
+use Prism\Prism\Streaming\Events\TextDeltaEvent;
 use Prism\Prism\Support\BodyError;
 
 /*
@@ -122,3 +123,62 @@ it('takes nothing but the message out of an error with parts', function (mixed $
     [true, 'Unknown error'], [['code' => 1], 'Unknown error'], [['message' => ['input' => 'x']], 'Unknown error'],
     [['message' => 5], '5'], [[['message' => 'a'], 'b'], 'a, b'],
 ]);
+
+it('refuses an answer that holds an error all the same', function (string $provider, string $way, mixed $error, string $reason): void {
+    $body = [...bodyErrorAnswer($provider), ...($provider === 'perplexity' ? ['status' => 'completed'] : []), 'error' => $error];
+    $body = $provider === 'perplexity' && $way === 'stream' ? 'data: '.json_encode(['type' => 'response.completed', 'response' => $body])."\n\n" : $body;
+
+    expect(fn (): mixed => bodyErrorAsk($provider, $way, $body))->toThrow(PrismException::class, $reason);
+})->with(['replicate', 'perplexity'])->with(['text', 'structured', 'stream'])->with([
+    'an object' => [['message' => 'THE_REASON', 'code' => 'c'], 'THE_REASON'],
+    'a text' => ['THE_REASON', 'THE_REASON'],
+    'a list of texts' => [['message' => ['FIRST', 'SECOND']], 'FIRST, SECOND'],
+    'only a code' => [['message' => null, 'code' => 'c1'], 'error'],
+]);
+
+it('streams an answer beside an error field whose values are all empty', function (string $provider, mixed $error): void {
+    $body = [...bodyErrorAnswer($provider), ...($provider === 'perplexity' ? ['status' => 'completed'] : []), 'error' => $error];
+    $events = collect(bodyErrorAsk($provider, 'stream', $provider === 'perplexity'
+        ? 'data: '.json_encode(['type' => 'response.output_text.delta', 'delta' => '{"a":"b"}', 'error' => $error])."\n\ndata: ".json_encode(['type' => 'response.completed', 'response' => $body])."\n\n"
+        : $body));
+
+    expect($events->whereInstanceOf(ErrorEvent::class)->all())->toBe([])
+        ->and($events->whereInstanceOf(TextDeltaEvent::class)->pluck('delta')->implode(''))->toBe('{"a":"b"}');
+})->with(['replicate', 'perplexity'])->with(['null' => [null], 'no text' => [''], 'a list' => [[]], 'null fields' => [['message' => null, 'code' => null]]]);
+
+it('reads the error of a Replicate stream at its end', function (string $done, ?string $message): void {
+    config()->set('prism.providers.replicate.api_key', 'k');
+    Http::fake([
+        'streaming.api.replicate.com/*' => Http::response("event: output\ndata: Hi\n\nevent: done\ndata: {$done}\n\n"),
+        '*' => Http::response(['id' => 'p', 'status' => 'starting', 'urls' => ['stream' => 'https://streaming.api.replicate.com/v1/p']]),
+    ])->preventStrayRequests();
+    $thrown = null;
+
+    try {
+        iterator_to_array(Prism::text()->using('replicate', 'a/b')->withPrompt('go')->asStream(), false);
+    } catch (PrismException $e) {
+        $thrown = $e->getMessage();
+    }
+
+    expect($thrown)->toBe($message);
+})->with([
+    'an error' => ['{"status":"succeeded","error":"THE_REASON"}', 'Replicate prediction failed: THE_REASON'],
+    'an error alone' => ['{"error":{"message":"THE_REASON"}}', 'Replicate prediction failed: THE_REASON'],
+    'an empty error' => ['{"status":"succeeded","error":{"message":null}}', null],
+    'nothing' => ['{}', null],
+]);
+
+it('reports an error that comes after the end of a Perplexity run', function (string $field): void {
+    $run = [...bodyErrorAnswer('perplexity'), 'status' => 'completed'];
+    $late = $field === 'chunk' ? ['error' => ['message' => 'THE_REASON', 'type' => 't']] : ['type' => 'response.completed', 'response' => [...$run, 'error' => ['message' => 'THE_REASON']]];
+    $told = '';
+
+    try {
+        $events = bodyErrorAsk('perplexity', 'stream', 'data: '.json_encode(['type' => 'response.completed', 'response' => $run])."\n\ndata: ".json_encode($late)."\n\ndata: ".json_encode($late)."\n\n");
+        $told = collect($events)->whereInstanceOf(ErrorEvent::class)->sole()->message;
+    } catch (PrismException $e) {
+        $told = $e->getMessage();
+    }
+
+    expect($told)->toContain('THE_REASON');
+})->with(['chunk', 'run']);
