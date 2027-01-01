@@ -357,8 +357,8 @@ use Prism\Prism\Enums\StreamEventType;
 
 foreach ($stream as $event) {
     match ($event->type()) {
-        StreamEventType::ThinkingDelta => echo "[Thinking] " . $event->delta,
-        StreamEventType::TextDelta => echo $event->delta,
+        StreamEventType::ThinkingDelta => print "[Thinking] " . $event->delta,
+        StreamEventType::TextDelta => print $event->delta,
         default => null,
     };
 }
@@ -679,7 +679,7 @@ $response = Prism::audio()
     ])
     ->asAudio();
 
-echo "Audio type: " . $response->audio->getMimeType();
+echo "Audio type: " . $response->audio->mimeType();
 ```
 
 For more information on the available options, please refer to the [OpenAI API documentation](https://platform.openai.com/docs/guides/text-to-speech).
@@ -842,7 +842,7 @@ Whisper has a file size limit of 25 MB. For larger files, consider:
 // Check file size before processing
 $audio = Audio::fromPath('/path/to/large-audio.mp3');
 
-if ($audio->size() > 25 * 1024 * 1024) { // 25 MB
+if (strlen($audio->rawContent()) > 25 * 1024 * 1024) { // 25 MB
     echo "File too large for processing";
 } else {
     $response = Prism::audio()

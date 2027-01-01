@@ -77,7 +77,7 @@ $response = Prism::audio()
     ])
     ->asAudio();
 
-echo "Audio type: " . $response->audio->getMimeType();
+echo "Audio type: " . $response->audio->mimeType();
 ```
 
 #### Arabic Text-to-Speech

@@ -68,7 +68,7 @@ $response = Prism::audio()
     ->asAudio();
 
 $audio = $response->audio;
-echo "Audio type: " . $audio->getMimeType(); // audio/mpeg
+echo "Audio type: " . $audio->mimeType(); // audio/mpeg
 echo "Has audio data: " . ($audio->hasBase64() ? 'Yes' : 'No');
 ```
 
@@ -127,8 +127,8 @@ Access audio file information:
 $audio = Audio::fromPath('/path/to/audio.mp3');
 
 echo "MIME type: " . $audio->mimeType();
-echo "Has local path: " . ($audio->hasLocalPath() ? 'Yes' : 'No');
-echo "File size: " . $audio->size() . " bytes";
+echo "Local path: " . $audio->localPath();
+echo "File size: " . strlen($audio->rawContent()) . " bytes";
 ```
 
 ## Working with Responses
@@ -151,7 +151,7 @@ if ($audio->hasBase64()) {
     file_put_contents('speech.mp3', $audioData);
     
     // Get MIME type
-    echo "Content type: " . $audio->getMimeType();
+    echo "Content type: " . $audio->mimeType();
 }
 
 // Access additional response data
@@ -392,7 +392,7 @@ test('can generate text-to-speech', function () {
         ->asAudio();
 
     expect($response->audio->hasBase64())->toBeTrue();
-    expect($response->audio->getMimeType())->toBe('audio/mpeg');
+    expect($response->audio->mimeType())->toBe('audio/mpeg');
 });
 
 test('can transcribe speech-to-text', function () {
