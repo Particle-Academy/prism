@@ -78,7 +78,7 @@ Ollama doesn't have native JSON mode or structured output like some providers, P
 ## Limitations
 ### Image URL
 
-Ollama does not support images using `Image::fromUrl()`.
+Ollama does not support image URLs. Call `fetchUrlContent()` on the image to send its content instead.
 
 ### Tool Choice
 

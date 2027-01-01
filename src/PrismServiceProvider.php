@@ -4,6 +4,8 @@ namespace Prism\Prism;
 
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
+use Prism\Prism\Support\DnsHostResolver;
+use Prism\Prism\Support\HostResolver;
 
 class PrismServiceProvider extends ServiceProvider
 {
@@ -48,5 +50,7 @@ class PrismServiceProvider extends ServiceProvider
             'prism-server',
             fn (): PrismServer => new PrismServer
         );
+
+        $this->app->bindIf(HostResolver::class, DnsHostResolver::class);
     }
 }

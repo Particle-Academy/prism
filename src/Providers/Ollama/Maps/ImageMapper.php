@@ -23,10 +23,6 @@ class ImageMapper extends ProviderMediaMapper
 
     protected function validateMedia(): bool
     {
-        if ($this->media->isUrl()) {
-            return true;
-        }
-
         return $this->media->hasRawContent();
     }
 }

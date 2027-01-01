@@ -82,8 +82,8 @@ use Prism\Prism\ValueObjects\Media\Audio;
 // From file path
 $audioFile = Audio::fromPath('/path/to/recording.wav');
 
-// From URL
-$audioFile = Audio::fromUrl('https://example.com/audio.mp3');
+// From a URL you trust
+$audioFile = Audio::fromUrl('https://example.com/audio.mp3')->fetchUrlContent();
 
 // From base64 data
 $audioFile = Audio::fromBase64($base64AudioData, 'audio/wav');
@@ -97,6 +97,9 @@ $response = Prism::audio()
 echo $response->text;
 ```
 
+> [!IMPORTANT]
+> Prism does not download a URL by itself. Speech-to-text needs the content of the file, so call `fetchUrlContent()` on audio made with `Audio::fromUrl()`. It requests the URL from your server without any checks, so only use it with a URL you trust. For any other URL, see [Fetching a URL you did not choose](/input-modalities/images#fetching-a-url-you-did-not-choose).
+
 ## Working with Audio Files
 
 ### Creating Audio Objects
@@ -109,8 +112,8 @@ use Prism\Prism\ValueObjects\Media\Audio;
 // From local file
 $audio = Audio::fromPath('/path/to/audio.mp3');
 
-// From remote URL
-$audio = Audio::fromUrl('https://example.com/speech.wav');
+// From a URL you trust
+$audio = Audio::fromUrl('https://example.com/speech.wav')->fetchUrlContent();
 
 // From base64 encoded data
 $audio = Audio::fromBase64($base64Data, 'audio/mpeg');

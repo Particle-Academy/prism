@@ -101,6 +101,34 @@ $response = Prism::image()
 
 Without custom filenames, images are automatically named using a default pattern. The `as()` method lets you provide meaningful names that make your code more self-documenting.
 
+## Fetching a URL you did not choose
+
+`fetchUrlContent()` requests any URL it is given. When the URL comes from a user or from a model, use `fetchPublicUrlContent()` instead:
+
+```php
+use Prism\Prism\Exceptions\PrismUrlRefused;
+use Prism\Prism\ValueObjects\Media\Image;
+
+try {
+    $image = Image::fromUrl($request->input('image_url'))->fetchPublicUrlContent();
+} catch (PrismUrlRefused $e) {
+    return back()->withErrors(['image_url' => $e->code()]);
+}
+```
+
+It works on every media type, and only downloads when:
+
+- the URL, and every redirect, is `http` or `https` and points to a public address. A host name is refused when any of its addresses is private, local or reserved
+- there are at most 5 redirects (`maxRedirects`)
+- the content is at most 32 MiB (`maxBytes`)
+- the whole download fits in `prism.request_timeout`
+
+Otherwise it throws a `PrismUrlRefused` with one of these codes: `scheme_not_allowed`, `private_address_refused`, `host_did_not_resolve`, `redirect_refused`, `too_many_redirects` or `media_too_large`. A failed or late download, or an error response, throws a `PrismException`.
+
+The download goes to the addresses that were checked, so a host name that resolves to something else a moment later makes no difference. This does not work through a proxy, because the proxy looks the name up itself. If your application uses one for outgoing requests, let the proxy refuse internal hosts. Network rules are good advice in any case for a server that must not reach them.
+
+This call needs the `curl` PHP extension with libcurl 7.59.0 or later. To look names up in another way, bind your own `Prism\Prism\Support\HostResolver` in the container.
+
 ## Transfer mediums
 
 Providers are not consistent in their support of sending raw contents, base64 and/or URLs (as noted above).
@@ -108,7 +136,7 @@ Providers are not consistent in their support of sending raw contents, base64 an
 Prism tries to smooth over these rough edges, but its not always possible.
 
 ### Supported conversions
-- Where a provider does not support URLs: Prism will fetch the URL and use base64 or rawContent.
+- Where a provider does not support URLs: call `fetchUrlContent()` on the media first, and Prism will send the content as base64 or rawContent. Prism does not download a URL by itself. `fetchUrlContent()` requests the URL from your server without any checks, so only use it with a URL you trust.
 - Where you provide a file, base64 or rawContent: Prism will switch between base64 and rawContent depending on what the provider accepts.
 
 ### Limitations

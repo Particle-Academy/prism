@@ -3,14 +3,25 @@
 namespace Prism\Prism\ValueObjects\Media;
 
 use finfo;
+use GuzzleHttp\Exception\GuzzleException;
+use GuzzleHttp\Psr7\DroppingStream;
+use GuzzleHttp\Psr7\StreamWrapper;
+use GuzzleHttp\Psr7\Uri;
+use GuzzleHttp\Psr7\UriResolver;
+use GuzzleHttp\Psr7\Utils;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Filesystem\FilesystemAdapter;
+use Illuminate\Http\Client\HttpClientException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
 use Prism\Prism\Concerns\HasProviderOptions;
+use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Exceptions\PrismUrlRefused;
+use Prism\Prism\Support\HostResolver;
+use Prism\Prism\Support\PublicUrl;
 
 /**
  * @implements Arrayable<string, mixed>
@@ -180,6 +191,10 @@ class Media implements Arrayable
         return $this->mimeType !== null;
     }
 
+    /**
+     * Whether the bytes can be read without a network request. A URL alone does
+     * not count: call fetchUrlContent() first to download it.
+     */
     public function hasRawContent(): bool
     {
         if ($this->base64 !== null) {
@@ -188,11 +203,8 @@ class Media implements Arrayable
         if ($this->rawContent !== null) {
             return true;
         }
-        if ($this->isFile()) {
-            return true;
-        }
 
-        return $this->isUrl();
+        return $this->isFile();
     }
 
     public function hasUrl(): bool
@@ -220,6 +232,10 @@ class Media implements Arrayable
         return $this->url;
     }
 
+    /**
+     * The bytes, or null when there are none to read. Never makes a network
+     * request: call fetchUrlContent() first for media built from a URL.
+     */
     public function rawContent(): ?string
     {
         if ($this->rawContent) {
@@ -229,8 +245,6 @@ class Media implements Arrayable
             $this->rawContent = file_get_contents($this->localPath) ?: null;
         } elseif ($this->storagePath) {
             $this->rawContent = Storage::get($this->storagePath);
-        } elseif ($this->isUrl()) {
-            $this->fetchUrlContent();
         } elseif ($this->hasBase64()) {
             $this->rawContent = base64_decode((string) $this->base64);
         }
@@ -244,7 +258,13 @@ class Media implements Arrayable
             return $this->base64;
         }
 
-        return $this->base64 = base64_encode((string) $this->rawContent());
+        $content = $this->rawContent();
+
+        if ($content === null) {
+            return null;
+        }
+
+        return $this->base64 = base64_encode($content);
     }
 
     public function mimeType(): ?string
@@ -275,23 +295,26 @@ class Media implements Arrayable
             return $resource;
         }
 
-        if ($this->url) {
-            $this->fetchUrlContent();
-
+        if ($this->rawContent || $this->base64) {
             return $this->createStreamFromContent($this->rawContent());
         }
 
-        if ($this->rawContent || $this->base64) {
-            return $this->createStreamFromContent($this->rawContent());
+        if ($this->isUrl()) {
+            throw new InvalidArgumentException('This media was built from a URL and has not been downloaded. Call fetchUrlContent() on it first.');
         }
 
         throw new InvalidArgumentException('Cannot create resource from media');
     }
 
-    public function fetchUrlContent(): void
+    /**
+     * Download the URL, so the bytes can be read. The URL is requested as it
+     * is, without any checks: only call this for a URL you trust, and
+     * fetchPublicUrlContent() for any other.
+     */
+    public function fetchUrlContent(): static
     {
         if (! $this->url) {
-            return;
+            return $this;
         }
 
         /** @var Response */
@@ -309,6 +332,64 @@ class Media implements Arrayable
         }
 
         $this->rawContent = $content;
+
+        return $this;
+    }
+
+    /**
+     * Download a URL you did not choose yourself, such as one from user input
+     * or from a model. The URL, and every redirect, must be http or https and
+     * must point to a public address. The download is limited in size, and
+     * `prism.request_timeout` limits the time of the whole call.
+     *
+     * @throws PrismUrlRefused
+     */
+    public function fetchPublicUrlContent(int $maxRedirects = 5, int $maxBytes = 32 * 1024 * 1024): static
+    {
+        if (! $this->url) {
+            return $this;
+        }
+
+        $url = $this->url;
+        $deadline = microtime(true) + max(1, (int) config('prism.request_timeout', 30));
+
+        for ($redirects = 0; ; $redirects++) {
+            try {
+                $addresses = PublicUrl::assert($url, resolve(HostResolver::class));
+            } catch (PrismUrlRefused $refused) {
+                throw $redirects === 0
+                    ? $refused
+                    : new PrismUrlRefused('redirect_refused', 'The media URL redirected to a URL that cannot be fetched.');
+            }
+
+            $response = $this->requestBounded($url, $addresses, $maxBytes, $deadline - microtime(true));
+
+            if (! $response->redirect() || $response->header('Location') === '') {
+                break;
+            }
+
+            if ($redirects >= $maxRedirects) {
+                throw new PrismUrlRefused('too_many_redirects', "The media URL redirected more than {$maxRedirects} times.");
+            }
+
+            try {
+                $url = (string) UriResolver::resolve(new Uri($url), new Uri($response->header('Location')));
+            } catch (InvalidArgumentException) {
+                throw new PrismUrlRefused('redirect_refused', 'The media URL redirected to a URL that cannot be fetched.');
+            }
+        }
+
+        if (! $response->successful()) {
+            throw new PrismException("The media URL could not be fetched: the server responded with status {$response->status()}.");
+        }
+
+        if ($response->body() === '') {
+            throw new PrismException('The media URL returned no content.');
+        }
+
+        $this->rawContent = $response->body();
+
+        return $this;
     }
 
     /**
@@ -326,6 +407,56 @@ class Media implements Arrayable
             'storage_path' => $this->storagePath,
             'filename' => $this->filename,
         ];
+    }
+
+    /**
+     * One GET request to one of the given addresses, that is stopped once the
+     * response is over the limit, or when the time is up.
+     *
+     * @param  array<int, string>  $addresses
+     */
+    protected function requestBounded(string $url, array $addresses, int $maxBytes, float $seconds): Response
+    {
+        // Only cURL limits the time of a whole request, and can be told which
+        // addresses to use: more than one since 7.59.0.
+        if (! function_exists('curl_exec') || (curl_version()['version_number'] ?? 0) < 0x073B00) {
+            throw new PrismException('fetchPublicUrlContent() needs the curl PHP extension with libcurl 7.59.0 or later.');
+        }
+
+        if ($seconds <= 0) {
+            throw new PrismException('The media URL could not be fetched in time.');
+        }
+
+        $client = Http::withoutRedirecting();
+        $version = $client->getOptions()['force_ip_resolve'] ?? null;
+
+        // cURL looks the name up again when no given address has the IP version
+        // that the application asks for.
+        if ($version !== null && array_filter($addresses, fn (string $address): bool => str_contains($address, ':') === ($version === 'v6')) === []) {
+            throw new PrismUrlRefused('host_did_not_resolve', "The host of the URL has no IP{$version} address.");
+        }
+
+        $body = Utils::streamFor(Utils::tryFopen('php://temp', 'w+'));
+
+        try {
+            /** @var Response $response */
+            $response = $client
+                ->withOptions([
+                    'curl' => [CURLOPT_RESOLVE => PublicUrl::curlResolve($url, $addresses)],
+                    'sink' => StreamWrapper::getResource(new DroppingStream($body, $maxBytes + 1)),
+                    'timeout' => $seconds,
+                ])
+                ->get($url);
+        } catch (HttpClientException|GuzzleException) {
+            // No previous exception: its message can contain the full URL.
+            $response = null;
+        }
+
+        if ($body->getSize() > $maxBytes) {
+            throw new PrismUrlRefused('media_too_large', "The media is larger than {$maxBytes} bytes.");
+        }
+
+        return $response ?? throw new PrismException('The media URL could not be fetched.');
     }
 
     /**
