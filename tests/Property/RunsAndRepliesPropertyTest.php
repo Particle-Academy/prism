@@ -1174,7 +1174,7 @@ it('reads a reply the same with and without an error field that gives no reason'
         $way = runPropertyPick(runPropertyWays($provider));
         $calls = in_array($way, $tools, true) && runPropertyChance(2) ? [runPropertyCall(1, ['look', 'find', 'pay'])] : [];
 
-        return ['way' => $way, 'last' => runPropertyReply($provider, $way, ['calls' => $calls, 'end' => $calls === [] ? 'stop' : 'calls', ...($calls !== [] && runPropertyChance(2) ? ['text' => ''] : [])]), 'error' => runPropertyHollow($provider), 'where' => runPropertyPick(['each', 'one', 'own']), 'at' => mt_rand(0, 99)];
+        return ['way' => $way, 'last' => runPropertyReply($provider, $way, ['calls' => $calls, 'end' => $calls === [] ? 'stop' : 'calls', ...($calls !== [] && runPropertyChance(2) ? ['text' => ''] : [])]), 'error' => runPropertyHollow($provider), 'where' => runPropertyPick(['each', 'one', 'own']), 'at' => mt_rand(0, 99), 'open' => runPropertyChance(4)];
     }, function (array $case) use ($provider): ?string {
         if ($case['way'] === 'structured' && $case['last']['calls'] === [] && ! is_array(json_decode((string) $case['last']['text'], true))) {
             return null;
@@ -1189,9 +1189,17 @@ it('reads a reply the same with and without an error field that gives no reason'
         }
 
         $with = [...$case['last'], 'error' => $case['error']];
+        $without = $case['last'];
 
         if ($stream) {
             $frames = FakeProvider::frames($provider, $case['last']);
+
+            // Some servers say only with `[DONE]` that a reply is whole, and never why it ended. Azure is not read so.
+            if ($case['open'] && ! str_starts_with($provider, 'azure') && $case['last']['calls'] === [] && end($frames) === "data: [DONE]\n\n") {
+                $frames = str_replace('"finish_reason":"stop"', '"finish_reason":null', $frames);
+            }
+
+            $without = implode('', $frames);
             $at = $case['at'] % count($frames);
 
             if ($case['where'] === 'own' && ! $events) {
@@ -1206,7 +1214,7 @@ it('reads a reply the same with and without an error field that gives no reason'
             $with = implode('', $frames);
         }
 
-        $runs = array_map(fn (array|string $reply): array => runPropertyWithoutMadeIds(array_diff_key(FakeProvider::run($provider, $case['way'], fn (int $at): array|string => $at === 0 ? $reply : FakeProvider::reply('{"a":"done"}'), 3), ['messages' => 1, 'failure' => 1])), [$case['last'], $with]);
+        $runs = array_map(fn (array|string $reply): array => runPropertyWithoutMadeIds(array_diff_key(FakeProvider::run($provider, $case['way'], fn (int $at): array|string => $at === 0 ? $reply : FakeProvider::reply('{"a":"done"}'), 3), ['messages' => 1, 'failure' => 1])), [$without, $with]);
 
         return match (true) {
             $runs[0]['thrown'] !== null || $runs[0]['errors'] !== [] => 'a good run ends with an error; '.runPropertySeen($runs[0]),
@@ -1361,6 +1369,8 @@ function runPropertyAddresses(string $provider): array
             'text' => [$vertex, ':generateContent', '', false], 'structured' => [$vertex, ':generateContent', '', false], 'stream' => [$vertex, ':streamGenerateContent', '?alt=sse', false], 'embeddings' => [$vertex, ':predict', '', false],
             'text with a cached start' => [$vertex, ':generateContent', '', false, 'https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1/cachedContents'],
             'text of a project' => [$project[0], "{$project[1]}:generateContent", '', true], 'structured of a project' => [$project[0], "{$project[1]}:generateContent", '', true], 'stream of a project' => [$project[0], "{$project[1]}:streamGenerateContent", '?alt=sse', true], 'embeddings of a project' => [$project[0], "{$project[1]}:predict", '', true],
+            // The region stands in the host too, so runPropertyOtherRegion() looks at these.
+            'text of a region' => [], 'structured of a region' => [], 'stream of a region' => [], 'embeddings of a region' => [],
         ],
         // Some models have the v1 address, where the name stands in the body.
         'azure' => array_merge(...array_map(fn (string $by): array => array_map(fn (string $end): array => [$azure, $end, $version, false, "https://example.openai.azure.com/openai/v1{$end}"], [
@@ -1409,9 +1419,13 @@ function runPropertySentTo(string $provider, string $what, string $name): array
         config()->set('prism.providers.vertex.project_id', $name);
     }
 
+    if (str_ends_with($what, ' of a region')) {
+        config()->set('prism.providers.vertex.region', $name);
+    }
+
     $using = ['openai chat' => 'openai', 'azure v1' => 'azure'][$provider] ?? $provider;
     $way = preg_replace('/ (by|of|with) .*$/s', '', $what);
-    $model = preg_match('/ (by (deployment|voice|prediction)|of a project)$/', $what) === 1 ? 'm' : $name;
+    $model = preg_match('/ (by (deployment|voice|prediction)|of a (project|region))$/', $what) === 1 ? 'm' : $name;
     $sent = [];
     $answer = function (string $address) use (&$sent, $provider, $what, $name): string {
         $sent[] = $address;
@@ -1527,6 +1541,22 @@ function runPropertyElsewhere(string $address, array $own): ?string
     return ($parts[3] ?? '') === $query ? null : 'has another query';
 }
 
+/** What is wrong with the addresses of a request for a region of Vertex, where the region is in the host and in the path. */
+function runPropertyOtherRegion(array $sent, ?string $real): ?string
+{
+    foreach ($sent as $address) {
+        if (preg_match('~\Ahttps://(?:[a-z0-9-]*[a-z0-9]-aiplatform|aiplatform|aiplatform[.][a-z]+[.]rep)[.]googleapis[.]com/v1/projects/p/locations/([a-z0-9-]+)/publishers/google/models/m:(generateContent|predict|streamGenerateContent[?]alt=sse)\z~', $address, $parts) !== 1) {
+            return "a request goes to no address of Vertex: {$address}";
+        }
+
+        if ($real !== null && $parts[1] !== $real) {
+            return "a request goes to another region than {$real}: {$address}";
+        }
+    }
+
+    return $real !== null && $sent === [] ? "a good region was refused: {$real}" : null;
+}
+
 /** Names as the providers give them, and made from the same characters. */
 function runPropertyRealName(bool $single): string
 {
@@ -1544,10 +1574,10 @@ it('sends a request only to the address of its provider', function (string $prov
         $what = runPropertyPick(array_keys(runPropertyAddresses($provider)));
         $real = runPropertyChance(3);
 
-        return ['what' => $what, 'real' => $real, 'name' => $real ? [...($provider === 'perplexity' ? ['a/'] : []), runPropertyRealName(runPropertyAddresses($provider)[$what][3] ?? false)] : [...(runPropertyChance(5) ? [runPropertyPick(['https://', 'http://', '//']), 'other.example/'] : []), ...array_map(fn (): string => runPropertyPick([
+        return ['what' => $what, 'real' => $real, 'name' => $real && str_ends_with($what, ' of a region') ? [runPropertyPick(['us-central1', 'europe-west4', 'asia-southeast1', 'northamerica-northeast1', 'me-central2', 'global', 'eu', 'us'])] : ($real ? [...($provider === 'perplexity' ? ['a/'] : []), runPropertyRealName(runPropertyAddresses($provider)[$what][3] ?? false)] : [...(runPropertyChance(5) ? [runPropertyPick(['https://', 'http://', '//']), 'other.example/'] : []), ...(runPropertyChance(12) ? [runPropertyPick(['/', '//', '///'])] : array_map(fn (): string => runPropertyPick([
             '..', '..', '../', '../', '../../', '/', '/', '\\', '.', '%2e%2e', '%2E.', '%2f', '%2F', '%5c', '%252e%252e%252f', '?', '?a=b', '#', '#a', '@', ':', ':443', '//', 'https://', 'HTTP://', 'https:', 'other.example', '@other.example', '.other.example/',
             "\n", "\r\n", "\t", ' ', "\0", "\x7F", "\u{A0}", "\u{200B}", "\u{202E}", "\u{2025}", "\u{FF0E}\u{FF0E}", "\u{FF0F}", "\u{2215}", '{', '}', '{x}', '{+x}', ';', '&', '=', '+', '*', '%', 'm', 'm', 'models', 'gemini-3-pro', 'file_1', 'content', 'cancel', ':generateContent',
-        ]), range(1, mt_rand(1, 6)))]];
+        ]), range(1, mt_rand(1, 6))))])];
     }, function (array $case) use ($provider): ?string {
         $name = implode('', $case['name']);
         $own = runPropertyAddresses($provider)[$case['what']];
@@ -1558,9 +1588,8 @@ it('sends a request only to the address of its provider', function (string $prov
 
         $sent = runPropertySentTo($provider, $case['what'], $name);
 
-        // A name that is nothing but slashes is none, and only the start of the address is left to look at.
-        if (! ($own[3] ?? true) && trim($name, '/') === '') {
-            $own[1] = null;
+        if (str_ends_with($case['what'], ' of a region')) {
+            return runPropertyOtherRegion($sent, $case['real'] ? $name : null);
         }
 
         $mine = array_values(array_filter($sent, fn (string $address): bool => $address !== ($own[4] ?? null)));
