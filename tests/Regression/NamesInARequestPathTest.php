@@ -349,6 +349,14 @@ it('leaves a model that is only part of the body as it is', function (): void {
     expect($sent)->toBe(['https://azure.test/openai/v1/chat/completions']);
 });
 
+it('refuses a name of slashes alone', function (string $place, string $value): void {
+    namesRefused(fn (): mixed => namesSend($place, $value), $value);
+})->with(['gemini text', 'vertex text', 'azure text'])->with(['/', '//', '///']);
+
+it('keeps a name with a slash at its start or its end', function (string $value): void {
+    expect(RequestPath::name($value, 'model name'))->toBe($value);
+})->with(['/x', 'x/', 'a//x']);
+
 it('tells names and ids apart', function (): void {
     expect(RequestPath::name('models/x', 'model name'))->toBe('models/x')
         ->and(RequestPath::segment('x', 'file id'))->toBe('x')
