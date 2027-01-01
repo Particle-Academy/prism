@@ -129,6 +129,9 @@ there. If yours supports it, switch it on:
 For the `openai` provider with a changed `OPENAI_URL`, set
 `OPENAI_STREAM_USAGE=true`.
 
+With usage switched on, the tool calls of a step run once the stream has ended,
+so the server must end it, with `data: [DONE]` or by closing the connection.
+
 To choose the options for one request, set `stream_options` yourself. It is sent
 as you give it, in place of Prism's own, at every address:
 
