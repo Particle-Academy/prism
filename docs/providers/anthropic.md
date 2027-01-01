@@ -25,7 +25,7 @@ To enable automatic caching, simply add a single cache_control field at the top 
 ```php
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Facades\Prism;
-use Prism\Prism\Tool;
+use Prism\Prism\Facades\Tool;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
 
@@ -56,7 +56,7 @@ The API for enabling prompt caching is the same for all, enabled via the `withPr
 ```php
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\Facades\Prism;
-use Prism\Prism\Tool;
+use Prism\Prism\Facades\Tool;
 use Prism\Prism\ValueObjects\Messages\UserMessage;
 use Prism\Prism\ValueObjects\Messages\SystemMessage;
 
@@ -328,6 +328,8 @@ Streams carry the same metadata as `asText()`, split across two events:
 If you persist streamed conversations, pass the events your stream callback receives to `Prism\Prism\Streaming\StreamedMessages::fromEvents()` (see [Persisting Streamed Conversations](/core-concepts/streaming-output#persisting-streamed-conversations)). It builds one `AssistantMessage` per step and attaches that step's `additionalContent`, so the stored messages replay exactly like the ones Prism sends inside its own tool loop.
 
 The stream's `finishReason` reflects Anthropic's `stop_reason`, and Prism only runs the tools Claude asked for when the turn actually ended with `tool_use`. A turn that ends in a refusal, `max_tokens` or an error doesn't execute the tool calls it streamed. You still get their `ToolCallEvent`s, but the step's `content_blocks` leave them out (along with any block the stream never finished), the `StepFinishEvent` reports the step's `finishReason`, and the `AssistantMessage` `StreamedMessages` builds for that step has no tool calls.
+
+A stream that ends before Anthropic's `message_stop`, because the connection was dropped for example, counts as an error too: you get an `ErrorEvent` with the type `incomplete_stream`, and `FinishReason::Error` on the `StepFinishEvent` and the `StreamEndEvent`. The `StepFinishEvent` still has the usage Anthropic had reported by then, which can be too low.
 
 ## Paused turns
 
@@ -636,9 +638,9 @@ You can combine custom tools with structured output to gather data before return
 
 ```php
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Facades\Tool;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
-use Prism\Prism\Tool;
 
 $schema = new ObjectSchema(
     'weather_analysis',
@@ -688,7 +690,7 @@ To enable strict mode for a tool, use the `strict` provider option:
 
 ```php
 use Prism\Prism\Facades\Prism;
-use Prism\Prism\Tool;
+use Prism\Prism\Facades\Tool;
 
 $weatherTool = Tool::as('get_weather')
     ->for('Get current weather for a location')
