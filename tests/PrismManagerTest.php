@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests;
 
 use Illuminate\Contracts\Foundation\Application;
+use InvalidArgumentException;
 use Mockery;
 use Prism\Prism\Enums\Provider;
 use Prism\Prism\PrismManager;
@@ -14,6 +15,7 @@ use Prism\Prism\Providers\Gemini\Gemini;
 use Prism\Prism\Providers\Mistral\Mistral;
 use Prism\Prism\Providers\Ollama\Ollama;
 use Prism\Prism\Providers\OpenAI\OpenAI;
+use Prism\Prism\Providers\OpenAICompatible\OpenAICompatible;
 use Prism\Prism\Providers\OpenRouter\OpenRouter;
 use Prism\Prism\Providers\Provider as ContractsProvider;
 use Prism\Prism\Providers\XAI\XAI;
@@ -73,6 +75,26 @@ it('can resolve OpenRouter', function (): void {
     expect($manager->resolve(Provider::OpenRouter))->toBeInstanceOf(OpenRouter::class);
     expect($manager->resolve('openrouter'))->toBeInstanceOf(OpenRouter::class);
 });
+
+it('resolves every provider with the openai-compatible driver under its own name', function (): void {
+    config()->set('prism.providers.vllm', ['driver' => 'openai-compatible', 'url' => 'http://localhost:8000/v1']);
+    config()->set('prism.providers.gateway', ['driver' => 'openai-compatible', 'url' => 'https://example.com/v1', 'api_key' => 'key']);
+
+    $manager = new PrismManager($this->app);
+
+    expect($manager->resolve('vllm'))->toBeInstanceOf(OpenAICompatible::class)
+        ->name->toBe('vllm')
+        ->apiKey->toBe('');
+    expect($manager->resolve('gateway'))->toBeInstanceOf(OpenAICompatible::class)
+        ->name->toBe('gateway')
+        ->url->toBe('https://example.com/v1');
+});
+
+it('refuses an openai-compatible provider without a url', function (): void {
+    config()->set('prism.providers.vllm', ['driver' => 'openai-compatible']);
+
+    (new PrismManager($this->app))->resolve('vllm');
+})->throws(InvalidArgumentException::class, 'Provider [vllm] needs a url.');
 
 it('allows for custom provider configuration', function (): void {
     $manager = new PrismManager($this->app);

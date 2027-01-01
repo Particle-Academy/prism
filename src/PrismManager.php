@@ -16,6 +16,7 @@ use Prism\Prism\Providers\Groq\Groq;
 use Prism\Prism\Providers\Mistral\Mistral;
 use Prism\Prism\Providers\Ollama\Ollama;
 use Prism\Prism\Providers\OpenAI\OpenAI;
+use Prism\Prism\Providers\OpenAICompatible\OpenAICompatible;
 use Prism\Prism\Providers\OpenRouter\OpenRouter;
 use Prism\Prism\Providers\Perplexity\Perplexity;
 use Prism\Prism\Providers\Provider;
@@ -45,6 +46,10 @@ class PrismManager
 
         if (isset($this->customCreators[$name])) {
             return $this->callCustomCreator($name, $config);
+        }
+
+        if (($config['driver'] ?? null) === 'openai-compatible') {
+            return $this->createOpenaiCompatibleProvider($name, $config);
         }
 
         $factory = sprintf('create%sProvider', ucfirst($name));
@@ -82,6 +87,19 @@ class PrismManager
             url: $config['url'],
             organization: $config['organization'] ?? null,
             project: $config['project'] ?? null,
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $config
+     */
+    protected function createOpenaiCompatibleProvider(string $name, array $config): OpenAICompatible
+    {
+        return new OpenAICompatible(
+            name: $name,
+            url: ($config['url'] ?? '') ?: throw new InvalidArgumentException("Provider [{$name}] needs a url."),
+            apiKey: $config['api_key'] ?? '',
+            headers: $config['headers'] ?? [],
         );
     }
 
