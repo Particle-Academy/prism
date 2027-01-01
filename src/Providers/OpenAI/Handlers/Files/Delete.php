@@ -8,6 +8,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Prism\Prism\Files\DeleteFileRequest;
 use Prism\Prism\Files\DeleteFileResult;
 use Prism\Prism\Providers\OpenAI\Concerns\HandlesFileResponse;
+use Prism\Prism\Support\RequestPath;
 
 /**
  * @see https://developers.openai.com/api/reference/resources/files/methods/delete
@@ -22,7 +23,7 @@ class Delete
 
     public function handle(DeleteFileRequest $request): DeleteFileResult
     {
-        $response = $this->client->delete("files/{$request->fileId}");
+        $response = $this->client->delete('files/'.RequestPath::segment($request->fileId, 'file id'));
 
         $data = $response->json();
         $this->handleResponseErrors($data);

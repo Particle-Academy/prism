@@ -37,6 +37,7 @@ use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
+use Prism\Prism\Support\RequestPath;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -645,7 +646,7 @@ class Stream
         $response = $this->client
             ->withOptions(['stream' => true])
             ->post(
-                "{$request->model()}:streamGenerateContent?alt=sse",
+                RequestPath::name($request->model(), 'model name').':streamGenerateContent?alt=sse',
                 Arr::whereNotNull([
                     ...(new MessageMap($messages, $request->systemPrompts(), sendsCallIds: true))(),
                     'cachedContent' => $cachedContentName,

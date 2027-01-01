@@ -26,6 +26,7 @@ use Prism\Prism\Structured\ResponseBuilder;
 use Prism\Prism\Structured\Step;
 use Prism\Prism\Support\BodyError;
 use Prism\Prism\Support\LostToolCall;
+use Prism\Prism\Support\RequestPath;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
@@ -135,7 +136,7 @@ class Structured
 
         /** @var Response $response */
         $response = $this->client->post(
-            "{$this->model}:generateContent",
+            RequestPath::name($this->model, 'model name').':generateContent',
             Arr::whereNotNull([
                 ...(new MessageMap($messages, $request->systemPrompts()))(),
                 'cachedContent' => $cachedContentName,

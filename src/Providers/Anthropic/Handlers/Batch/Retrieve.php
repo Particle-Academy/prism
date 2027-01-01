@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\Anthropic\Handlers\Batch;
 use Illuminate\Http\Client\PendingRequest;
 use Prism\Prism\Batch\BatchJob;
 use Prism\Prism\Providers\Anthropic\Concerns\HandlesBatchResponse;
+use Prism\Prism\Support\RequestPath;
 
 class Retrieve
 {
@@ -18,7 +19,7 @@ class Retrieve
 
     public function handle(string $batchId): BatchJob
     {
-        $response = $this->client->get("messages/batches/{$batchId}");
+        $response = $this->client->get('messages/batches/'.RequestPath::segment($batchId, 'batch id'));
         $data = $response->json();
 
         $this->handleResponseErrors($data);
