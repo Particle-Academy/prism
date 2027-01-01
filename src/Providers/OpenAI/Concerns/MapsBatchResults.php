@@ -130,7 +130,7 @@ trait MapsBatchResults
     protected static function extractText(array $body): string
     {
         if (is_array($body['output'] ?? null) && $body['output'] !== []) {
-            return OutputItems::text($body['output']);
+            return OutputItems::finalMessageText($body['output']);
         }
 
         $choices = data_get($body, 'choices', []);
