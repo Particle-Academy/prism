@@ -294,6 +294,50 @@ use Prism\Prism\Facades\Tool;
 $tool = Tool::make(SearchTool::class);
 ```
 
+### Generating a Tool Class
+
+The `make:prism-tool` command creates a tool class in `app/Tools`:
+
+```bash
+php artisan make:prism-tool SearchTool \
+    --description="Search the web for current events" \
+    --parameter="query:string:What to search for" \
+    --parameter="scope:enum(web,news,images):Which index to search" \
+    --parameter="limit:integer?:How many results to return"
+```
+
+The class has the parameters, and an `__invoke()` method with matching arguments for you to fill in:
+
+```php
+class SearchTool extends Tool
+{
+    public function __construct()
+    {
+        $this
+            ->as('search')
+            ->for('Search the web for current events')
+            ->withStringParameter('query', 'What to search for')
+            ->withEnumParameter('scope', 'Which index to search', ['web', 'news', 'images'])
+            ->withNumberParameter('limit', 'How many results to return', required: false);
+    }
+
+    public function __invoke(string $query, string $scope, ?int $limit = null): string
+    {
+        //
+
+        return '';
+    }
+}
+```
+
+The description and the parameters are optional. A parameter is written as `name:type:description`, where the type is `string`, `number`, `integer`, `boolean` or `enum(a,b,c)`. End the type with `?` to make the parameter optional. Optional parameters always come last. For arrays and objects, add the parameter to the class yourself.
+
+To change what the command generates, publish its stub:
+
+```bash
+php artisan vendor:publish --tag=prism-stubs
+```
+
 ## Concurrent Tool Execution
 
 When the AI calls multiple tools in a single step, Prism normally executes them sequentially. For I/O-bound operations like API calls or database queries, you can enable concurrent execution to run tools in parallel, reducing total wait time.
