@@ -152,7 +152,7 @@ class Structured
             messages: $request->messages(),
             systemPrompts: $request->systemPrompts(),
             additionalContent: $this->extractReasoning($data),
-            toolCalls: ToolCallMap::map(data_get($data, 'choices.0.message.tool_calls', [])),
+            toolCalls: ToolCallMap::map(data_get($data, 'choices.0.message.tool_calls') ?? []),
             providerToolCalls: [],
             toolResults: $toolResults,
             raw: $data,

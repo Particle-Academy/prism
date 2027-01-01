@@ -308,3 +308,26 @@ describe('Image support with Z', function (): void {
 
     })->throws(PrismRateLimitedException::class);
 });
+
+it('returns the text when tool_calls is null', function (): void {
+    Http::fake(['*' => Http::response([
+        'id' => 'chatcmpl-null-tool-calls',
+        'object' => 'chat.completion',
+        'model' => 'z-model',
+        'choices' => [[
+            'index' => 0,
+            'message' => ['role' => 'assistant', 'content' => 'Hello!', 'tool_calls' => null],
+            'finish_reason' => 'stop',
+        ]],
+        'usage' => ['prompt_tokens' => 9, 'completion_tokens' => 5, 'total_tokens' => 14],
+    ])])->preventStrayRequests();
+
+    $response = Prism::text()
+        ->using(Provider::Z, 'z-model')
+        ->withPrompt('Hi')
+        ->asText();
+
+    expect($response->text)->toBe('Hello!')
+        ->and($response->finishReason)->toBe(FinishReason::Stop)
+        ->and($response->steps[0]->toolCalls)->toBe([]);
+});
