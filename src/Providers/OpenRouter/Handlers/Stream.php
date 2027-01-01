@@ -103,8 +103,11 @@ class Stream
             }
 
             $usageSnapshot = $this->extractUsage($data) ?? $usageSnapshot;
-
-            if ($stepFinishReason instanceof FinishReason) {
+            // The reply has ended: of what comes after it, only usage and an error count.
+            if ($stepFinishReason === FinishReason::Error) {
+                continue;
+            }
+            if ($stepFinishReason instanceof FinishReason && ! $this->hasError($data)) {
                 continue;
             }
 
@@ -379,7 +382,7 @@ class Stream
      */
     protected function hasError(array $data): bool
     {
-        return ! in_array($data['error'] ?? null, [null, false, ''], true);
+        return BodyError::in($data);
     }
 
     /**

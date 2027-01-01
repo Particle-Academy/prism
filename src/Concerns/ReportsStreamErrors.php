@@ -25,13 +25,13 @@ use Prism\Prism\Support\LostToolCall;
 trait ReportsStreamErrors
 {
     /**
-     * @param  mixed  $error  what the chunk holds as its error; null, false and '' are none
+     * @param  mixed  $error  what the chunk holds as its error; one whose values are all empty is none
      *
      * @throws PrismRateLimitedException
      */
     protected function streamErrorEvent(mixed $error): ?ErrorEvent
     {
-        if (in_array($error, [null, false, ''], true)) {
+        if (! BodyError::holds($error)) {
             return null;
         }
 

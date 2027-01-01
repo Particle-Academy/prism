@@ -421,7 +421,7 @@ class Stream
      */
     protected function hasError(array $data): bool
     {
-        return data_get($data, 'error') !== null;
+        return BodyError::in($data);
     }
 
     /**

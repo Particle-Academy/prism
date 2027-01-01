@@ -14,7 +14,13 @@ class BodyError
     /** Whether the body holds an error. One whose values are all empty is none. */
     public static function in(#[\SensitiveParameter] mixed $data): bool
     {
-        return ! self::isEmpty(data_get($data, 'error'));
+        return self::holds(data_get($data, 'error'));
+    }
+
+    /** Whether the value of an error field says anything. */
+    public static function holds(#[\SensitiveParameter] mixed $error): bool
+    {
+        return ! self::isEmpty($error);
     }
 
     /** The message of the error, or null when the body holds none. */

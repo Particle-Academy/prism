@@ -280,7 +280,7 @@ class Stream
      */
     protected function hasError(array $data): bool
     {
-        return isset($data['error']);
+        return BodyError::in($data);
     }
 
     /**
