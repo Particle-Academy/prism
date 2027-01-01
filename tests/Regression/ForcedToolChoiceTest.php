@@ -157,3 +157,142 @@ it('still refuses a choice the provider does not take, also in a handler that ex
 
     expect(fn () => ReplayPreflight::buildTools($handler, $request))->toThrow(InvalidArgumentException::class);
 });
+
+/** An `https` transport in this process, for the Azure v1 stream. It opens no connection and refuses any other address. */
+class ForcedChoiceTransport
+{
+    /** @var resource|null */
+    public $context;
+
+    /** @var list<string> */
+    public static array $replies = [];
+
+    /** @var list<string> */
+    public static array $bodies = [];
+
+    private string $reply = '';
+
+    private int $position = 0;
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
+    {
+        if ($path !== 'https://offline.invalid/openai/v1/chat/completions') {
+            throw new LogicException('Another address was asked for.');
+        }
+
+        self::$bodies[] = stream_context_get_options($this->context)['http']['content'];
+        $this->reply = array_shift(self::$replies) ?? '';
+
+        return true;
+    }
+
+    public function stream_read(int $count): string
+    {
+        $part = substr($this->reply, $this->position, $count);
+        $this->position += strlen($part);
+
+        return $part;
+    }
+
+    public function stream_eof(): bool
+    {
+        return $this->position >= strlen($this->reply);
+    }
+
+    /** @return array<string, mixed> */
+    public function stream_stat(): array
+    {
+        return [];
+    }
+
+    public function stream_set_option(int $option, int $arg1, ?int $arg2): bool
+    {
+        return true;
+    }
+}
+
+/**
+ * The requests of a run whose first reply calls `look` and whose second answers.
+ *
+ * @return list<array<string, mixed>>
+ */
+function forcedChoiceRun(string $provider, string $mode, string|ToolChoice $choice): array
+{
+    foreach (['openai', 'deepseek', 'groq', 'mistral', 'openrouter', 'requesty', 'xai', 'z', 'azure'] as $name) {
+        config()->set("prism.providers.{$name}.api_key", 'k');
+    }
+
+    $native = $provider === 'azure v1';
+    config()->set('prism.providers.openai.api_format', 'chat_completions');
+    config()->set('prism.providers.azure.url', $native ? 'https://offline.invalid/openai/v1' : 'https://test-resource.openai.azure.com');
+    config()->set('prism.providers.azure.api_version', $native ? 'v1' : '2024-10-21');
+    config()->set('prism.providers.z.url', 'https://z.example.test');
+    $call = ['id' => 'call_1', 'type' => 'function', 'function' => ['name' => 'look', 'arguments' => '{"to":"Bob"}']];
+    $message = [['role' => 'assistant', 'content' => '', 'tool_calls' => [['index' => 0, ...$call]]], ['role' => 'assistant', 'content' => '{"a":"b"}']];
+    $replies = array_map(function (int $step) use ($message, $mode): string {
+        $reply = fn (array $choice): string => json_encode(['id' => 'c', 'model' => 'm', 'created' => 1, 'choices' => [['index' => 0, ...$choice]], 'usage' => ['prompt_tokens' => 1, 'completion_tokens' => 1, 'total_tokens' => 2]]);
+        $end = $step === 0 ? 'tool_calls' : 'stop';
+
+        return $mode === 'stream'
+            ? 'data: '.$reply(['delta' => $message[$step], 'finish_reason' => null])."\n\ndata: ".$reply(['delta' => (object) [], 'finish_reason' => $end])."\n\ndata: [DONE]\n\n"
+            : $reply(['message' => $message[$step], 'finish_reason' => $end]);
+    }, [0, 1]);
+
+    $pending = ($mode === 'structured' ? Prism::structured()->withSchema(new ObjectSchema('o', 'o', [new StringSchema('a', 'a')], ['a'])) : Prism::text())
+        ->using(['openai chat' => 'openai', 'azure v1' => 'azure'][$provider] ?? $provider, 'm')
+        ->withTools([Tool::as('look')->for('t')->withStringParameter('to', 't')->using(fn (string $to): string => "DONE_{$to}")])
+        ->withToolChoice($choice)->withMaxSteps(2)->withPrompt('go');
+
+    Http::swap(new Factory);
+    $bodies = [];
+    Http::fake(function ($request) use (&$bodies, &$replies, $mode) {
+        $bodies[] = $request->body();
+
+        return Http::response(count($replies) > 1 ? array_shift($replies) : $replies[0], 200, ['Content-Type' => $mode === 'stream' ? 'text/event-stream' : 'application/json']);
+    });
+
+    if ($native) {
+        ForcedChoiceTransport::$replies = $replies;
+        ForcedChoiceTransport::$bodies = [];
+        stream_wrapper_unregister('https');
+        stream_wrapper_register('https', ForcedChoiceTransport::class);
+    }
+
+    try {
+        match ($mode) {
+            'text' => $pending->asText(),
+            'structured' => $pending->asStructured(),
+            'stream' => iterator_to_array($pending->asStream(), false),
+        };
+    } finally {
+        if ($native) {
+            stream_wrapper_restore('https');
+        }
+    }
+
+    return array_map(fn (string $body): array => json_decode($body, true), $native ? ForcedChoiceTransport::$bodies : $bodies);
+}
+
+dataset('runs with a tool choice', function (): Generator {
+    foreach (['openai chat', 'azure', 'deepseek', 'groq', 'mistral', 'openrouter', 'requesty', 'xai', 'z'] as $provider) {
+        foreach (['text', 'stream', ...(in_array($provider, ['mistral', 'openrouter', 'requesty'], true) ? ['structured'] : [])] as $mode) {
+            yield "{$provider}, {$mode}" => [$provider, $mode];
+        }
+    }
+
+    yield 'azure v1, stream' => ['azure v1', 'stream'];
+});
+
+it('does not force a tool again in the next step of a run', function (string $provider, string $mode): void {
+    $free = forcedChoiceRun($provider, $mode, ToolChoice::Auto);
+
+    // These take the name of a tool, and no choice of any tool.
+    foreach (in_array($provider, ['deepseek', 'openrouter', 'requesty'], true) ? ['look'] : ['look', ToolChoice::Any] as $choice) {
+        $forced = forcedChoiceRun($provider, $mode, $choice);
+
+        expect(count($forced))->toBeGreaterThan(1)
+            ->and(json_encode($forced[1]))->toContain('DONE_Bob')
+            ->and($forced[0]['tool_choice'])->not->toBe($free[0]['tool_choice'] ?? null)
+            ->and(array_slice($forced, 1))->toBe(array_slice($free, 1));
+    }
+})->with('runs with a tool choice');
