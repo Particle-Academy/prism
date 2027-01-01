@@ -202,6 +202,7 @@ foreach ($stream as $event) {
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
 use Prism\Prism\Enums\Provider;
+use Prism\Prism\Enums\StreamEventType;
 
 $weatherTool = Tool::as('get_weather')
     ->for('Get the current weather for a location')
