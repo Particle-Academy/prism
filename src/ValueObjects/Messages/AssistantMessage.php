@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prism\Prism\ValueObjects\Messages;
 
 use Illuminate\Contracts\Support\Arrayable;
+use Prism\Prism\Concerns\CopiesWithProviderOptions;
 use Prism\Prism\Concerns\HasProviderOptions;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\ValueObjects\ToolCall;
@@ -14,6 +15,7 @@ use Prism\Prism\ValueObjects\ToolCall;
  */
 class AssistantMessage implements Arrayable, Message
 {
+    use CopiesWithProviderOptions;
     use HasProviderOptions;
 
     /**
