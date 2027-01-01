@@ -42,7 +42,9 @@ use Throwable;
  * or filter), `usage` (`in`, `cached`, `out`, `thoughts`), how it is cut into
  * chunks (`pieces`, `own`), and for an error `error` with `at`.
  *
- * `openai` is the Responses API; `openai chat` is Chat Completions.
+ * `after` is an error behind the whole reply, and `late` puts the calls behind
+ * its end. `azure v1` is the address of Azure that is streamed without the HTTP
+ * client. `openai` is the Responses API; `openai chat` is Chat Completions.
  */
 final class FakeProvider
 {
@@ -50,6 +52,7 @@ final class FakeProvider
     public const TOOLS = [
         'anthropic' => ['text', 'stream', 'structured'],
         'azure' => ['text', 'stream'],
+        'azure v1' => ['text', 'stream'],
         'deepseek' => ['text', 'stream'],
         'gemini' => ['text', 'stream', 'structured'],
         'groq' => ['text', 'stream'],
@@ -66,7 +69,7 @@ final class FakeProvider
     ];
 
     /** Every provider of these tests. */
-    public const ALL = ['anthropic', 'azure', 'deepseek', 'gemini', 'groq', 'mistral', 'ollama', 'openai', 'openai chat', 'openrouter', 'perplexity', 'qwen', 'replicate', 'requesty', 'vertex', 'xai', 'z'];
+    public const ALL = ['anthropic', 'azure', 'azure v1', 'deepseek', 'gemini', 'groq', 'mistral', 'ollama', 'openai', 'openai chat', 'openrouter', 'perplexity', 'qwen', 'replicate', 'requesty', 'vertex', 'xai', 'z'];
 
     /** Stands for a reply without the field. */
     public const LEFT_OUT = '~left out~';
@@ -317,6 +320,12 @@ final class FakeProvider
             $frames = self::chatFrames($provider, $reply, $text, $usage, $end, $sse);
         }
 
+        if (isset($reply['after'])) {
+            $done = end($frames) === "data: [DONE]\n\n" ? [array_pop($frames)] : [];
+
+            return [...$frames, $provider === 'ollama' ? self::json(['error' => $reply['after']])."\n" : self::errorFrame($provider, $reply['after']), ...$done];
+        }
+
         if ($reply['error'] !== self::LEFT_OUT && $reply['at'] !== null) {
             $frame = $provider === 'ollama' ? self::json(['error' => $reply['error']])."\n" : self::errorFrame($provider, $reply['error']);
             // The error takes the place of the end of the reply.
@@ -357,7 +366,9 @@ final class FakeProvider
     {
         $deltas = [['role' => 'assistant', 'content' => ''], ...array_map(fn (string $piece): array => ['content' => $piece], $text)];
 
-        foreach ($reply['calls'] as $at => $call) {
+        $calls = $reply['calls'];
+
+        foreach (($reply['late'] ?? false) ? [] : $calls as $at => $call) {
             // The first piece names the call, the others only hold more of its arguments.
             foreach (self::cut(self::arguments($call), $reply['pieces']) as $number => $piece) {
                 $deltas[] = ['tool_calls' => [$number === 0
@@ -367,7 +378,7 @@ final class FakeProvider
         }
 
         // Azure and OpenAI send the counts in a chunk of their own without a choice, OpenRouter in one that repeats the end.
-        $after = in_array($provider, ['azure', 'openai chat', 'openrouter'], true) || ($provider === 'xai' && $reply['own']);
+        $after = in_array($provider, ['azure', 'azure v1', 'openai chat', 'openrouter'], true) || ($provider === 'xai' && $reply['own']);
         $deltas = $reply['own'] || count($deltas) === 1 || $reply['calls'] === [] ? [...$deltas, []] : $deltas;
         $frames = [];
 
@@ -377,6 +388,16 @@ final class FakeProvider
                 // The counts of each chunk are the running total.
                 ? ['request_id' => 'r', 'output' => ['choices' => [['message' => ['role' => 'assistant', 'content' => '', ...$delta], 'finish_reason' => $last ? $end : 'null']]], 'usage' => $last ? $usage : [...$usage, 'output_tokens' => min(1, $usage['output_tokens'])]]
                 : ['id' => 'c', 'object' => 'chat.completion.chunk', 'created' => 1, 'model' => 'm', 'choices' => [['index' => 0, 'delta' => (object) $delta, 'finish_reason' => $last ? $end : null]], ...($last && ! $after ? ['usage' => $usage] : [])]);
+        }
+
+        if (($reply['late'] ?? false) && $calls !== []) {
+            // The end comes first, and then each call whole.
+            foreach ($calls as $at => $call) {
+                $message = ['role' => 'assistant', 'content' => '', 'tool_calls' => [['index' => $at, 'id' => $call['id'], 'type' => 'function', 'function' => ['name' => $call['name'], 'arguments' => self::arguments($call)]]]];
+                $frames[] = $sse($provider === 'qwen'
+                    ? ['request_id' => 'r', 'output' => ['choices' => [['message' => $message, 'finish_reason' => 'null']]], 'usage' => $usage]
+                    : ['id' => 'c', 'object' => 'chat.completion.chunk', 'created' => 1, 'model' => 'm', 'choices' => [['index' => 0, 'delta' => $message, 'finish_reason' => null]]]);
+            }
         }
 
         if ($after) {
@@ -392,6 +413,8 @@ final class FakeProvider
         return match (true) {
             $provider !== 'qwen' => ['error' => $error],
             $error === [] => ['code' => '', 'message' => ''],
+            // Every value of it is empty.
+            is_array($error) && array_filter($error) === [] => ['code' => $error['code'] ?? null, 'message' => $error['message'] ?? null],
             is_array($error) => ['code' => (string) ($error['code'] ?? $error['type'] ?? 'InternalError'), 'message' => $error['message'] ?? ''],
             default => ['code' => (string) $error === '' ? $error : 'InternalError', 'message' => $error],
         };
@@ -402,7 +425,7 @@ final class FakeProvider
     {
         $data = match ($provider) {
             'anthropic' => ['type' => 'error', 'error' => $error],
-            'openai' => ['type' => 'error', ...(is_array($error) ? $error : ['message' => $error]), 'sequence_number' => 1],
+            'openai' => [...(is_array($error) ? $error : ['message' => $error]), 'type' => 'error', 'sequence_number' => 1],
             'perplexity' => ['type' => 'response.failed', 'response' => ['id' => 'r', 'model' => 'm', 'status' => 'failed', 'output' => [], 'error' => $error]],
             default => self::errorFields($provider, $error),
         };
@@ -465,6 +488,7 @@ final class FakeProvider
 
         config()->set('prism.providers.azure.url', 'https://example.openai.azure.com/openai/deployments/m');
         config()->set('prism.providers.azure.deployment_name', 'm');
+        config()->set('prism.providers.azure.api_version', '2024-10-21');
         config()->set('prism.providers.replicate.polling_interval', 0);
         config()->set('prism.providers.vertex.project_id', 'p');
         config()->set('prism.providers.vertex.region', 'us-central1');
@@ -523,25 +547,32 @@ final class FakeProvider
     {
         self::configure();
         config()->set('prism.providers.openai.api_format', $provider === 'openai chat' ? 'chat_completions' : 'responses');
-        $name = $provider === 'openai chat' ? 'openai' : $provider;
+
+        if ($provider === 'azure v1') {
+            config()->set('prism.providers.azure.url', 'https://example.openai.azure.com/openai/v1');
+            config()->set('prism.providers.azure.api_version', 'v1');
+        }
+
+        $name = ['openai chat' => 'openai', 'azure v1' => 'azure'][$provider] ?? $provider;
         $run = ['bodies' => [], 'ran' => [], 'text' => '', 'steps' => [], 'finish' => null, 'usage' => null, 'structured' => null, 'errors' => [], 'failure' => [], 'thrown' => null, 'lists' => true, 'messages' => $messages ?? [new UserMessage('go')]];
 
         Http::swap(new Factory);
-        Http::fake(function (Request $request) use (&$run, $server, $provider, $way) {
-            $run['bodies'][] = $request->body();
+        $answer = function (string $body) use (&$run, $server, $provider, $way): string|StreamInterface {
+            $run['bodies'][] = $body;
 
             if (count($run['bodies']) > 40) {
                 throw new RuntimeException('This run does not end.');
             }
 
-            $reply = $server(count($run['bodies']) - 1, json_decode($request->body(), true) ?? []);
+            $reply = $server(count($run['bodies']) - 1, json_decode($body, true) ?? []);
 
             if (is_array($reply)) {
                 $reply = $way === 'stream' && $provider !== 'replicate' ? implode('', self::frames($provider, $reply)) : self::whole($provider, $reply);
             }
 
-            return Http::response($reply, 200, ['Content-Type' => $way === 'stream' ? 'text/event-stream' : 'application/json']);
-        });
+            return $reply;
+        };
+        Http::fake(fn (Request $request) => Http::response($answer($request->body()), 200, ['Content-Type' => $way === 'stream' ? 'text/event-stream' : 'application/json']));
 
         $pending = $way === 'structured'
             ? Prism::structured()->withSchema(new ObjectSchema('o', 'o', [new StringSchema('a', 'a')], ['a']))
@@ -558,6 +589,14 @@ final class FakeProvider
         }
 
         try {
+            if ($provider === 'azure v1' && $way === 'stream') {
+                FakeTransport::during(fn (string $url, string $body): string|StreamInterface => $answer($body), function () use ($pending, &$run): void {
+                    self::readStream($pending->asStream(), $run);
+                });
+
+                return $run;
+            }
+
             $way === 'stream' ? self::readStream($pending->asStream(), $run) : self::readResponse($way === 'structured' ? $pending->asStructured() : $pending->asText(), $way, $run);
         } catch (Throwable $failure) {
             $run['thrown'] = $failure::class.': '.$failure->getMessage();

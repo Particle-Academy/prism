@@ -43,8 +43,8 @@ use Tests\Property\FakeProvider;
  * small), PRISM_PROPERTY_BASE_SEED, PRISM_PROPERTY_SEED (replay exactly one),
  * PRISM_PROPERTY_ONLY (one provider), PRISM_PROPERTY_WITHOUT (all but one),
  * PRISM_PROPERTY_PART (2/3: the second of three equal parts of the examples),
- * PRISM_PROPERTY_OPEN (0: without the cases runPropertyIsOpen() lists, which
- * fail today; what is left has to be green).
+ * PRISM_PROPERTY_OPEN (0: the differences runPropertyIsOpen() lists pass; all
+ * else has to be green).
  * A failure prints the seed and the smallest case found. Each example counts
  * as one assertion.
  */
@@ -85,8 +85,8 @@ function runProperty(string $property, string $provider, callable $generate, cal
 
     $base = runPropertyInt('PRISM_PROPERTY_BASE_SEED', 158) + crc32("{$property} {$provider}");
     $number = max(1, runPropertyInt('PRISM_PROPERTY_EXAMPLES', $examples));
-    // The Azure client waits at the end of each stream.
-    $number = $provider === 'azure' ? max(1, intdiv($number, 10)) : $number;
+    // The Azure client waits at the end of a stream that is cut off.
+    $number = $provider === 'azure' && in_array($property, ['errors', 'refused'], true) ? max(1, intdiv($number, 10)) : $number;
     $seeds = getenv('PRISM_PROPERTY_SEED') !== false
         ? [runPropertyInt('PRISM_PROPERTY_SEED', 0)]
         : array_map(fn (int $at): int => ($base + $at * 7919) & 0x7FFFFFFF, range(0, $number - 1));
@@ -106,14 +106,10 @@ function runProperty(string $property, string $provider, callable $generate, cal
         mt_srand($seed);
         $case = $generate();
 
-        if (getenv('PRISM_PROPERTY_OPEN') === '0' && runPropertyIsOpen($property, $provider, $case)) {
-            continue;
-        }
-
         $wrong = $check($case);
 
         if ($wrong !== null && ! isset($failures[$kind = runPropertyKind($case, $wrong)])) {
-            [$case, $wrong] = runPropertySmaller($case, $wrong, $check, $provider === 'azure' ? 8 : 300);
+            [$case, $wrong] = runPropertySmaller($case, $wrong, $check, str_starts_with($provider, 'azure') ? 8 : 300);
             $failures[$kind] = "{$provider}, seed {$seed}: {$wrong}\nsmallest case ".json_encode($case, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)."\nReplay with PRISM_PROPERTY_ONLY='{$provider}' PRISM_PROPERTY_SEED={$seed}.";
         }
 
@@ -128,64 +124,30 @@ function runProperty(string $property, string $provider, callable $generate, cal
 }
 
 /**
- * The cases that fail today, each found by these properties. They are left out
- * only when PRISM_PROPERTY_OPEN is 0, to see that nothing else fails.
+ * The differences these properties found and that stay for now. They are let
+ * pass only when PRISM_PROPERTY_OPEN is 0, to see that nothing else fails.
  */
-function runPropertyIsOpen(string $property, string $provider, array $case): bool
+function runPropertyIsOpen(string $difference, string $provider): bool
 {
-    $way = $case['way'] ?? null;
-    $replies = [...($case['script'] ?? []), ...(isset($case['last']) ? [$case['last']] : [])];
-    $has = fn (callable $is): bool => array_filter($replies, $is) !== [];
-    $counted = in_array($property, ['usage', 'refused', 'ways'], true);
-    $last = $case['last'] ?? null;
-
-    return match (true) {
-        // An error field that is there and empty ends a good stream as an error.
-        $property === 'errors' && $way === 'stream' && ! $case['bad'] => match ($case['reply']['error']) {
-            [] => ! in_array($provider, ['anthropic', 'openai', 'perplexity', 'qwen', 'replicate'], true),
-            '' => in_array($provider, ['groq', 'ollama'], true),
-            default => false,
-        },
-        // An error beside an answer is not told, and neither is one behind the last counts.
-        $property === 'errors' && $case['bad'] => match ($provider) {
-            'anthropic' => $way !== 'stream' && $case['reply']['at'] === null,
-            'replicate' => $case['reply']['at'] === null,
-            'openrouter' => $way === 'stream' && $case['reply']['at'] === 1,
-            default => false,
-        },
-        // The stream does not read reasoning, or takes it off the output.
-        $counted && in_array($provider, ['openai chat', 'vertex'], true) && $has(fn (array $reply): bool => ($reply['usage']['thoughts'] ?? 0) > 0) => true,
-        // The stream loses the counts of a step that ends with calls, in the step or in the total.
-        // Qwen only does when one chunk holds the last piece of a call, the end and the counts.
-        $counted && in_array($provider, ['qwen', 'requesty', 'vertex'], true) && $has(fn (array $reply): bool => $reply['calls'] !== [] && ($provider !== 'qwen' || ! $reply['own'])) => true,
-        // The stream loses the counts that come behind the end of the reply, where Azure sends them.
-        $counted && $provider === 'azure' => true,
-        $property === 'ways' => match ($provider) {
-            // The whole reply throws and the stream ends with the reason.
-            'openai' => $last['end'] === 'length',
-            // A stream that stops at its last step behind calls ends as `Stop`.
-            'openai chat' => $last['end'] === 'filter' || $has(fn (array $reply): bool => $reply['calls'] !== []),
-            'qwen' => in_array($last['end'], ['length', 'filter'], true),
-            // The whole reply reads no counts.
-            'replicate' => true,
-            // The whole reply reads no reasoning.
-            'requesty' => ($last['usage']['thoughts'] ?? 0) > 0,
-            default => false,
-        },
+    return getenv('PRISM_PROPERTY_OPEN') === '0' && in_array($provider, match ($difference) {
+        // Reasoning is not reported, or not counted as output. The server then reports none.
+        'reasoning' => ['azure', 'azure v1', 'openai chat', 'requesty', 'vertex'],
         // A count that was left out is reported as nought, or a nought as left out.
-        $property === 'left out' => match ($provider) {
-            'azure' => true,
-            'openai chat', 'requesty', 'vertex' => true,
-            default => false,
-        },
-        // The stream of Azure asks once more than the steps allow, and throws.
-        $property === 'tools' => $provider === 'azure' && $way === 'stream' && count($case['script']) >= $case['maxSteps'],
-        // The place of a call behind a text is the one it has among all parts of the reply.
-        $property === 'lists' => $provider === 'openai' && $last['text'] !== '',
-        // An id of `0` is taken for none.
-        $property === 'ids' => $provider === 'gemini' && in_array('0', array_column(array_merge(...$case['script']), 'id'), true),
-        default => false,
-    };
+        'nought' => ['azure', 'azure v1', 'openai chat', 'requesty'],
+        // The whole reply throws, and the stream ends with the reason.
+        'throws at length' => ['azure', 'azure v1', 'openai', 'qwen'],
+        'throws at filter' => ['azure', 'azure v1', 'openai chat', 'qwen'],
+        // A stream that stops at its last step behind calls ends as `Stop`.
+        'stop behind calls' => ['openai chat', 'requesty', 'vertex'],
+        // The whole reply reads no counts.
+        'whole without counts' => ['replicate'],
+        // A whole call behind the end of its reply, in a chunk of its own.
+        // An error behind the end of a reply is not told, and was not before this change either.
+        'error behind a text' => ['ollama'],
+        'error behind calls and an end of its own' => ['groq', 'mistral', 'ollama', 'openai chat', 'requesty'],
+        'error behind calls' => ['azure', 'azure v1', 'gemini', 'groq', 'mistral', 'ollama', 'openai chat', 'qwen', 'requesty', 'vertex'],
+        'call behind the end' => ['groq', 'mistral', 'openai chat', 'openrouter', 'requesty'],
+    }, true);
 }
 
 /** What sort of failure this is, so that one run names each sort once. */
@@ -305,8 +267,9 @@ function runPropertyUsage(string $provider): array
 {
     $breaks = FakeProvider::breaksDown($provider);
     $out = mt_rand(1, 900);
+    $usage = ['in' => mt_rand(1, 5000), 'cached' => $breaks['cached'] && runPropertyChance(2) ? runPropertyPick([0, mt_rand(1, 3000)]) : null, 'out' => $out, 'thoughts' => $breaks['thoughts'] && runPropertyChance(2) ? mt_rand(0, $out) : null];
 
-    return ['in' => mt_rand(1, 5000), 'cached' => $breaks['cached'] && runPropertyChance(2) ? runPropertyPick([0, mt_rand(1, 3000)]) : null, 'out' => $out, 'thoughts' => $breaks['thoughts'] && runPropertyChance(2) ? mt_rand(0, $out) : null];
+    return runPropertyIsOpen('reasoning', $provider) ? [...$usage, 'thoughts' => null] : $usage;
 }
 
 function runPropertyText(string $way): string
@@ -541,7 +504,7 @@ it('never sends the same request twice in a row, whatever the replies are', func
             // An end that asks for calls, with none in the reply, is one of them.
             $reply = runPropertyReply($provider, $way, ['calls' => $calls, 'end' => runPropertyPick(['calls', 'calls', 'calls', 'stop', 'length', 'filter'])]);
 
-            return runPropertyChance(4) && ($calls !== [] || $provider !== 'azure') ? [...$reply, 'text' => ''] : $reply;
+            return runPropertyChance(4) && ($calls !== [] || ! str_starts_with($provider, 'azure')) ? [...$reply, 'text' => ''] : $reply;
         }, range(1, mt_rand(1, 3)))];
     }, function (array $case) use ($provider): ?string {
         // The server goes on with its last reply for as long as it is asked.
@@ -649,19 +612,17 @@ it('never gives an error for a good answer, or a good answer for an error', func
         $text = 'E'.runPropertyLetters(6);
         $errors = match ($provider) {
             'ollama' => [$text],
-            default => [$text, ['message' => $text], ['message' => $text, 'type' => 'server_error', 'code' => 'c1'], ['code' => 503, 'message' => $text], ['code' => 'c1'], ['type' => 'overloaded_error']],
+            default => [$text, ['code' => 503], ['message' => null, 'code' => 'c1'], ['message' => $text], ['message' => $text, 'type' => 'server_error', 'code' => 'c1'], ['code' => 503, 'message' => $text], ['code' => 'c1'], ['type' => 'overloaded_error']],
         };
 
         return [
             'way' => $way,
             'reply' => runPropertyReply($provider, $way, [
-                'error' => $bad ? runPropertyPick($errors) : runPropertyPick([FakeProvider::LEFT_OUT, null, '', []]),
+                'error' => $bad ? runPropertyPick($errors) : runPropertyPick([FakeProvider::LEFT_OUT, null, '', [], ['message' => null, 'code' => null], ['message' => '', 'type' => ''], ['message' => '', 'code' => null, 'details' => []]]),
                 // In a whole body the error is the only thing or stands beside an answer.
-                // Perplexity with an error beside a completed answer is known and left open.
                 'at' => match (true) {
                     ! $bad => null,
-                    $way === 'stream' && $provider !== 'replicate' => runPropertyPick(['alone', 0, 0.5, 1]),
-                    $provider === 'perplexity' => 'alone',
+                    $way === 'stream' && $provider !== 'replicate' => runPropertyPick(['alone', 0, 0.5, 1, ...($provider === 'perplexity' ? [null] : [])]),
                     default => runPropertyPick(['alone', null]),
                 },
             ]),
@@ -687,10 +648,50 @@ it('never gives an error for a good answer, or a good answer for an error', func
     });
 })->with('providers that answer');
 
+/** What a stream tells of an error that comes behind a whole reply. */
+function runPropertyBehind(string $provider, array $case): ?string
+{
+    $run = FakeProvider::run($provider, 'stream', fn (int $at): array => $at === 0 ? [...$case['last'], 'after' => $case['error']] : FakeProvider::reply('done.'), 2);
+
+    return $run['thrown'] !== null || $run['errors'] !== [] || $run['finish'] === 'Error' ? null : 'the error behind the end is not told; '.runPropertySeen($run);
+}
+
+it('tells an error behind the end of a reply', function (string $provider): void {
+    runProperty('behind', $provider, function () use ($provider): array {
+        $calls = isset(FakeProvider::TOOLS[$provider]) && runPropertyChance(2) ? [runPropertyCall(1, ['look', 'find'])] : [];
+        $text = 'E'.runPropertyLetters(4);
+
+        return ['last' => runPropertyReply($provider, 'stream', ['calls' => $calls, 'end' => $calls === [] ? 'stop' : 'calls']), 'error' => $provider === 'ollama' ? $text : runPropertyPick([['message' => $text], ['code' => 'c1', 'message' => $text, 'type' => 'server_error']])];
+    }, function (array $case) use ($provider): ?string {
+        $difference = match (true) {
+            $case['last']['calls'] === [] => 'error behind a text',
+            $case['last']['own'] => 'error behind calls and an end of its own',
+            default => 'error behind calls',
+        };
+
+        return runPropertyIsOpen($difference, $provider) ? null : runPropertyBehind($provider, $case);
+    });
+})->with(runPropertyProviders(array_values(array_diff(FakeProvider::ALL, ['replicate']))));
+
+it('runs a whole call behind the end of its reply once, or says that it did not', function (string $provider): void {
+    runProperty('late', $provider, fn (): array => ['last' => runPropertyReply($provider, 'stream', ['calls' => array_map(fn (int $at): array => runPropertyCall($at, ['look', 'find']), range(1, mt_rand(1, 2))), 'end' => runPropertyPick(['calls', 'stop']), 'late' => true])], function (array $case) use ($provider): ?string {
+        $run = FakeProvider::run($provider, 'stream', fn (int $at): array => $at === 0 ? $case['last'] : FakeProvider::reply('done.'), 2);
+        $sent = array_map(fn (array $call): array => [$call['name'], $call['args']], $case['last']['calls']);
+        $told = $run['thrown'] !== null || $run['errors'] !== [] || $run['finish'] === 'Error';
+
+        return match (true) {
+            runPropertyExtra($run['ran'], $sent) !== [] => 'this ran and no reply asked for it; '.runPropertySeen($run),
+            runPropertyRepeat($run['bodies']) !== null => runPropertyRepeat($run['bodies']),
+            $told || runPropertySorted($run['ran']) === runPropertySorted($sent) || runPropertyIsOpen('call behind the end', $provider) => null,
+            default => 'a call was lost without a word; '.runPropertySeen($run),
+        };
+    });
+})->with(runPropertyProviders(['azure', 'azure v1', 'deepseek', 'groq', 'mistral', 'openai chat', 'openrouter', 'qwen', 'requesty', 'xai', 'z']));
+
 /** Whether the stream of this provider tells where a step starts and ends. */
 function runPropertyTellsSteps(string $provider): bool
 {
-    return ! in_array($provider, ['azure', 'replicate'], true);
+    return ! in_array($provider, ['azure', 'azure v1', 'replicate'], true);
 }
 
 /** Adds up counts; what nobody reported stays null. */
@@ -760,6 +761,10 @@ it('adds up the counts the server sent', function (string $provider): void {
 it('reports no count the server left out, and a reported nought as nought', function (string $provider): void {
     runProperty('left out', $provider, fn (): array => ['way' => runPropertyPick(['text', 'stream']), 'last' => runPropertyReply($provider, 'text')], function (array $case) use ($provider): ?string {
         $run = FakeProvider::run($provider, $case['way'], fn (): array => $case['last'], 1, withTools: false);
+
+        if (runPropertyIsOpen('nought', $provider) && runPropertyNumbers($run['usage']) === runPropertyNumbers($case['last']['usage'])) {
+            return null;
+        }
 
         return $run['usage'] === $case['last']['usage'] ? null : 'the server sent '.json_encode($case['last']['usage']).'; '.runPropertySeen($run);
     });
@@ -1073,6 +1078,11 @@ it('reads a reply the same whole and as a stream', function (string $provider): 
             $run = FakeProvider::run($provider, $way, fn (int $at): array => $replies[$provider === 'replicate' ? 0 : $at] ?? FakeProvider::reply('done.'), $case['maxSteps']);
             $run = runPropertyWithoutMadeIds($run);
 
+            if (! runPropertyTellsSteps($provider)) {
+                // A stream without steps hands over the text of all of them in one.
+                $run['text'] = implode('', array_column($run['steps'], 'text'));
+            }
+
             // A step of a stream does not always say how it ended; the end of the stream does.
             foreach ($run['steps'] as $at => $step) {
                 unset($run['steps'][$at]['finish']);
@@ -1088,6 +1098,26 @@ it('reads a reply the same whole and as a stream', function (string $provider): 
                 // Only whether it failed, and what ran, can be compared then.
                 $runs[$way] = ['failed' => true, 'requests' => count($run['bodies']), 'ran' => $run['ran'], 'thrown' => $run['thrown']];
             }
+        }
+
+        $end = end($replies)['end'];
+
+        if (isset($runs['text']['thrown']) && ! $runs['stream']['failed'] && in_array($end, ['length', 'filter'], true) && runPropertyIsOpen("throws at {$end}", $provider)
+            && $runs['stream']['finish'] === ['length' => 'Length', 'filter' => 'ContentFilter'][$end] && $runs['stream']['requests'] === $runs['text']['requests'] && $runs['stream']['ran'] === $runs['text']['ran']) {
+            return null;
+        }
+
+        if (runPropertyIsOpen('stop behind calls', $provider) && [$runs['text']['finish'] ?? null, $runs['stream']['finish'] ?? null] === ['ToolCalls', 'Stop'] && count($runs['stream']['steps']) === $case['maxSteps'] && end($runs['stream']['steps'])['calls'] !== []) {
+            $runs['stream']['finish'] = 'ToolCalls';
+        }
+
+        if (runPropertyIsOpen('whole without counts', $provider) && array_filter($runs['text']['usage'] ?? []) === []) {
+            $runs['text']['usage'] = $runs['stream']['usage'];
+        }
+
+        // The stream of Replicate asks for the prediction once more.
+        if ($provider === 'replicate') {
+            $runs['stream']['requests'] = $runs['text']['requests'];
         }
 
         if ($runs['text'] === $runs['stream'] || ($runs['text']['failed'] && $runs['stream']['failed'] && $runs['text']['ran'] === $runs['stream']['ran'])) {

@@ -1,8 +1,9 @@
 name: Checks
 
-# The property tests of this commit. Three jobs leave out the cases that
-# runPropertyIsOpen() lists and have to be green; the last one puts them back,
-# so it is red for as long as one of them is open.
+# The property tests of this commit, with a seed of its own for each run and with
+# two that found something before. Three jobs let the differences pass that
+# runPropertyIsOpen() lists and have to be green; the last one does not, so it
+# is red for as long as one of them is open.
 
 on:
   push:
@@ -58,9 +59,13 @@ jobs:
           print(whole, 'assertions in all')
 
   many:
-    name: Many examples
+    name: Many examples, seed ${{ matrix.seed }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy: &seeds
+      fail-fast: false
+      matrix:
+        seed: [new, 1045582487, 972210478]
     steps:
       - *checkout
 
@@ -78,8 +83,10 @@ jobs:
         env:
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
+          SEED: ${{ matrix.seed || 'new' }}
         run: |
           seed=$(( (RUN_ID * 31 + RUN_ATTEMPT) % 2147483647 ))
+          [ "$SEED" = new ] || seed=$SEED
           echo "PRISM_PROPERTY_BASE_SEED=$seed" >> "$GITHUB_ENV"
           echo "base seed $seed"
 
@@ -93,13 +100,10 @@ jobs:
       - *count
 
   azure:
-    name: Azure, part ${{ matrix.part }}
+    name: Azure, seed ${{ matrix.seed }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        part: ["1/3", "2/3", "3/3"]
+    strategy: *seeds
     steps:
       - *checkout
 
@@ -114,13 +118,12 @@ jobs:
 
       - *seed
 
-      # Azure tries one example for ten of the others.
+      # Azure waits at the end of a broken stream, and tries fewer of those.
       - name: Run the properties
         env:
           PRISM_PROPERTY_OPEN: "0"
           PRISM_PROPERTY_EXAMPLES: "3000"
           PRISM_PROPERTY_ONLY: azure
-          PRISM_PROPERTY_PART: ${{ matrix.part }}
         run: vendor/bin/pest tests/Property/RunsAndRepliesPropertyTest.php --log-junit "$RUNNER_TEMP/property.xml"
 
       - *count
