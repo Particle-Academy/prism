@@ -98,6 +98,7 @@ class Stream
         $endedAs = null;
         $usage = null;
         $callsToRun = false;
+        $usageFollows = data_get(RequestPayloadMap::chatStreamOptions($request, $this->asksForUsage), 'include_usage') === true;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
             $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($response->getBody()));
@@ -114,6 +115,11 @@ class Stream
             // The last one counts: it stands for the whole reply, also where a
             // server sends the count so far with every chunk.
             $usage = $this->extractUsage($data) ?? $usage;
+
+            // The calls are complete: of what comes after them, only usage counts.
+            if ($callsToRun) {
+                continue;
+            }
 
             // Emit stream start event if not already started
             if ($this->state->shouldEmitStreamStart()) {
@@ -166,12 +172,6 @@ class Stream
                 throw (new PrismRefusalException($refusal))->withStreamFailureUsage($this->streamFailureUsage());
             }
 
-            // The calls are complete. They run once the rest is read, which may
-            // hold the usage, a refusal or an error.
-            if ($callsToRun) {
-                continue;
-            }
-
             if ($this->hasToolCalls($data)) {
                 $toolCalls = $this->extractToolCalls($data, $toolCalls);
 
@@ -195,6 +195,10 @@ class Stream
                 }
 
                 $callsToRun = true;
+
+                if (! $usageFollows) {
+                    break;
+                }
 
                 continue;
             }
@@ -253,6 +257,10 @@ class Stream
 
                 // `stop`: the text of its chunk comes before the calls.
                 $callsToRun = ToolCallPieces::endWith($finishReason, $toolCalls);
+
+                if ($callsToRun && ! $usageFollows) {
+                    break;
+                }
             }
         }
 
@@ -268,7 +276,7 @@ class Stream
             $this->state->addUsage($usage);
         }
 
-        if ($callsToRun && ! $failed) {
+        if ($callsToRun) {
             yield from $this->handleToolCalls($request, $text, $toolCalls, $depth);
 
             return;

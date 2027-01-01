@@ -243,15 +243,17 @@ class RequestPayloadMap
         ]));
     }
 
-    /**
-     * The `stream_options` of the caller are sent as given, in place of ours.
-     *
-     * @return array<string, mixed>
-     */
+    /** The `stream_options` of the caller are sent as given, in place of ours. */
+    public static function chatStreamOptions(TextRequest $request, bool $asksForUsage = false): mixed
+    {
+        $options = $request->providerOptions('stream_options') ?? ($asksForUsage ? ['include_usage' => true] : null);
+
+        return $options === [] ? null : $options;
+    }
+
+    /** @return array<string, mixed> */
     public static function chatStream(TextRequest $request, bool $asksForUsage = false): array
     {
-        $streamOptions = $request->providerOptions('stream_options') ?? ($asksForUsage ? ['include_usage' => true] : null);
-
         return array_merge([
             'stream' => true,
             'model' => $request->model(),
@@ -263,7 +265,7 @@ class RequestPayloadMap
             'tools' => ChatCompletionsToolMap::map($request->tools()),
             'tool_choice' => ChatCompletionsToolChoiceMap::map($request->toolChoice()),
             'store' => $request->providerOptions('store'),
-            'stream_options' => $streamOptions === [] ? null : $streamOptions,
+            'stream_options' => self::chatStreamOptions($request, $asksForUsage),
         ]));
     }
 }

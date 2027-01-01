@@ -5,15 +5,12 @@ declare(strict_types=1);
 use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
-use Prism\Prism\Exceptions\PrismRefusalException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
 use Prism\Prism\PrismManager;
-use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
 use Prism\Prism\Streaming\Events\StreamEndEvent;
 use Prism\Prism\Streaming\Events\StreamEvent;
-use Prism\Prism\Streaming\Events\ToolCallEvent;
 
 /*
  * A Chat Completions stream reports its usage only when the request asks for
@@ -165,33 +162,12 @@ it('reports the usage of a step that calls a tool', function (array $call): void
     'a finish reason of stop' => fn (): array => [streamUsageCall(), streamUsageChunk(['finish_reason' => 'stop'])],
 ]);
 
-it('runs no tool when an error follows the finish reason', function (string $finish): void {
-    ['events' => $events, 'ran' => $ran, 'bodies' => $bodies] = streamUsageRun([[streamUsageCall(), streamUsageChunk(['finish_reason' => $finish]), streamUsageChunk(null, streamUsageOf(10, 5), error: ['type' => 'server_error', 'message' => 'broken'])]]);
-
-    expect($ran)->toBe(0)->and($bodies)->toHaveCount(1)
-        ->and(collect($events)->whereInstanceOf(ToolCallEvent::class))->toHaveCount(0)
-        ->and(collect($events)->whereInstanceOf(ErrorEvent::class))->toHaveCount(1)
-        ->and(streamUsageEnd($events)->finishReason)->toBe(FinishReason::Error)
-        ->and(streamUsageEnd($events)->usage->completionTokens)->toBe(5);
-})->with(['tool_calls', 'stop']);
-
 it('reports no usage when the stream holds none', function (): void {
     ['events' => $events] = streamUsageRun([array_map(streamUsageChunk(...), STREAM_USAGE_ANSWER)]);
 
     expect(collect($events)->whereInstanceOf(StepFinishEvent::class)->sole()->usage)->toBeNull()
         ->and(streamUsageEnd($events)->usage->promptTokens)->toBe(0);
 });
-
-it('runs no tool when a refusal follows the finish reason', function (string $finish): void {
-    $ran = null;
-
-    expect(function () use ($finish, &$ran): void {
-        $ran = streamUsageRun([[streamUsageCall(), streamUsageChunk(['finish_reason' => $finish]), streamUsageChunk(['delta' => ['refusal' => 'No.']])]])['ran'];
-    })->toThrow(PrismRefusalException::class)
-        ->and($ran)->toBeNull();
-
-    Http::assertSentCount(1);
-})->with(['tool_calls', 'stop']);
 
 it('runs the tool at the end mark and reads nothing after it', function (string $finish): void {
     ['ran' => $ran] = streamUsageRun([
@@ -200,4 +176,14 @@ it('runs the tool at the end mark and reads nothing after it', function (string 
     ]);
 
     expect($ran)->toBe(1);
+})->with(['tool_calls', 'stop']);
+
+it('reads nothing after the finish reason of a call when no usage was asked for', function (string $finish): void {
+    ['ran' => $ran, 'events' => $events] = streamUsageRun([
+        [streamUsageCall(), streamUsageChunk(['finish_reason' => $finish], streamUsageOf(10, 5)), "data: {broken\n\n"],
+        array_map(streamUsageChunk(...), STREAM_USAGE_ANSWER),
+    ], config: ['url' => 'https://models.example.test/v1']);
+
+    expect($ran)->toBe(1)
+        ->and(collect($events)->whereInstanceOf(StepFinishEvent::class)->first()->usage->completionTokens)->toBe(5);
 })->with(['tool_calls', 'stop']);
