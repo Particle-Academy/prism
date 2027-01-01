@@ -165,6 +165,26 @@ it('fails a Replicate run that succeeded with nothing but an error field', funct
     $fails ? expect($ask)->toThrow(PrismException::class, 'Replicate prediction failed: Unknown error') : expect($ask()->text)->toBe('{"a":"b"}');
 })->with(['text', 'structured'])->with([[null, true], ['', true], ['{"a":"b"}', false], [['{"a":', '"b"}'], false]]);
 
+it('fails a Replicate run that succeeded with a blank error and no output', function (string $way, ?string $output, bool $fails): void {
+    config()->set('prism.providers.replicate.polling_interval', 0);
+    $ask = fn (): mixed => unexplainedAsk('replicate', $way, ['id' => 'p', 'status' => 'succeeded', 'output' => $output, 'error' => ' ']);
+
+    $fails ? expect($ask)->toThrow(PrismException::class, 'Replicate prediction failed: Unknown error') : expect($ask())->not->toBeNull();
+})->with(['text', 'structured', 'stream'])->with([[null, true], ['{"a":"b"}', false]]);
+
+it('throws in text and structured when a reply holds no answer', function (string $provider, array $body, string $message, string $way): void {
+    $usage = ['input_tokens' => 1, 'output_tokens' => 0, 'prompt_tokens' => 1, 'completion_tokens' => 0];
+
+    expect(fn (): mixed => unexplainedAsk($provider, $way, [...$body, 'usage' => $usage]))->toThrow(PrismException::class, $message);
+})->with([
+    'qwen' => ['qwen', ['request_id' => 'r', 'output' => [], 'code' => '', 'message' => ''], 'Qwen: unknown finish reason'],
+    'qwen without choices' => ['qwen', ['request_id' => 'r', 'output' => ['choices' => []], 'code' => '', 'message' => ''], 'Qwen: unknown finish reason'],
+    'azure' => ['azure', ['id' => 'r', 'model' => 'm', 'choices' => [], 'error' => null], 'Azure: unknown finish reason'],
+    'azure without choices' => ['azure', ['id' => 'r', 'model' => 'm'], 'Azure: unknown finish reason'],
+    'openai chat without choices' => ['openai chat', ['id' => 'r', 'model' => 'm'], 'OpenAI: unhandled finish reason'],
+    'openai chat' => ['openai chat', ['id' => 'r', 'model' => 'm', 'choices' => [], 'error' => null], 'OpenAI: unhandled finish reason'],
+])->with(['text', 'structured']);
+
 it('tells an error without a reason at the end of a Replicate stream', function (string $output, ?string $message): void {
     config()->set('prism.providers.replicate.api_key', 'k');
     Http::fake([
