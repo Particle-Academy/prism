@@ -36,24 +36,27 @@ class NativeOutputFormatStructuredStrategy extends AnthropicStructuredStrategy
     {
         $text = $this->documentText($httpResponse);
         $document = json_decode($text, associative: true);
-        $ended = $prismResponse->finishReason === FinishReason::Stop;
-
-        if ($ended && ! is_array($document)) {
-            throw PrismStructuredDecodingException::make($text);
-        }
-
         $structured = is_array($document) ? $document : [];
 
         return new PrismResponse(
             steps: $prismResponse->steps,
             // A step with an empty document is read again from its text.
-            text: $ended && $structured === [] ? $text : '',
+            text: $document === [] && $prismResponse->finishReason === FinishReason::Stop ? $text : '',
             structured: $structured,
             finishReason: $prismResponse->finishReason,
             usage: $prismResponse->usage,
             meta: $prismResponse->meta,
             additionalContent: $prismResponse->additionalContent
         );
+    }
+
+    public function refuseWithoutDocument(HttpResponse $httpResponse, PrismResponse $prismResponse): void
+    {
+        $text = $this->documentText($httpResponse);
+
+        if ($prismResponse->finishReason === FinishReason::Stop && ! is_array(json_decode($text, associative: true))) {
+            throw PrismStructuredDecodingException::make($text);
+        }
     }
 
     /**

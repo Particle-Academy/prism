@@ -241,6 +241,8 @@ class Structured
 
     protected function handleStop(Response $tempResponse): Response
     {
+        $this->strategy->refuseWithoutDocument($this->httpResponse, $tempResponse);
+
         $this->addStep([], $tempResponse);
 
         return $this->responseBuilder->toResponse();
