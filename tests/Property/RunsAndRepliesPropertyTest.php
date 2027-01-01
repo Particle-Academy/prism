@@ -156,7 +156,8 @@ function runPropertyIsOpen(string $property, string $provider, array $case): boo
         // The stream does not read reasoning, or takes it off the output.
         $counted && in_array($provider, ['openai chat', 'vertex'], true) && $has(fn (array $reply): bool => ($reply['usage']['thoughts'] ?? 0) > 0) => true,
         // The stream loses the counts of a step that ends with calls, in the step or in the total.
-        $counted && in_array($provider, ['qwen', 'requesty', 'vertex'], true) && $has(fn (array $reply): bool => $reply['calls'] !== []) => true,
+        // Qwen only does when one chunk holds the last piece of a call, the end and the counts.
+        $counted && in_array($provider, ['qwen', 'requesty', 'vertex'], true) && $has(fn (array $reply): bool => $reply['calls'] !== [] && ($provider !== 'qwen' || ! $reply['own'])) => true,
         // The stream loses the counts that come behind the end of the reply, where Azure sends them.
         $counted && $provider === 'azure' => true,
         $property === 'ways' => match ($provider) {
