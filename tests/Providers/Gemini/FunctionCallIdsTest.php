@@ -138,6 +138,8 @@ it('sends a stored conversation with the ids that pair its results', function (a
     'the name as the id' => [['get_weather'], ['get_weather'], [[null], [null], ['result 0']]],
     'no id' => [[''], [''], [[null], [null], ['result 0']]],
     'ids Prism made' => [['gm_01KB5V7ZQ8N4XJ2M6T9WCRDFGH'], ['gm_01KB5V7ZQ8N4XJ2M6T9WCRDFGH'], [[null], [null], ['result 0']]],
+    'one id for two calls' => [['a1', 'a1'], ['a1', 'a1'], [[null, null], [null, null], ['result 0', 'result 1']]],
+    'an id that is no text' => [["\xB1"], ["\xB1"], [[null], [null], ['result 0']]],
     'an id that only starts like one' => [['gm_1'], ['gm_1'], [['gm_1'], ['gm_1'], ['result 0']]],
 ]);
 

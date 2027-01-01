@@ -176,7 +176,8 @@ class MessageMap
      * results pair by name and order.
      *
      * An id Prism made is not sent, since the model never gave it. Neither is
-     * the name of the tool, which older conversations hold as the id.
+     * the name of the tool, which older conversations hold as the id, nor one
+     * that JSON cannot hold.
      *
      * @param  list<array{string, string}>  $calls  the id and the name of each
      */
@@ -187,7 +188,7 @@ class MessageMap
         }
 
         foreach ($calls as [$id, $name]) {
-            if ($id === $name || ToolCallIds::isEmpty($id) || ToolCallIds::isMintedForNamePairing($id)) {
+            if ($id === $name || ToolCallIds::isEmpty($id) || ! mb_check_encoding($id, 'UTF-8') || ToolCallIds::isMintedForNamePairing($id)) {
                 return false;
             }
         }
