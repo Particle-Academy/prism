@@ -37,9 +37,10 @@ trait ValidatesResponses
 
         if ($code === 403 && isset($metadata['reasons'])) {
             throw PrismException::providerResponseError(sprintf(
-                'Requesty Moderation Error: %s. Flagged input: %s',
+                'Requesty Moderation Error%s: %s. Reasons: %s',
+                $provider === null ? '' : " ({$provider})",
                 $message,
-                data_get($metadata, 'flagged_input', 'N/A')
+                BodyError::text($metadata['reasons']) ?? 'not given'
             ));
         }
 

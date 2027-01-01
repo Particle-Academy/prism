@@ -41,10 +41,10 @@ trait ValidatesResponses
 
         if ($code === 403 && isset($metadata['reasons'])) {
             throw PrismException::providerResponseError(sprintf(
-                'OpenRouter Moderation Error%s: %s. Flagged input: %s',
+                'OpenRouter Moderation Error%s: %s. Reasons: %s',
                 $providerLabel,
                 $message,
-                data_get($metadata, 'flagged_input', 'N/A')
+                BodyError::text($metadata['reasons']) ?? 'not given'
             ));
         }
 
