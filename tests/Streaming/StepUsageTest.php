@@ -10,6 +10,7 @@ use Prism\Prism\Facades\Tool;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StepFinishEvent;
 use Prism\Prism\Streaming\Events\StreamEndEvent;
+use Prism\Prism\Streaming\Events\TextDeltaEvent;
 
 /*
  * A stream may report its usage with any chunk and more than once. The last
@@ -108,7 +109,7 @@ function stepUsageChunk(string $provider, string $holds, ?string $finish = null,
 
 /**
  * @param  list<list<string>>  $replies  the chunks of each reply
- * @return array{total: array{int|null, int|null}, steps: list<array{int|null, int|null}>, errors: int, ran: int, sent: int, finish: FinishReason}
+ * @return array{total: array{int|null, int|null}, steps: list<array{int|null, int|null}>, errors: int, ran: int, text: string, sent: int, finish: FinishReason}
  */
 function stepUsageRun(string $provider, array $replies, bool $approval = false, int $maxSteps = 3): array
 {
@@ -161,6 +162,7 @@ function stepUsageRun(string $provider, array $replies, bool $approval = false, 
         'steps' => collect($events)->whereInstanceOf(StepFinishEvent::class)->map(fn (StepFinishEvent $step): array => [$step->usage?->promptTokens, $step->usage?->completionTokens])->values()->all(),
         'errors' => collect($events)->whereInstanceOf(ErrorEvent::class)->count(),
         'ran' => $ran,
+        'text' => collect($events)->whereInstanceOf(TextDeltaEvent::class)->pluck('delta')->implode(''),
         'sent' => $sent - count($provider === 'azure v1' ? StepUsageTransport::$replies : $bodies),
         'finish' => $end->finishReason,
     ];
@@ -256,3 +258,14 @@ it('stops after the last allowed step and asks no more', function (string $provi
         ->and($run['errors'])->toBe(0)
         ->and($run['total'])->toBe([10 * $maxSteps, 5 * $maxSteps]);
 })->with(STEP_USAGE_PROVIDERS)->with(['in a chunk of its own', 'beside the content and the end'])->with([1, 2, 3]);
+
+it('reads only the usage after the end of a reply with a call', function (string $provider, string $shape): void {
+    $run = stepUsageRun($provider, [
+        [...stepUsageReply($provider, 'call', $shape), stepUsageChunk($provider, 'text'), stepUsageChunk($provider, 'call'), stepUsageChunk($provider, 'none', null, [10, 6])],
+        [stepUsageChunk($provider, 'text', 'stop', [20, 7])],
+    ]);
+
+    expect($run['ran'])->toBe(1)
+        ->and($run['text'])->toBe('Hi')
+        ->and($run['total'])->toBe([30, 13]);
+})->with(['azure', 'azure v1', 'qwen', 'requesty', 'vertex'])->with(['beside the end', 'beside the content and the end']);
