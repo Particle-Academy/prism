@@ -10,6 +10,7 @@ use Prism\Prism\Batch\BatchResultItem;
 use Prism\Prism\Batch\BatchResultStatus;
 use Prism\Prism\Batch\BatchStatus;
 use Prism\Prism\Providers\OpenAI\Handlers\Batch\Results;
+use Prism\Prism\Providers\OpenAI\Support\OutputItems;
 
 function makeBatchJob(string $id, ?string $outputFileId): BatchJob
 {
@@ -278,3 +279,25 @@ it('keeps a reply that was cut off as succeeded, with its text', function (array
     'incomplete, without output' => [['status' => 'incomplete', 'output' => []], ''],
     'length' => [['choices' => [['message' => ['content' => 'Hal'], 'finish_reason' => 'length']]], 'Hal'],
 ]);
+
+it('reads the text of an answer as a text response does', function (array $output, string $text): void {
+    $item = batchItemOf(['id' => 'resp_1', 'model' => 'm', 'status' => 'completed', 'output' => $output, 'usage' => ['input_tokens' => 3, 'output_tokens' => 2]]);
+
+    expect($item->status)->toBe(BatchResultStatus::Succeeded)
+        ->and($item->text)->toBe($text)
+        ->and($item->text)->toBe(OutputItems::text($output));
+})->with(function (): array {
+    $message = fn (array $texts, ?string $phase = null): array => ['type' => 'message', ...($phase === null ? [] : ['phase' => $phase]), 'content' => array_map(fn (string $text): array => ['type' => 'output_text', 'text' => $text], $texts)];
+
+    return [
+        'two parts' => [[$message(['One. ', 'Two.'])], 'One. Two.'],
+        'two messages' => [[$message(['One. ']), $message(['Two.'])], 'One. Two.'],
+        'a comment before the answer' => [[$message(['Looking.'], 'commentary'), $message(['One. ', 'Two.'], 'final_answer')], 'One. Two.'],
+        'a comment after the answer' => [[$message(['One.'], 'final_answer'), $message(['Looked.'], 'commentary')], 'One.'],
+        'two answers' => [[$message(['One. '], 'final_answer'), ['type' => 'reasoning', 'summary' => []], $message(['Two.'], 'final_answer')], 'One. Two.'],
+        'a refusal beside a text' => [[['type' => 'message', 'content' => [['type' => 'refusal', 'refusal' => 'No.'], ['type' => 'output_text', 'text' => 'One.']]]], 'One.'],
+        'a call alone' => [[['type' => 'function_call', 'call_id' => 'c', 'name' => 'pay', 'arguments' => '{}']], ''],
+        'parts that are no objects' => [[['type' => 'message', 'content' => ['x', null, ['type' => 'output_text', 'text' => 'One.']]], null], 'One.'],
+        'content that is no list' => [[['type' => 'message', 'content' => null]], ''],
+    ];
+});

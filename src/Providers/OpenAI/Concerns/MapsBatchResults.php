@@ -6,6 +6,7 @@ namespace Prism\Prism\Providers\OpenAI\Concerns;
 
 use Prism\Prism\Batch\BatchResultItem;
 use Prism\Prism\Batch\BatchResultStatus;
+use Prism\Prism\Providers\OpenAI\Support\OutputItems;
 use Prism\Prism\ValueObjects\Usage;
 
 trait MapsBatchResults
@@ -128,19 +129,8 @@ trait MapsBatchResults
      */
     protected static function extractText(array $body): string
     {
-        $output = data_get($body, 'output', []);
-
-        if (is_array($output)) {
-            foreach (array_reverse($output) as $item) {
-                if (data_get($item, 'type') === 'message') {
-                    $content = data_get($item, 'content', []);
-                    foreach ($content as $part) {
-                        if (data_get($part, 'type') === 'output_text') {
-                            return data_get($part, 'text', '');
-                        }
-                    }
-                }
-            }
+        if (is_array($body['output'] ?? null) && $body['output'] !== []) {
+            return OutputItems::text($body['output']);
         }
 
         $choices = data_get($body, 'choices', []);
