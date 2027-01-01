@@ -54,6 +54,9 @@ class StreamState
     /** Whether this step's stream sent its own end mark, such as `[DONE]`. */
     protected bool $endMark = false;
 
+    /** Whether a piece of this step held a call in a form Prism does not read. */
+    protected bool $unreadCall = false;
+
     protected string $model = '';
 
     protected string $provider = '';
@@ -138,11 +141,24 @@ class StreamState
         return $this->endMark;
     }
 
+    public function noteUnreadCall(): self
+    {
+        $this->unreadCall = true;
+
+        return $this;
+    }
+
+    public function holdsUnreadCall(): bool
+    {
+        return $this->unreadCall;
+    }
+
     public function markStepFinished(): self
     {
         $this->stepStarted = false;
         $this->onlyOtherChoices = null;
         $this->endMark = false;
+        $this->unreadCall = false;
 
         return $this;
     }

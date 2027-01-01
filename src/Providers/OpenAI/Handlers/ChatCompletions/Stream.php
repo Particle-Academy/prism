@@ -182,7 +182,7 @@ class Stream
                 }
             }
 
-            if ($this->mapFinishReason($data) === FinishReason::ToolCalls) {
+            if ($toolCalls !== [] && $this->mapFinishReason($data) === FinishReason::ToolCalls) {
                 // Complete any ongoing text
                 if ($this->state->hasTextStarted() && $text !== '') {
                     $this->state->markTextCompleted();

@@ -54,11 +54,13 @@ class Text
         $finishReason = $this->mapFinishReason($data);
 
         LostToolCall::refuse('DeepSeek', data_get($data, 'choices.0.finish_reason'), $finishReason, ToolCallPieces::holdsCall(data_get($data, 'choices.0.message.tool_calls')));
+        LostToolCall::refuseUnread('DeepSeek', $finishReason, data_get($data, 'choices.0.message'));
 
-        return match (ToolCallPieces::endWith($finishReason, data_get($data, 'choices.0.message.tool_calls')) ? FinishReason::ToolCalls : $finishReason) {
-            FinishReason::ToolCalls => $this->handleToolCalls($data, $request),
-            default => $this->handleStop($data, $request),
-        };
+        if (ToolCallPieces::endWith($finishReason, data_get($data, 'choices.0.message.tool_calls'))) {
+            return $this->handleToolCalls($data, $request);
+        }
+
+        return $this->handleStop($data, $request);
     }
 
     /**
@@ -152,7 +154,7 @@ class Text
         $this->responseBuilder->addStep(new Step(
             text: data_get($data, 'choices.0.message.content') ?? '',
             finishReason: $toolCalls === null ? $this->mapFinishReason($data) : FinishReason::ToolCalls,
-            toolCalls: $toolCalls ?? ToolCallIds::receivedOnChat(ToolCallMap::map(data_get($data, 'choices.0.message.tool_calls', [])), $request->messages()),
+            toolCalls: $toolCalls ?? ToolCallIds::receivedOnChat(ToolCallMap::map(data_get($data, 'choices.0.message.tool_calls') ?? []), $request->messages()),
             toolResults: $toolResults,
             providerToolCalls: [],
             usage: $this->mapUsage((array) data_get($data, 'usage', [])),

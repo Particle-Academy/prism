@@ -178,7 +178,7 @@ class Stream
             }
 
             $finishReasonValue = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
-            if ($finishReasonValue !== null && $this->mapFinishReason($data) === FinishReason::ToolCalls) {
+            if ($finishReasonValue !== null && $toolCalls !== [] && $this->mapFinishReason($data) === FinishReason::ToolCalls) {
                 if ($this->state->hasTextStarted() && $text !== '') {
                     $this->state->markTextCompleted();
 

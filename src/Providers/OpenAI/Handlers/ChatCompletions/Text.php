@@ -15,6 +15,7 @@ use Prism\Prism\Providers\OpenAI\Concerns\ValidatesResponse;
 use Prism\Prism\Providers\OpenAI\Maps\ChatCompletionsFinishReasonMap;
 use Prism\Prism\Providers\OpenAI\Maps\RequestPayloadMap;
 use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\LostToolCall;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response as TextResponse;
@@ -55,9 +56,14 @@ class Text
 
         $finishReason = ChatCompletionsFinishReasonMap::map(data_get($data, 'choices.0.finish_reason', ''));
 
-        return match (ToolCallPieces::endWith($finishReason, data_get($data, 'choices.0.message.tool_calls')) ? FinishReason::ToolCalls : $finishReason) {
-            FinishReason::ToolCalls => $this->handleToolCalls($data, $request, $response),
-            FinishReason::Stop, FinishReason::Length => $this->handleStop($data, $request, $response, $finishReason),
+        LostToolCall::refuseUnread('OpenAI', $finishReason, data_get($data, 'choices.0.message'));
+
+        if (ToolCallPieces::endWith($finishReason, data_get($data, 'choices.0.message.tool_calls'))) {
+            return $this->handleToolCalls($data, $request, $response);
+        }
+
+        return match ($finishReason) {
+            FinishReason::ToolCalls, FinishReason::Stop, FinishReason::Length => $this->handleStop($data, $request, $response, $finishReason),
             default => throw new PrismException('OpenAI: unhandled finish reason'),
         };
     }

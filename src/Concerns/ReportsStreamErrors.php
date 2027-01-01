@@ -91,6 +91,10 @@ trait ReportsStreamErrors
             $this->state->noteChoices(($read['choices'] ?? []) !== []);
         }
 
+        if (LostToolCall::isUnread(data_get($read, "choices.0.{$holds}"))) {
+            $this->state->noteUnreadCall();
+        }
+
         return $read;
     }
 
@@ -126,7 +130,8 @@ trait ReportsStreamErrors
      */
     protected function refuseLostCall(string $provider, mixed $reason, FinishReason $finishReason, bool $holdsCall): void
     {
-        $lost = LostToolCall::text($reason, $finishReason, $holdsCall);
+        $lost = LostToolCall::text($reason, $finishReason, $holdsCall)
+            ?? LostToolCall::unreadText($finishReason, $holdsCall, $this->state->holdsUnreadCall());
 
         if ($lost !== null) {
             throw (new PrismStreamDecodeException($provider, reason: $lost))->withStreamFailureUsage($this->streamFailureUsage());

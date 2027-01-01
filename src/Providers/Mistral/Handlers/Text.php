@@ -61,11 +61,13 @@ class Text
         $finishReason = $this->mapFinishReason($data);
 
         LostToolCall::refuse('Mistral', data_get($data, 'choices.0.finish_reason'), $finishReason, ToolCallPieces::holdsCall(data_get($data, 'choices.0.message.tool_calls')));
+        LostToolCall::refuseUnread('Mistral', $finishReason, data_get($data, 'choices.0.message'));
 
-        return match (ToolCallPieces::endWith($finishReason, data_get($data, 'choices.0.message.tool_calls')) ? FinishReason::ToolCalls : $finishReason) {
-            FinishReason::ToolCalls => $this->handleToolCalls($data, $request, $response),
-            default => $this->handleStop($data, $request, $response),
-        };
+        if (ToolCallPieces::endWith($finishReason, data_get($data, 'choices.0.message.tool_calls'))) {
+            return $this->handleToolCalls($data, $request, $response);
+        }
+
+        return $this->handleStop($data, $request, $response);
     }
 
     /**

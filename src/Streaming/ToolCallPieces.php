@@ -29,14 +29,15 @@ class ToolCallPieces
     /**
      * Whether a reply ended with its calls to be acted on. Some servers of the
      * Chat Completions format end such a reply with `stop`. After any other
-     * reason a call may be cut off, so none is acted on.
+     * reason a call may be cut off, so none is acted on. A reply that ends with
+     * tool calls and holds none has nothing to act on: asking again would only
+     * repeat the request, so it ends the run.
      *
      * @param  mixed  $calls  the calls a stream collected, or what stands under `tool_calls` in a whole reply
      */
     public static function endWith(?FinishReason $reason, mixed $calls): bool
     {
-        return $reason === FinishReason::ToolCalls
-            || ($reason === FinishReason::Stop && self::holdsCall($calls));
+        return in_array($reason, [FinishReason::ToolCalls, FinishReason::Stop], true) && self::holdsCall($calls);
     }
 
     /** @param  mixed  $calls  as for endWith() */
