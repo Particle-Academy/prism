@@ -75,7 +75,7 @@ trait ExtractsAgentResponse
      */
     protected function assertNoBodyError(#[\SensitiveParameter] array $data, ?string $requestId = null): void
     {
-        if (! BodyError::in($data)) {
+        if (! BodyError::endsReply($data)) {
             return;
         }
 

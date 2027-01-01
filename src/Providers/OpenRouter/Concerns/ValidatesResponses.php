@@ -20,7 +20,7 @@ trait ValidatesResponses
             throw PrismException::providerResponseError('OpenRouter Error: Empty response');
         }
 
-        if (BodyError::in($data)) {
+        if (BodyError::endsReply($data)) {
             $this->handleOpenRouterError($data);
         }
     }

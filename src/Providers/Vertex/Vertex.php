@@ -24,6 +24,7 @@ use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Support\ProviderKey;
+use Prism\Prism\Support\RequestPath;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response as TextResponse;
@@ -81,6 +82,8 @@ class Vertex extends Provider
     #[\Override]
     public function text(TextRequest $request): TextResponse
     {
+        RequestPath::name($request->model(), 'model name');
+
         $this->markRequestFormat($request);
 
         [$client, $minted] = $this->clientAndMintedCredential($request->clientOptions(), $request->clientRetry());
@@ -98,6 +101,8 @@ class Vertex extends Provider
     #[\Override]
     public function structured(StructuredRequest $request): StructuredResponse
     {
+        RequestPath::name($request->model(), 'model name');
+
         $this->markRequestFormat($request);
 
         [$client, $minted] = $this->clientAndMintedCredential($request->clientOptions(), $request->clientRetry());
@@ -115,6 +120,8 @@ class Vertex extends Provider
     #[\Override]
     public function embeddings(EmbeddingRequest $request): EmbeddingResponse
     {
+        RequestPath::name($request->model(), 'model name');
+
         $handler = new Embeddings(
             $this->client($request->clientOptions(), $request->clientRetry()),
             $request->model()
@@ -126,6 +133,8 @@ class Vertex extends Provider
     #[\Override]
     public function stream(TextRequest $request): Generator
     {
+        RequestPath::name($request->model(), 'model name');
+
         $this->markRequestFormat($request);
 
         [$client, $minted] = $this->clientAndMintedCredential($request->clientOptions(), $request->clientRetry());
@@ -208,6 +217,8 @@ class Vertex extends Provider
      */
     protected function clientWithMintedCredential(#[\SensitiveParameter] array $options = [], array $retry = []): array
     {
+        // First, so nothing is sent for a token when there is no such address.
+        $baseUrl = $this->buildBaseUrl();
         $accessToken = $this->resolveAccessToken();
         // The identity stands for the credential only when the token sent is
         // the one minted from it; any other token is scoped by its own value.
@@ -226,7 +237,7 @@ class Vertex extends Provider
         $client = $minted
             ->withOptions($options)
             ->when($retry !== [], fn ($client) => $client->retry(...StreamDeadline::retryArguments($retry)))
-            ->baseUrl($this->buildBaseUrl());
+            ->baseUrl($baseUrl);
 
         return [$client, $identity === null || ! is_string($header) ? null : ['header' => $header, 'identity' => $identity]];
     }
@@ -261,10 +272,12 @@ class Vertex extends Provider
 
     protected function buildBaseUrl(): string
     {
+        $projectId = RequestPath::segment($this->projectId, 'Vertex project');
+
         if ($this->region === 'global') {
             return sprintf(
                 'https://aiplatform.googleapis.com/v1/projects/%s/locations/global/publishers/google/models',
-                $this->projectId
+                $projectId
             );
         }
 
@@ -273,7 +286,7 @@ class Vertex extends Provider
             return sprintf(
                 'https://aiplatform.%s.rep.googleapis.com/v1/projects/%s/locations/%s/publishers/google/models',
                 $this->region,
-                $this->projectId,
+                $projectId,
                 $this->region
             );
         }
@@ -281,7 +294,7 @@ class Vertex extends Provider
         return sprintf(
             'https://%s-aiplatform.googleapis.com/v1/projects/%s/locations/%s/publishers/google/models',
             $this->region,
-            $this->projectId,
+            $projectId,
             $this->region
         );
     }

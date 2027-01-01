@@ -5,7 +5,6 @@ declare(strict_types=1);
 use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
-use Prism\Prism\Exceptions\PrismStreamDecodeException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
 use Prism\Prism\PrismManager;
@@ -210,26 +209,14 @@ it('reads only the usage after the finish reason of a call', function (string $f
         ->and([streamUsageEnd($events)->usage->promptTokens, streamUsageEnd($events)->usage->completionTokens])->toBe([16, 5]);
 })->with(['tool_calls', 'stop']);
 
-it('runs no tool when a chunk after the finish reason cannot be read', function (string $finish): void {
-    $ran = 0;
-    config()->set('prism.providers.openai.api_key', 'k');
-    config()->set('prism.providers.openai.api_format', 'chat_completions');
-    Http::fake(['*' => Http::response(streamUsageCall().streamUsageChunk(['finish_reason' => $finish], streamUsageOf(10, 5)).'data: {broken'.PHP_EOL.PHP_EOL, 200, ['Content-Type' => 'text/event-stream'])])->preventStrayRequests();
-    $tool = Tool::as('pay')->for('t')->withStringParameter('to', 't')->using(function (string $to) use (&$ran): string {
-        $ran++;
+it('runs the tool once when a chunk after the finish reason cannot be read', function (string $finish): void {
+    ['ran' => $ran, 'events' => $events, 'bodies' => $bodies] = streamUsageRun([
+        [streamUsageCall(), streamUsageChunk(['finish_reason' => $finish], streamUsageOf(10, 5)), "data: {broken\n\n"],
+        [...array_map(streamUsageChunk(...), STREAM_USAGE_ANSWER), streamUsageChunk(null, streamUsageOf(20, 7))],
+    ]);
 
-        return 'PAID';
-    });
-    $thrown = null;
-
-    try {
-        iterator_to_array(Prism::text()->using('openai', 'm')->withTools([$tool])->withMaxSteps(3)->withPrompt('go')->asStream(), false);
-    } catch (PrismStreamDecodeException $e) {
-        $thrown = $e;
-    }
-
-    expect($thrown)->not->toBeNull()
-        ->and($thrown?->streamFailureUsage()?->usage->completionTokens)->toBe(5)
-        ->and($ran)->toBe(0);
-    Http::assertSentCount(1);
+    expect($ran)->toBe(1)
+        ->and($bodies)->toHaveCount(2)
+        ->and(collect($events)->whereInstanceOf(StepFinishEvent::class)->first()->usage->completionTokens)->toBe(5)
+        ->and(streamUsageEnd($events)->usage->completionTokens)->toBe(12);
 })->with(['tool_calls', 'stop']);

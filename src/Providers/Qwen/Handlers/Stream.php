@@ -100,9 +100,14 @@ class Stream
         $thinkingOpen = false;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
-            $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($response->getBody()));
+            $callsComplete = ! $failed && ToolCallPieces::endWith($stepFinishReason, $toolCalls);
+            $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($this->streamBody($response->getBody(), $callsComplete)), $callsComplete);
 
             if ($data === null) {
+                if ($this->streamBrokeOff) {
+                    break;
+                }
+
                 continue;
             }
 

@@ -54,6 +54,9 @@ class StreamState
     /** Whether this step's stream sent its own end mark, such as `[DONE]`. */
     protected bool $endMark = false;
 
+    /** Whether a piece of this step held an error that gives no reason. */
+    protected bool $unexplainedError = false;
+
     /** Whether a piece of this step held a call in a form Prism does not read. */
     protected bool $unreadCall = false;
 
@@ -124,6 +127,19 @@ class StreamState
         return $this;
     }
 
+    public function noteUnexplainedError(): self
+    {
+        $this->unexplainedError = true;
+
+        return $this;
+    }
+
+    /** Whether an error without a reason came, and no choice at all. */
+    public function holdsOnlyAnError(): bool
+    {
+        return $this->unexplainedError && $this->onlyOtherChoices === null;
+    }
+
     public function holdsOnlyOtherChoices(): bool
     {
         return $this->onlyOtherChoices === true;
@@ -159,6 +175,7 @@ class StreamState
         $this->onlyOtherChoices = null;
         $this->endMark = false;
         $this->unreadCall = false;
+        $this->unexplainedError = false;
 
         return $this;
     }

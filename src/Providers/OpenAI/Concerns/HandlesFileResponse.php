@@ -15,7 +15,7 @@ trait HandlesFileResponse
      */
     protected function handleResponseErrors(?array $data): void
     {
-        if (BodyError::in($data)) {
+        if (BodyError::endsReply($data, 'id')) {
             throw PrismException::providerResponseError('OpenAI Error: '.BodyError::line($data));
         }
     }

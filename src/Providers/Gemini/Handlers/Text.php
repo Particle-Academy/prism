@@ -19,6 +19,7 @@ use Prism\Prism\Providers\Gemini\Maps\ToolCallMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolConfigMap;
 use Prism\Prism\Providers\Gemini\Maps\ToolMap;
 use Prism\Prism\Support\LostToolCall;
+use Prism\Prism\Support\RequestPath;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\Text\ResponseBuilder;
@@ -128,7 +129,7 @@ class Text
 
         /** @var ClientResponse $response */
         $response = $this->client->post(
-            "{$request->model()}:generateContent",
+            RequestPath::name($request->model(), 'model name').':generateContent',
             Arr::whereNotNull([
                 ...(new MessageMap($messages, $request->systemPrompts(), sendsCallIds: true))(),
                 'cachedContent' => $cachedContentName,

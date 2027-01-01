@@ -11,6 +11,12 @@ namespace Prism\Prism\Support;
  */
 class BodyError
 {
+    /**
+     * The fields in which the providers write what was asked for. A `message`
+     * that is a text belongs to an error.
+     */
+    protected const ANSWERS = ['choices', 'candidates', 'output', 'message', 'content', 'data', 'embedding', 'embeddings', 'predictions', 'results', 'text'];
+
     /** Whether the body holds an error. One whose values are all empty is none. */
     public static function in(#[\SensitiveParameter] mixed $data): bool
     {
@@ -21,6 +27,37 @@ class BodyError
     public static function holds(#[\SensitiveParameter] mixed $error): bool
     {
         return ! self::isEmpty($error);
+    }
+
+    /**
+     * Whether a whole reply is an error. An error field that gives no reason is
+     * none beside an answer; where nothing else came, it is why nothing came.
+     *
+     * @param  string  ...$also  further fields that hold what was asked for
+     */
+    public static function endsReply(
+        #[\SensitiveParameter] mixed $data,
+        string ...$also
+    ): bool {
+        if (self::in($data)) {
+            return true;
+        }
+
+        return self::givesNoReason($data) && ! self::holdsAnswer($data, $also);
+    }
+
+    /** As message(), for a whole reply. */
+    public static function messageOfReply(#[\SensitiveParameter] mixed $data, string $unknown = 'Unknown error'): ?string
+    {
+        return self::message($data, $unknown) ?? (self::endsReply($data) ? $unknown : null);
+    }
+
+    /** Whether the error field holds something, and that says nothing. */
+    public static function givesNoReason(#[\SensitiveParameter] mixed $data): bool
+    {
+        $error = data_get($data, 'error');
+
+        return ($error === [] || $error) && ! self::holds($error);
     }
 
     /** The message of the error, or null when the body holds none. */
@@ -68,6 +105,20 @@ class BodyError
     public static function label(mixed $value, string $unknown = 'unknown'): string
     {
         return is_scalar($value) && trim((string) $value) !== '' ? (string) $value : $unknown;
+    }
+
+    /** @param  array<array-key, string>  $also */
+    protected static function holdsAnswer(mixed $data, array $also): bool
+    {
+        foreach ([...self::ANSWERS, ...$also] as $field) {
+            $value = data_get($data, $field);
+
+            if ((is_array($value) && $value !== []) || ($field !== 'message' && is_string($value) && trim($value) !== '')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     protected static function isEmpty(mixed $value): bool

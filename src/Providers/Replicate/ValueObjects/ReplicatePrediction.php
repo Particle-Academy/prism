@@ -34,7 +34,7 @@ readonly class ReplicatePrediction
             status: $data['status'],
             input: $data['input'] ?? [],
             output: $data['output'] ?? null,
-            error: is_string($data['error'] ?? null) ? $data['error'] : BodyError::message($data),
+            error: is_string($data['error'] ?? null) ? $data['error'] : BodyError::messageOfReply($data),
             logs: $data['logs'] ?? null,
             urls: $data['urls'] ?? [],
             metrics: $data['metrics'] ?? [],

@@ -28,6 +28,7 @@ use Prism\Prism\Structured\ResponseBuilder;
 use Prism\Prism\Structured\Step;
 use Prism\Prism\Support\BodyError;
 use Prism\Prism\Support\LostToolCall;
+use Prism\Prism\Support\RequestPath;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
 use Prism\Prism\ValueObjects\Meta;
@@ -142,7 +143,7 @@ class Structured
 
         /** @var Response $response */
         $response = $this->client->post(
-            "{$request->model()}:generateContent",
+            RequestPath::name($request->model(), 'model name').':generateContent',
             Arr::whereNotNull([
                 ...(new MessageMap($messages, $request->systemPrompts(), sendsCallIds: true))(),
                 'cachedContent' => $cachedContentName,
@@ -176,7 +177,7 @@ class Structured
      */
     protected function validateResponse(array $data): void
     {
-        if (! $data || BodyError::in($data)) {
+        if (! $data || BodyError::endsReply($data)) {
             throw PrismException::providerResponseError('Gemini Error: '.BodyError::line($data, 'code'));
         }
 

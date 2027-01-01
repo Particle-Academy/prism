@@ -14,7 +14,7 @@ trait ValidatesResponse
     {
         $data = $response->json();
 
-        if (! $data || BodyError::in($data)) {
+        if (! $data || BodyError::endsReply($data)) {
             throw PrismException::providerResponseError('Vertex Error: '.BodyError::line($data, 'code'));
         }
     }

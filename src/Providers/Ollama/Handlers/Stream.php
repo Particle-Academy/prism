@@ -124,7 +124,10 @@ class Stream
 
             $this->captureStepUsage($data);
 
-            if ($this->hasError($data)) {
+            // A reply that ends with nothing but an error field holds no answer.
+            $holdsNothing = ($data['done'] ?? false) && ! $this->state->hasTextStarted() && ! $this->state->hasThinkingStarted() && ! $this->state->hasToolCalls() && BodyError::endsReply($data);
+
+            if ($holdsNothing || $this->hasError($data)) {
                 yield $this->errorEvent($data);
 
                 $stepFinishReason = FinishReason::Error;

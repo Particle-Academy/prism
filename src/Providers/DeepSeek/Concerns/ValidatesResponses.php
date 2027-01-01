@@ -18,7 +18,7 @@ trait ValidatesResponses
             throw PrismException::providerResponseError('DeepSeek Error: Empty response');
         }
 
-        $error = BodyError::message($data);
+        $error = BodyError::messageOfReply($data);
 
         if ($error !== null) {
             throw PrismException::providerResponseError("DeepSeek Error: {$error}");

@@ -18,7 +18,7 @@ trait ValidatesResponses
             throw PrismException::providerResponseError('Requesty Error: Empty response');
         }
 
-        if (BodyError::in($data)) {
+        if (BodyError::endsReply($data)) {
             $this->handleRequestyError($data);
         }
     }

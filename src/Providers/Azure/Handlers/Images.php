@@ -32,7 +32,7 @@ class Images
 
         $data = $response->json();
 
-        if (! $data || BodyError::in($data)) {
+        if (! $data || BodyError::endsReply($data)) {
             throw PrismException::providerResponseError('Azure Image Error: '.BodyError::line($data, 'code'));
         }
 

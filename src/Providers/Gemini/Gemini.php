@@ -37,6 +37,7 @@ use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Support\ConnectionErrors;
 use Prism\Prism\Support\ProviderKey;
+use Prism\Prism\Support\RequestPath;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Text\Request as TextRequest;
@@ -80,6 +81,8 @@ class Gemini extends Provider
     #[\Override]
     public function text(TextRequest $request): TextResponse
     {
+        RequestPath::name($request->model(), 'model name');
+
         $this->markRequestFormat($request);
 
         $handler = new Text(
@@ -94,6 +97,8 @@ class Gemini extends Provider
     #[\Override]
     public function structured(StructuredRequest $request): StructuredResponse
     {
+        RequestPath::name($request->model(), 'model name');
+
         $this->markRequestFormat($request);
 
         $handler = new Structured(
@@ -140,6 +145,8 @@ class Gemini extends Provider
     #[\Override]
     public function stream(TextRequest $request): Generator
     {
+        RequestPath::name($request->model(), 'model name');
+
         $this->markRequestFormat($request);
 
         $handler = new Stream(

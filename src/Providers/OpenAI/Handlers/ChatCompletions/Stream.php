@@ -102,11 +102,11 @@ class Stream
         $usageFollows = data_get(RequestPayloadMap::chatStreamOptions($request, $this->asksForUsage), 'include_usage') === true;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
-            $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($response->getBody()));
+            $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($this->streamBody($response->getBody(), $callsToRun)), $callsToRun);
 
             if ($data === null) {
                 // A server may keep the connection open after its end mark.
-                if ($callsToRun && $this->state->hasEndMark()) {
+                if ($this->streamBrokeOff || ($callsToRun && $this->state->hasEndMark())) {
                     break;
                 }
 

@@ -119,10 +119,12 @@ class Stream
             }
 
             if ($data['type'] === 'error') {
-                $code = BodyError::label(data_get($data, 'error.code'), 'unknown_error');
-                $message = BodyError::message($data, 'No error message provided') ?? 'No error message provided';
+                // The API writes the fields of the error into the event itself.
+                $event = BodyError::in($data) ? $data : ['error' => ['code' => $data['code'] ?? null, 'message' => $data['message'] ?? null]];
+                $code = BodyError::label(data_get($event, 'error.code'), 'unknown_error');
+                $message = BodyError::message($event, 'No error message provided') ?? 'No error message provided';
 
-                if ($code === 'rate_limit_exceeded') {
+                if ($this->isRateLimit($event)) {
                     throw (new PrismRateLimitedException([]))->withStreamFailureUsage($this->streamFailureUsage());
                 }
 
@@ -536,6 +538,10 @@ class Stream
         }
 
         if (data_get($data, 'type') === 'response.failed') {
+            if ($this->isRateLimit($response)) {
+                throw (new PrismRateLimitedException([]))->withStreamFailureUsage($this->streamFailureUsage());
+            }
+
             yield new ErrorEvent(
                 id: EventID::generate(),
                 timestamp: time(),
@@ -546,6 +552,13 @@ class Stream
                 failureUsage: $this->streamFailureUsage(),
             );
         }
+    }
+
+    /** @param  array<string, mixed>  $data  what holds the error */
+    protected function isRateLimit(array $data): bool
+    {
+        return data_get($data, 'error.code') === 'rate_limit_exceeded'
+            || data_get($data, 'error.type') === 'rate_limit_exceeded';
     }
 
     /**

@@ -14,7 +14,7 @@ trait ValidatesResponses
     {
         $data = $response->json();
 
-        if (! $data || BodyError::in($data)) {
+        if (! $data || BodyError::endsReply($data)) {
             throw PrismException::providerResponseError('XAI Error:  '.BodyError::line($data));
         }
     }

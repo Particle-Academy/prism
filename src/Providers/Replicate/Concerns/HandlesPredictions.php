@@ -9,6 +9,7 @@ use Illuminate\Http\Client\RequestException;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\Replicate\ValueObjects\ReplicatePrediction;
 use Prism\Prism\Support\BodyError;
+use Prism\Prism\Support\RequestPath;
 
 trait HandlesPredictions
 {
@@ -44,7 +45,7 @@ trait HandlesPredictions
         }
 
         $data = $response->json();
-        $error = isset($data['id']) ? null : BodyError::message($data);
+        $error = isset($data['id']) ? null : BodyError::messageOfReply($data);
 
         if ($error !== null) {
             throw new PrismException("Replicate prediction failed: {$error}");
@@ -60,7 +61,7 @@ trait HandlesPredictions
      */
     protected function getPrediction(PendingRequest $client, string $predictionId): ReplicatePrediction
     {
-        $response = $client->get("/predictions/{$predictionId}");
+        $response = $client->get('/predictions/'.RequestPath::segment($predictionId, 'prediction id'));
 
         if ($response->failed()) {
             throw new RequestException($response);
@@ -108,7 +109,7 @@ trait HandlesPredictions
      */
     protected function cancelPrediction(PendingRequest $client, string $predictionId): ReplicatePrediction
     {
-        $response = $client->post("/predictions/{$predictionId}/cancel");
+        $response = $client->post('/predictions/'.RequestPath::segment($predictionId, 'prediction id').'/cancel');
 
         if ($response->failed()) {
             throw new RequestException($response);

@@ -15,7 +15,7 @@ trait ValidateResponse
     {
         $data = $response->json();
 
-        if (! $data || BodyError::in($data)) {
+        if (! $data || BodyError::endsReply($data)) {
             throw PrismException::providerResponseError('Groq Error:  '.BodyError::line($data));
         }
     }

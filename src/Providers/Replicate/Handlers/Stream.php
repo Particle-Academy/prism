@@ -221,7 +221,7 @@ class Stream
                             $doneData = json_decode($data, true, flags: JSON_THROW_ON_ERROR);
                             $finalStatus = $doneData['status'] ?? 'succeeded';
                             $metrics = $doneData['metrics'] ?? [];
-                            $doneError = BodyError::message($doneData);
+                            $doneError = $this->state->currentText() === '' ? BodyError::messageOfReply($doneData) : BodyError::message($doneData);
                             $this->streamFailureTracker->record($doneData);
                         } catch (Throwable) {
                             // Empty done event
