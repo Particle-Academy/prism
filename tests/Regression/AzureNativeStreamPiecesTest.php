@@ -155,3 +155,31 @@ it('ends a v1 stream that gave only another choice with an error', function (): 
 
     expect([$sent, $ends])->toBe([['failed' => null, 'ran' => [], 'text' => '', 'opened' => 1], ['incomplete_stream', 'Error']]);
 });
+
+it('reports the usage so far when the v1 stream is refused for a piece of a call', function (): void {
+    config()->set('prism.providers.azure.api_key', 'k');
+    config()->set('prism.providers.azure.url', 'https://offline.invalid/openai/v1');
+    Http::fake()->preventStrayRequests();
+    AzurePiecesTransport::$opened = 0;
+    AzurePiecesTransport::$reply = implode('', array_map(fn (array $call): string => 'data: '.json_encode([
+        'id' => 'c', 'model' => 'm', 'usage' => ['prompt_tokens' => 11, 'completion_tokens' => 3],
+        'choices' => [['index' => 0, 'delta' => ['tool_calls' => [['index' => 0, ...$call]]], 'finish_reason' => null]],
+    ])."\n\n", [
+        ['id' => null, 'type' => 'function', 'function' => ['name' => 'pay', 'arguments' => '{}']],
+        ['id' => 'LateID123'],
+    ]));
+    $usage = null;
+
+    stream_wrapper_unregister('https');
+    stream_wrapper_register('https', AzurePiecesTransport::class);
+
+    try {
+        iterator_to_array(Prism::text()->using('azure', 'm')->withTools([Tool::as('pay')->for('t')->using(fn (): string => 'PAID')])->withPrompt('GO')->asStream(), false);
+    } catch (PrismStreamDecodeException $e) {
+        $usage = $e->streamFailureUsage()?->usage;
+    } finally {
+        stream_wrapper_restore('https');
+    }
+
+    expect([$usage?->promptTokens, $usage?->completionTokens, AzurePiecesTransport::$opened])->toBe([11, 3, 1]);
+});
