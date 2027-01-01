@@ -7,6 +7,7 @@ namespace Tests\Property;
 use Closure;
 use GuzzleHttp\Psr7\Utils;
 use Psr\Http\Message\StreamInterface;
+use RuntimeException;
 
 /**
  * An `https` transport in this process, for the one stream that is read without
@@ -50,9 +51,16 @@ final class FakeTransport
         return true;
     }
 
-    public function stream_read(int $count): string
+    public function stream_read(int $count): string|false
     {
-        return $this->body->read($count);
+        try {
+            return $this->body->read($count);
+        } catch (RuntimeException $failure) {
+            // PHP tells of a read that fails with a warning.
+            trigger_error('fgets(): '.$failure->getMessage(), E_USER_WARNING);
+
+            return false;
+        }
     }
 
     public function stream_eof(): bool

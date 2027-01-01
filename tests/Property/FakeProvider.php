@@ -71,6 +71,9 @@ final class FakeProvider
     /** Every provider of these tests. */
     public const ALL = ['anthropic', 'azure', 'azure v1', 'deepseek', 'gemini', 'groq', 'mistral', 'ollama', 'openai', 'openai chat', 'openrouter', 'perplexity', 'qwen', 'replicate', 'requesty', 'vertex', 'xai', 'z'];
 
+    /** Providers that answer no text, with a name or an id in the address of a request. */
+    public const OTHERS = ['elevenlabs', 'voyageai'];
+
     /** Stands for a reply without the field. */
     public const LEFT_OUT = '~left out~';
 
@@ -338,7 +341,7 @@ final class FakeProvider
     }
 
     /** The same frame with this error field where its provider has one. */
-    private static function withField(string $provider, string $frame, mixed $error): string
+    public static function withField(string $provider, string $frame, mixed $error): string
     {
         if (preg_match('/[{].*[}]/s', $frame, $found) !== 1) {
             return $frame;
@@ -421,7 +424,7 @@ final class FakeProvider
     }
 
     /** An error in the middle of a stream, in the words of its provider. */
-    private static function errorFrame(string $provider, mixed $error): string
+    public static function errorFrame(string $provider, mixed $error): string
     {
         $data = match ($provider) {
             'anthropic' => ['type' => 'error', 'error' => $error],
@@ -431,6 +434,99 @@ final class FakeProvider
         };
 
         return (isset($data['type']) && $provider !== 'perplexity' ? "event: {$data['type']}\n" : '').'data: '.self::json($data)."\n\n";
+    }
+
+    /** Whether this frame says why the reply ended. */
+    public static function endsReply(string $provider, string $frame): bool
+    {
+        return preg_match(match ($provider) {
+            'anthropic' => '/"stop_reason":"/',
+            'gemini', 'vertex' => '/"finishReason":"/',
+            'ollama' => '/"done":true/',
+            'openai' => '/"type":"response\.completed"/',
+            default => '/"finish_reason":"(?!null")/',
+        }, $frame) === 1;
+    }
+
+    /**
+     * A whole reply in which an error without a reason is all there is: the
+     * fields around it are there, and nothing that was asked for.
+     */
+    public static function hollow(string $provider, mixed $error, bool $empty): string
+    {
+        $body = json_decode(self::whole($provider, self::reply('')), true);
+        $field = match ($provider) {
+            'anthropic' => 'content',
+            'gemini', 'vertex' => 'candidates',
+            'ollama' => 'message',
+            'openai', 'perplexity', 'qwen', 'replicate' => 'output',
+            default => 'choices',
+        };
+        unset($body[$field]);
+
+        return self::json([...$body, ...($empty && $field !== 'message' ? [$field => []] : []), ...self::errorFields($provider, $error)]);
+    }
+
+    /**
+     * A body that breaks off behind these bytes: it ends (`cut`), a read of it
+     * fails (`fail`), or it stays open and sends nothing any more (`silent`).
+     */
+    public static function breakingOff(string $body, string $how): StreamInterface
+    {
+        return new class(Utils::streamFor($body), $how) implements StreamInterface
+        {
+            use StreamDecoratorTrait;
+
+            private StreamInterface $stream;
+
+            private string $how = 'cut';
+
+            private int $silent = 0;
+
+            public function __construct(StreamInterface $stream, string $how)
+            {
+                $this->stream = $stream;
+                $this->how = $how;
+            }
+
+            public function read(int $length): string
+            {
+                // The position, as the end of a stream is known only after a read.
+                if ($this->how === 'cut' || $this->stream->tell() < $this->stream->getSize()) {
+                    return $this->stream->read($length);
+                }
+
+                if ($this->how === 'fail') {
+                    throw new RuntimeException('Unable to read from stream');
+                }
+
+                if (++$this->silent > 500) {
+                    throw new \LogicException('Nobody stops to read from a silent stream.');
+                }
+
+                return '';
+            }
+
+            public function eof(): bool
+            {
+                return $this->how === 'cut' && $this->stream->eof();
+            }
+
+            public function getMetadata(?string $key = null): mixed
+            {
+                return $key === null ? ['timed_out' => $this->silent > 0] : ($key === 'timed_out' ? $this->silent > 0 : null);
+            }
+
+            public function isSeekable(): bool
+            {
+                return false;
+            }
+
+            public function getSize(): ?int
+            {
+                return null;
+            }
+        };
     }
 
     /** A body that hands out its bytes in parts of these sizes, and then one by one. */
@@ -482,7 +578,7 @@ final class FakeProvider
 
     public static function configure(): void
     {
-        foreach (self::ALL as $provider) {
+        foreach ([...self::ALL, ...self::OTHERS] as $provider) {
             config()->set("prism.providers.{$provider}.api_key", 'k');
         }
 
@@ -572,7 +668,7 @@ final class FakeProvider
 
             return $reply;
         };
-        Http::fake(fn (Request $request) => Http::response($answer($request->body()), 200, ['Content-Type' => $way === 'stream' ? 'text/event-stream' : 'application/json']));
+        Http::fake(fn (Request $request) => Http::response($answer($request->body()), 200, ['Content-Type' => $way === 'stream' ? 'text/event-stream' : 'application/json']))->preventStrayRequests();
 
         $pending = $way === 'structured'
             ? Prism::structured()->withSchema(new ObjectSchema('o', 'o', [new StringSchema('a', 'a')], ['a']))

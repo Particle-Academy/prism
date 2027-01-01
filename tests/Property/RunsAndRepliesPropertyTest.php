@@ -17,6 +17,7 @@ use Prism\Prism\ValueObjects\ToolApprovalResponse;
 use Prism\Prism\ValueObjects\ToolCall;
 use Prism\Prism\ValueObjects\ToolResult;
 use Tests\Property\FakeProvider;
+use Tests\Property\FakeTransport;
 
 /*
  * Properties of whole runs, for each provider and as text, stream and
@@ -33,7 +34,13 @@ use Tests\Property\FakeProvider;
  * 5. Anthropic: a document split over text blocks reads as in one block, and no
  *    other document is returned;
  * 6. Gemini: a result goes back with the id of its own call;
- * 7. a reply reads the same whole and as a stream.
+ * 7. a reply reads the same whole and as a stream;
+ * 8. an error without a reason is no good answer by itself, and changes nothing
+ *    beside one;
+ * 9. a stream that breaks off behind its calls and the reason of its end runs
+ *    each call once, and one that breaks off before that runs none;
+ * 10. OpenAI: an error event is told the same in both of its shapes;
+ * 11. a request goes only to the provider's own address.
  *
  * The checks know the replies they wrote and look only at the requests, the
  * tools that ran and what the app was given. tests/Property/FakeProvider.php
@@ -63,7 +70,7 @@ function runPropertyProviders(array $all): array
     $without = getenv('PRISM_PROPERTY_WITHOUT') ?: null;
 
     // A name nobody has would quietly run another set.
-    if (array_diff(array_filter([$only, $without]), FakeProvider::ALL) !== []) {
+    if (array_diff(array_filter([$only, $without]), [...FakeProvider::ALL, ...FakeProvider::OTHERS]) !== []) {
         throw new RuntimeException('PRISM_PROPERTY_ONLY or PRISM_PROPERTY_WITHOUT names no provider of these tests.');
     }
 
@@ -86,7 +93,7 @@ function runProperty(string $property, string $provider, callable $generate, cal
     $base = runPropertyInt('PRISM_PROPERTY_BASE_SEED', 158) + crc32("{$property} {$provider}");
     $number = max(1, runPropertyInt('PRISM_PROPERTY_EXAMPLES', $examples));
     // The Azure client waits at the end of a stream that is cut off.
-    $number = $provider === 'azure' && in_array($property, ['errors', 'refused'], true) ? max(1, intdiv($number, 10)) : $number;
+    $number = ($provider === 'azure' && in_array($property, ['errors', 'refused', 'hollow'], true)) || (str_starts_with($provider, 'azure') && $property === 'broken off') ? max(1, intdiv($number, 10)) : $number;
     $seeds = getenv('PRISM_PROPERTY_SEED') !== false
         ? [runPropertyInt('PRISM_PROPERTY_SEED', 0)]
         : array_map(fn (int $at): int => ($base + $at * 7919) & 0x7FFFFFFF, range(0, $number - 1));
@@ -853,7 +860,7 @@ function runPropertyBlocks(array $blocks): array
     Http::fake(['*' => Http::response([
         'id' => 'm', 'type' => 'message', 'role' => 'assistant', 'model' => 'm', 'stop_reason' => 'end_turn', 'usage' => ['input_tokens' => 1, 'output_tokens' => 1],
         'content' => array_map(fn (?string $text): array => $text === null ? ['type' => 'thinking', 'thinking' => '{"a":"thought"}', 'signature' => 's'] : ['type' => 'text', 'text' => $text], $blocks),
-    ])]);
+    ])])->preventStrayRequests();
 
     try {
         return ['document' => Prism::structured()->using('anthropic', 'm')->withPrompt('go')->withSchema(new ObjectSchema('o', 'o', [new StringSchema('a', 'a')], ['a']))->asStructured()->structured];
@@ -1127,3 +1134,455 @@ it('reads a reply the same whole and as a stream', function (string $provider): 
         return 'whole '.json_encode($runs['text'], JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR).' and as a stream '.json_encode($runs['stream'], JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR);
     });
 })->with('providers that answer');
+
+/** Values of an error field that say nothing. */
+function runPropertyHollow(string $provider): mixed
+{
+    return match ($provider) {
+        // Qwen names an error with two texts at the top of the body.
+        'qwen' => runPropertyPick([[], ['code' => '', 'message' => ''], ['code' => null, 'message' => ''], ['code' => '', 'message' => null]]),
+        default => runPropertyPick([[], (object) [], ['message' => ''], ['message' => null, 'code' => null], ['message' => ' ', 'type' => ''], ['message' => '', 'code' => null, 'details' => []], ' ']),
+    };
+}
+
+it('takes an error without a reason for no answer when nothing else came', function (string $provider): void {
+    runProperty('hollow', $provider, fn (): array => ['way' => runPropertyPick(runPropertyWays($provider)), 'error' => $provider !== 'qwen' && runPropertyChance(8) ? true : runPropertyHollow($provider), 'around' => runPropertyPick(['nothing', 'no field', 'an empty field']), 'done' => runPropertyChance(2)], function (array $case) use ($provider): ?string {
+        $body = $case['around'] === 'nothing'
+            ? FakeProvider::whole($provider, FakeProvider::reply('', ['error' => $case['error'], 'at' => 'alone']))
+            : FakeProvider::hollow($provider, $case['error'], $case['around'] === 'an empty field');
+
+        if ($case['way'] === 'stream' && $provider !== 'replicate') {
+            // These have an event of their own for it.
+            $events = in_array($provider, ['anthropic', 'openai', 'perplexity'], true);
+            $chat = ! $events && ! in_array($provider, ['gemini', 'vertex', 'ollama', 'qwen'], true);
+            $body = match (true) {
+                $events => ($case['around'] === 'nothing' || $provider === 'perplexity' ? '' : FakeProvider::frames($provider, FakeProvider::reply(''))[0]).FakeProvider::errorFrame($provider, $case['error']),
+                $provider === 'ollama' => $body."\n",
+                default => "data: {$body}\n\n",
+            }.($chat && $case['done'] ? "data: [DONE]\n\n" : '');
+        }
+
+        $run = FakeProvider::run($provider, $case['way'], fn (): string => $body, 1, withTools: false);
+
+        return $run['thrown'] !== null || $run['errors'] !== [] || $run['finish'] === 'Error' ? null : 'an error is all that came, and it is an answer; '.runPropertySeen($run);
+    });
+})->with('providers that answer');
+
+it('reads a reply the same with and without an error field that gives no reason', function (string $provider): void {
+    runProperty('beside', $provider, function () use ($provider): array {
+        $tools = FakeProvider::TOOLS[$provider] ?? [];
+        $way = runPropertyPick(runPropertyWays($provider));
+        $calls = in_array($way, $tools, true) && runPropertyChance(2) ? [runPropertyCall(1, ['look', 'find', 'pay'])] : [];
+
+        return ['way' => $way, 'last' => runPropertyReply($provider, $way, ['calls' => $calls, 'end' => $calls === [] ? 'stop' : 'calls', ...($calls !== [] && runPropertyChance(2) ? ['text' => ''] : [])]), 'error' => runPropertyHollow($provider), 'where' => runPropertyPick(['each', 'one', 'own']), 'at' => mt_rand(0, 99)];
+    }, function (array $case) use ($provider): ?string {
+        if ($case['way'] === 'structured' && $case['last']['calls'] === [] && ! is_array(json_decode((string) $case['last']['text'], true))) {
+            return null;
+        }
+
+        $stream = $case['way'] === 'stream' && $provider !== 'replicate';
+        $events = in_array($provider, ['anthropic', 'openai', 'perplexity'], true);
+
+        // An event that is an error is one; only a field can stand beside an answer.
+        if ($stream && $provider === 'anthropic') {
+            return null;
+        }
+
+        $with = [...$case['last'], 'error' => $case['error']];
+
+        if ($stream) {
+            $frames = FakeProvider::frames($provider, $case['last']);
+            $at = $case['at'] % count($frames);
+
+            if ($case['where'] === 'own' && ! $events) {
+                $own = FakeProvider::frames($provider, FakeProvider::reply('', ['error' => $case['error'], 'at' => 'alone']));
+                array_splice($frames, $at, 0, $own);
+            } else {
+                foreach ($frames as $number => $frame) {
+                    $frames[$number] = $case['where'] === 'one' && $number !== $at ? $frame : FakeProvider::withField($provider, $frame, $case['error']);
+                }
+            }
+
+            $with = implode('', $frames);
+        }
+
+        $runs = array_map(fn (array|string $reply): array => runPropertyWithoutMadeIds(array_diff_key(FakeProvider::run($provider, $case['way'], fn (int $at): array|string => $at === 0 ? $reply : FakeProvider::reply('{"a":"done"}'), 3), ['messages' => 1, 'failure' => 1])), [$case['last'], $with]);
+
+        return match (true) {
+            $runs[0]['thrown'] !== null || $runs[0]['errors'] !== [] => 'a good run ends with an error; '.runPropertySeen($runs[0]),
+            $runs[0] !== $runs[1] => 'without the field '.runPropertySeen($runs[0]).' and with it '.runPropertySeen($runs[1]),
+            default => null,
+        };
+    });
+})->with('providers that answer');
+
+it('runs the calls of a stream that breaks off once when they were complete, and else none', function (string $provider): void {
+    runProperty('broken off', $provider, fn (): array => [
+        'last' => runPropertyReply($provider, 'stream', ['calls' => array_map(fn (int $at): array => runPropertyCall($at, ['look', 'find']), range(1, mt_rand(1, 3))), 'end' => 'calls', ...(runPropertyChance(2) ? ['text' => ''] : [])]),
+        'complete' => runPropertyChance(2),
+        'at' => mt_rand(0, 99),
+        // It ends, a read fails, it is silent, it ends inside a line, or a line is no JSON and more follows or not.
+        'how' => runPropertyPick(['cut', 'fail', 'silent', 'part', 'unreadable', 'unreadable, and more']),
+        'inside' => mt_rand(1, 99),
+    ], function (array $case) use ($provider): ?string {
+        if ($case['last']['calls'] === []) {
+            return null;
+        }
+
+        $frames = FakeProvider::frames($provider, $case['last']);
+        $end = array_key_first(array_filter($frames, fn (string $frame): bool => FakeProvider::endsReply($provider, $frame)));
+        // So many frames arrive whole.
+        $whole = $case['complete'] ? $end + 1 + $case['at'] % (count($frames) - $end) : $case['at'] % ($end + 1);
+        $next = $frames[$whole] ?? $frames[0];
+        // A part of a frame that breaks off inside its JSON.
+        $start = (int) strpos($next, '{') + 1;
+        $part = str_contains($next, '{') ? substr($next, 0, $start + (int) floor((strlen(rtrim($next)) - $start - 1) * $case['inside'] / 100)) : '';
+        $body = implode('', array_slice($frames, 0, $whole)).match ($case['how']) {
+            'part' => $part,
+            'unreadable', 'unreadable, and more' => $part === '' ? "data: {\n\n" : "{$part}\n\n",
+            default => '',
+        }.($case['how'] === 'unreadable, and more' ? implode('', array_slice($frames, $whole)) : '');
+        $how = in_array($case['how'], ['fail', 'silent'], true) ? $case['how'] : 'cut';
+
+        $run = FakeProvider::run($provider, 'stream', function (int $at, array $sent) use ($provider, $body, $how): mixed {
+            return match (true) {
+                $at === 0 => FakeProvider::breakingOff($body, $how),
+                // Azure asks once more, and not for a stream, when a stream brought nothing.
+                ($sent['stream'] ?? null) !== true && str_starts_with($provider, 'azure') => FakeProvider::whole($provider, FakeProvider::reply('done.')),
+                default => FakeProvider::reply('done.'),
+            };
+        }, 2);
+
+        if (! $case['complete'] && str_starts_with($provider, 'azure') && count($run['bodies']) === 2 && $run['ran'] === [] && $run['text'] === 'done.') {
+            return null;
+        }
+
+        $told = $run['thrown'] !== null || $run['errors'] !== [] || $run['finish'] === 'Error';
+
+        // These run no call of such a stream, and say that it broke off.
+        if ($case['complete'] && in_array($provider, ['anthropic', 'deepseek', 'gemini', 'groq', 'mistral', 'openai', 'openrouter', 'xai', 'z'], true) && $told && $run['ran'] === [] && count($run['bodies']) === 1) {
+            return null;
+        }
+
+        $sent = $case['complete'] ? array_map(fn (array $call): array => [$call['name'], $call['args']], $case['last']['calls']) : [];
+
+        return match (true) {
+            runPropertySorted($run['ran']) !== runPropertySorted($sent) => ($case['complete'] ? 'the calls were complete, and not each ran once; ' : 'the calls were not complete, and this ran; ').runPropertySeen($run),
+            count($run['bodies']) !== ($case['complete'] ? 2 : 1) => 'this many requests were sent: '.runPropertySeen($run),
+            ! $case['complete'] && ! $told => 'nobody is told that the stream broke off; '.runPropertySeen($run),
+            default => null,
+        };
+    });
+})->with('providers that run tools');
+
+it('tells an error event of OpenAI the same in both of its shapes', function (): void {
+    runProperty('shapes', 'openai', function (): array {
+        $calls = runPropertyChance(2) ? [runPropertyCall(1, ['look', 'find'])] : [];
+
+        return [
+            'last' => runPropertyReply('openai', 'stream', ['calls' => $calls, 'end' => $calls === [] ? 'stop' : 'calls']),
+            'at' => mt_rand(0, 99),
+            'code' => runPropertyPick(['rate_limit_exceeded', 'server_error', 'invalid_prompt', 'ERR', null]),
+            'message' => runPropertyPick([null, '', 'E'.runPropertyLetters(8), 'E'.runPropertyLetters(8)]),
+            'param' => runPropertyPick([null, 'input']),
+        ];
+    }, function (array $case): ?string {
+        $frames = FakeProvider::frames('openai', $case['last']);
+        $at = $case['at'] % (count($frames) + 1);
+        $error = ['code' => $case['code'], 'message' => $case['message'], 'param' => $case['param']];
+        $runs = [];
+
+        foreach (['flat' => $error, 'nested' => ['error' => $error]] as $shape => $fields) {
+            $event = "event: error\ndata: ".FakeProvider::json(['type' => 'error', ...$fields, 'sequence_number' => $at])."\n\n";
+            $body = implode('', [...array_slice($frames, 0, $at), $event, ...array_slice($frames, $at)]);
+            $run = $runs[$shape] = array_diff_key(FakeProvider::run('openai', 'stream', fn (int $number): array|string => $number === 0 ? $body : FakeProvider::reply('done.'), 2), ['messages' => 1, 'failure' => 1]);
+            $told = implode(' ', [$run['thrown'], ...$run['errors']]);
+            $wrong = match (true) {
+                trim($told) === '' => 'is not told',
+                str_contains($told, 'PrismRateLimitedException') !== ($case['code'] === 'rate_limit_exceeded') => 'is a rate limit and not told as one, or the other way round',
+                $case['code'] === 'rate_limit_exceeded' => null,
+                ! str_contains($told, (string) $case['code']) || ! str_contains($told, (string) $case['message']) => 'is told without what it says',
+                // All that arrived before it is no whole reply.
+                $at < count($frames) && $run['ran'] !== [] => 'is told, and a call ran',
+                default => null,
+            };
+
+            if ($wrong !== null) {
+                return "the {$shape} error {$wrong}; ".runPropertySeen($run);
+            }
+        }
+
+        return $runs['flat'] === $runs['nested'] ? null : 'flat '.runPropertySeen($runs['flat']).' and nested '.runPropertySeen($runs['nested']);
+    }, 30);
+})->with(runPropertyProviders(['openai']));
+
+/**
+ * The requests that hold a name or an id, by provider: how its address starts
+ * and ends, its query, whether the name is one segment, and the address of a
+ * request that goes before it. Without an end the name belongs into the body,
+ * and only the start is asked for. The addresses are those of the API
+ * reference of each provider.
+ */
+function runPropertyAddresses(string $provider): array
+{
+    $chat = match ($provider) {
+        'anthropic' => 'https://api.anthropic.com/v1/messages',
+        'azure v1' => 'https://example.openai.azure.com/openai/v1/chat/completions',
+        'deepseek' => 'https://api.deepseek.com/v1/chat/completions',
+        'groq' => 'https://api.groq.com/openai/v1/chat/completions',
+        'mistral' => 'https://api.mistral.ai/v1/chat/completions',
+        'ollama' => 'http://localhost:11434/api/chat',
+        'openai' => 'https://api.openai.com/v1/responses',
+        'openai chat' => 'https://api.openai.com/v1/chat/completions',
+        'openrouter' => 'https://openrouter.ai/api/v1/chat/completions',
+        'perplexity' => 'https://api.perplexity.ai/v1/',
+        'qwen' => 'https://dashscope-intl.aliyuncs.com/api/v1/services/aigc/',
+        'replicate' => 'https://api.replicate.com/v1/predictions',
+        'requesty' => 'https://router.requesty.ai/v1/chat/completions',
+        'xai' => 'https://api.x.ai/v1/',
+        'z' => 'https://z.example.test/chat/completions',
+        default => '',
+    };
+    $ways = fn (string $start): array => ['text' => [$start], 'stream' => [$start], 'structured' => [$start]];
+    $gemini = 'https://generativelanguage.googleapis.com/v1beta/models/';
+    $vertex = 'https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1/publishers/google/models/';
+    $project = ['https://us-central1-aiplatform.googleapis.com/v1/projects/', '/locations/us-central1/publishers/google/models/m'];
+    $azure = 'https://example.openai.azure.com/openai/deployments/';
+    $version = '?api-version=2024-10-21';
+
+    return match ($provider) {
+        'gemini' => [
+            'text' => [$gemini, ':generateContent', '', false], 'structured' => [$gemini, ':generateContent', '', false], 'stream' => [$gemini, ':streamGenerateContent', '?alt=sse', false],
+            'embeddings' => [$gemini, ':embedContent', '', false], 'two embeddings' => [$gemini, ':batchEmbedContents', '', false],
+            'image' => [$gemini, '/:(predict|generateContent)$/', '', false], 'speech' => [$gemini, ':generateContent', '', false],
+            'text with a cached start' => [$gemini, ':generateContent', '', false, 'https://generativelanguage.googleapis.com/v1beta/cachedContents'],
+        ],
+        'vertex' => [
+            'text' => [$vertex, ':generateContent', '', false], 'structured' => [$vertex, ':generateContent', '', false], 'stream' => [$vertex, ':streamGenerateContent', '?alt=sse', false], 'embeddings' => [$vertex, ':predict', '', false],
+            'text with a cached start' => [$vertex, ':generateContent', '', false, 'https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1/cachedContents'],
+            'text of a project' => [$project[0], "{$project[1]}:generateContent", '', true], 'structured of a project' => [$project[0], "{$project[1]}:generateContent", '', true], 'stream of a project' => [$project[0], "{$project[1]}:streamGenerateContent", '?alt=sse', true], 'embeddings of a project' => [$project[0], "{$project[1]}:predict", '', true],
+        ],
+        // Some models have the v1 address, where the name stands in the body.
+        'azure' => array_merge(...array_map(fn (string $by): array => array_map(fn (string $end): array => [$azure, $end, $version, false, "https://example.openai.azure.com/openai/v1{$end}"], [
+            "text by {$by}" => '/chat/completions', "structured by {$by}" => '/chat/completions', "stream by {$by}" => '/chat/completions', "embeddings by {$by}" => '/embeddings', "image by {$by}" => '/images/generations',
+        ]), ['model', 'deployment'])),
+        'azure v1' => [...$ways($chat), 'embeddings' => ['https://example.openai.azure.com/openai/v1/embeddings'], 'image' => ['https://example.openai.azure.com/openai/v1/images/generations']],
+        'elevenlabs' => ['speech by voice' => ['https://api.elevenlabs.io/v1/text-to-speech/', '', '', true]],
+        'voyageai' => ['embeddings' => ['https://api.voyageai.com/v1/embeddings']],
+        'anthropic' => [
+            ...$ways($chat),
+            'batch' => ["{$chat}/batches/", '', '', true], 'cancel batch' => ["{$chat}/batches/", '/cancel', '', true], 'batch results' => ["{$chat}/batches/", '/results', '', true],
+            'file' => ['https://api.anthropic.com/v1/files/', '', '', true], 'delete file' => ['https://api.anthropic.com/v1/files/', '', '', true], 'download file' => ['https://api.anthropic.com/v1/files/', '/content', '', true],
+        ],
+        'openai' => [
+            ...$ways($chat),
+            'batch' => ['https://api.openai.com/v1/batches/', '', '', true], 'cancel batch' => ['https://api.openai.com/v1/batches/', '/cancel', '', true],
+            // The file the batch names.
+            'batch results' => ['https://api.openai.com/v1/files/', '/content', '', true, 'https://api.openai.com/v1/batches/b'],
+            'file' => ['https://api.openai.com/v1/files/', '', '', true], 'delete file' => ['https://api.openai.com/v1/files/', '', '', true], 'download file' => ['https://api.openai.com/v1/files/', '/content', '', true],
+            'embeddings' => ['https://api.openai.com/v1/embeddings'], 'image' => ['https://api.openai.com/v1/images/generations'], 'speech' => ['https://api.openai.com/v1/audio/speech'], 'speech by voice' => ['https://api.openai.com/v1/audio/speech'],
+        ],
+        // The id is that of the prediction the provider made.
+        'replicate' => [...$ways($chat), 'text by prediction' => ["{$chat}/", '', '', true, $chat], 'stream by prediction' => ["{$chat}/", '', '', true, $chat], 'image by prediction' => ["{$chat}/", '', '', true, $chat]],
+        'mistral' => [...$ways($chat), 'embeddings' => ['https://api.mistral.ai/v1/embeddings']],
+        'ollama' => [...$ways($chat), 'embeddings' => ['http://localhost:11434/api/embed']],
+        'groq' => [...$ways($chat), 'speech' => ['https://api.groq.com/openai/v1/audio/speech'], 'speech by voice' => ['https://api.groq.com/openai/v1/audio/speech']],
+        'openrouter' => [...$ways($chat), 'embeddings' => ['https://openrouter.ai/api/v1/embeddings']],
+        'requesty' => [...$ways($chat), 'embeddings' => ['https://router.requesty.ai/v1/embeddings']],
+        'qwen' => [...$ways($chat), 'embeddings' => ['https://dashscope-intl.aliyuncs.com/api/v1/services/embeddings/'], 'image' => [$chat]],
+        'xai' => [...$ways($chat), 'image' => ['https://api.x.ai/v1/images/generations']],
+        default => $ways($chat),
+    };
+}
+
+/** What the app asks for, with this name in its place. Returns the addresses the requests went to. */
+function runPropertySentTo(string $provider, string $what, string $name): array
+{
+    FakeProvider::configure();
+    config()->set('prism.providers.openai.api_format', $provider === 'openai chat' ? 'chat_completions' : 'responses');
+    config()->set('prism.providers.replicate.use_sync_mode', false);
+    config()->set('prism.providers.azure.url', $provider === 'azure v1' ? 'https://example.openai.azure.com/openai/v1' : 'https://example.openai.azure.com');
+    config()->set('prism.providers.azure.api_version', $provider === 'azure v1' ? 'v1' : '2024-10-21');
+    config()->set('prism.providers.azure.deployment_name', str_ends_with($what, ' by deployment') ? $name : null);
+
+    if (str_ends_with($what, ' of a project')) {
+        config()->set('prism.providers.vertex.project_id', $name);
+    }
+
+    $using = ['openai chat' => 'openai', 'azure v1' => 'azure'][$provider] ?? $provider;
+    $way = preg_replace('/ (by|of|with) .*$/s', '', $what);
+    $model = preg_match('/ (by (deployment|voice|prediction)|of a project)$/', $what) === 1 ? 'm' : $name;
+    $sent = [];
+    $answer = function (string $address) use (&$sent, $provider, $what, $name): string {
+        $sent[] = $address;
+
+        if (count($sent) > 20) {
+            throw new RuntimeException('This does not end.');
+        }
+
+        return match (true) {
+            $provider === 'replicate' => FakeProvider::json(['id' => str_ends_with($what, ' by prediction') ? $name : 'p', 'status' => count($sent) === 1 ? 'starting' : 'succeeded', 'output' => ['{"a":"done"}']]),
+            $what === 'batch results' && count($sent) === 1 => FakeProvider::json(['id' => 'b', 'object' => 'batch', 'status' => 'completed', 'output_file_id' => $name, 'request_counts' => ['total' => 1, 'completed' => 1, 'failed' => 0]]),
+            str_ends_with($address, '/cachedContents') => '{"name":"cachedContents/c"}',
+            in_array($provider, FakeProvider::ALL, true) => FakeProvider::whole($provider, FakeProvider::reply('{"a":"done"}')),
+            default => '',
+        };
+    };
+
+    Http::swap(new Factory);
+    Http::fake(fn (Request $request) => Http::response($answer($request->url())))->preventStrayRequests();
+
+    $go = function () use ($using, $way, $model, $name, $what): void {
+        $text = fn (object $pending): object => str_ends_with($what, 'cached start')
+            ? $pending->using($using, $model)->withSystemPrompt(str_repeat('a long start ', 2000))->withPrompt('go')->withProviderOptions(['cachePrefix' => true])
+            : $pending->using($using, $model)->withPrompt('go');
+        $batch = fn (): object => Prism::batch()->using($using);
+        $files = fn (): object => Prism::files()->using($using);
+
+        match ($way) {
+            'text' => $text(Prism::text())->asText(),
+            'stream' => iterator_to_array($text(Prism::text())->asStream(), false),
+            'structured' => $text(Prism::structured())->withSchema(new ObjectSchema('o', 'o', [new StringSchema('a', 'a')], ['a']))->asStructured(),
+            'embeddings' => Prism::embeddings()->using($using, $model)->fromInput('a')->asEmbeddings(),
+            'two embeddings' => Prism::embeddings()->using($using, $model)->fromInput('a')->fromInput('b')->asEmbeddings(),
+            'image' => Prism::image()->using($using, $model)->withPrompt('go')->generate(),
+            'speech' => Prism::audio()->using($using, $model)->withInput('go')->withVoice(str_ends_with($what, ' by voice') ? $name : 'v')->asAudio(),
+            'batch' => $batch()->retrieve($name),
+            'cancel batch' => $batch()->cancel($name),
+            'batch results' => $batch()->getResults($using === 'openai' ? 'b' : $name),
+            'file' => $files()->getMetadata($name),
+            'delete file' => $files()->delete($name),
+            'download file' => $files()->download($name),
+        };
+    };
+
+    try {
+        // Azure has streams that do not go through the HTTP client.
+        $using === 'azure' ? FakeTransport::during(fn (string $address): string => $answer($address), $go) : $go();
+    } catch (Throwable $failure) {
+        // Only the addresses are of interest, and these replies fit few requests. A mistake of this test is none of them.
+        if ($sent === [] && $failure instanceof Error) {
+            throw $failure;
+        }
+    }
+
+    return $sent;
+}
+
+/** A path as a server may read it: with each character decoded, and without its dots. */
+function runPropertyPath(string $path): string
+{
+    for ($times = 0; $times < 4; $times++) {
+        $path = rawurldecode($path);
+    }
+
+    $kept = [];
+
+    foreach (explode('/', str_replace('\\', '/', (string) preg_replace('/[\x00-\x20\x7F]/', '', $path))) as $segment) {
+        if ($segment === '..') {
+            array_pop($kept);
+        } elseif ($segment !== '.') {
+            $kept[] = $segment;
+        }
+    }
+
+    return implode('/', $kept);
+}
+
+/** What is wrong with this address for a request whose address starts and ends so, or null. */
+function runPropertyElsewhere(string $address, array $own): ?string
+{
+    [$start, $end, $query, $single] = [$own[0], $own[1] ?? null, $own[2] ?? '', $own[3] ?? false];
+
+    if (preg_match('~\A(https?://[^/?#\\\\]*)([^?#]*)([?][^#]*)?\z~', $address, $parts) !== 1 || preg_match('/[\x00-\x20\x7F]/', $address) === 1) {
+        return 'goes to no plain address';
+    }
+
+    preg_match('~\A(https?://[^/]*)(.*)\z~', $start, $begin);
+
+    if ($parts[1] !== $begin[1]) {
+        return 'goes to another host';
+    }
+
+    foreach ([rawurldecode($parts[2]), runPropertyPath($parts[2])] as $path) {
+        if (! str_starts_with($path, $begin[2])) {
+            return 'goes beside the own path';
+        }
+
+        if ($end === null) {
+            continue;
+        }
+
+        $rest = substr($path, strlen($begin[2]));
+        $name = str_starts_with($end, '/:') ? (string) preg_replace($end, '', $rest, count: $ends) : substr($rest, 0, strlen($rest) - strlen($end));
+        $ends ??= str_ends_with($rest, $end);
+
+        if (! $ends || $name === '' || ($single && str_contains($name, '/'))) {
+            return 'asks for something else';
+        }
+
+        unset($ends);
+    }
+
+    return ($parts[3] ?? '') === $query ? null : 'has another query';
+}
+
+/** Names as the providers give them, and made from the same characters. */
+function runPropertyRealName(bool $single): string
+{
+    $letters = ['a', 'b', 'x', 'M', 'Q', '0', '3', '7', '-', '_', '.', ':', '@'];
+
+    return match (mt_rand(0, 2)) {
+        0 => 'n'.implode('', array_map(fn (): string => runPropertyPick($letters), range(1, mt_rand(1, 40)))),
+        1 => runPropertyPick(['msgbatch_01HkcTjaV5uDC8jWR4ZsDV8d', 'batch_abc123', 'file-Xy9kLm2', 'file_011CNha8iCJcU1wXNR6q4V8w', '21m00Tcm4TlvDq8ikWAM', 'gm3qorzdhgbfurvjtvhg6dckhu', 'my-project-123', 'example.com:my-project', '123456789012', 'gemini-3-pro', 'gemini-3-pro-preview-11-2025', 'imagen-3.0-generate-002', 'text-embedding-004', 'text-embedding-005@default', 'gpt-5.1', 'Prod_Chat.v2', 'ft:gpt-5:my-org::8x', 'llama3.2:latest', 'v1..2']),
+        default => $single ? 'x'.mt_rand() : runPropertyPick(['models/gemini-3-pro', 'tunedModels/my-model-ab12', 'publishers/google/models/gemini-3-pro', 'meta-llama/llama-3.3', 'owner/name:0f1e2d3c']),
+    };
+}
+
+it('sends a request only to the address of its provider', function (string $provider): void {
+    runProperty('address', $provider, function () use ($provider): array {
+        $what = runPropertyPick(array_keys(runPropertyAddresses($provider)));
+        $real = runPropertyChance(3);
+
+        return ['what' => $what, 'real' => $real, 'name' => $real ? [...($provider === 'perplexity' ? ['a/'] : []), runPropertyRealName(runPropertyAddresses($provider)[$what][3] ?? false)] : [...(runPropertyChance(5) ? [runPropertyPick(['https://', 'http://', '//']), 'other.example/'] : []), ...array_map(fn (): string => runPropertyPick([
+            '..', '..', '../', '../', '../../', '/', '/', '\\', '.', '%2e%2e', '%2E.', '%2f', '%2F', '%5c', '%252e%252e%252f', '?', '?a=b', '#', '#a', '@', ':', ':443', '//', 'https://', 'HTTP://', 'https:', 'other.example', '@other.example', '.other.example/',
+            "\n", "\r\n", "\t", ' ', "\0", "\x7F", "\u{A0}", "\u{200B}", "\u{202E}", "\u{2025}", "\u{FF0E}\u{FF0E}", "\u{FF0F}", "\u{2215}", '{', '}', '{x}', '{+x}', ';', '&', '=', '+', '*', '%', 'm', 'm', 'models', 'gemini-3-pro', 'file_1', 'content', 'cancel', ':generateContent',
+        ]), range(1, mt_rand(1, 6)))]];
+    }, function (array $case) use ($provider): ?string {
+        $name = implode('', $case['name']);
+        $own = runPropertyAddresses($provider)[$case['what']];
+
+        if ($case['real'] && $name === '') {
+            return null;
+        }
+
+        $sent = runPropertySentTo($provider, $case['what'], $name);
+
+        // A name that is nothing but slashes is none, and only the start of the address is left to look at.
+        if (! ($own[3] ?? true) && trim($name, '/') === '') {
+            $own[1] = null;
+        }
+
+        $mine = array_values(array_filter($sent, fn (string $address): bool => $address !== ($own[4] ?? null)));
+
+        foreach ($mine as $address) {
+            if (($wrong = runPropertyElsewhere($address, $own)) !== null) {
+                return "a request {$wrong}: ".FakeProvider::json(mb_scrub($address));
+            }
+        }
+
+        if (! $case['real']) {
+            return null;
+        }
+
+        if ($provider === 'azure' && $sent !== [] && $mine === []) {
+            return null;
+        }
+
+        if ($mine === []) {
+            return "a good name was refused: {$name}";
+        }
+
+        return isset($own[1]) && ! str_starts_with(rawurldecode($mine[0]), $own[0].$name) ? 'the name is not in the address: '.$mine[0] : null;
+    });
+})->with(runPropertyProviders([...FakeProvider::ALL, ...FakeProvider::OTHERS]));
