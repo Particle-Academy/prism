@@ -119,6 +119,17 @@ When multiple tool results are returned, Prism automatically applies caching to 
 
 Please ensure you read Anthropic's [prompt caching documentation](https://docs.anthropic.com/en/docs/build-with-claude/prompt-caching), which covers some important information on e.g. minimum cacheable tokens and message order consistency.
 
+### Cost of cache writes
+
+Anthropic charges more for a cache write that lasts an hour than for one that lasts five minutes. `$response->usage` has both numbers, which together are `cacheWriteInputTokens`:
+
+```php
+$response->usage->cacheWrite5mInputTokens;
+$response->usage->cacheWrite1hInputTokens;
+```
+
+They are `null` when Anthropic did not report them. For a request with several steps they are also `null` when one of the steps wrote to the cache without reporting them, because the sum would be too low. See Anthropic's [prices](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#pricing) for both.
+
 ## Thinking
 
 Claude can reason before it answers. On current models that reasoning is **adaptive**: Claude decides when and how deeply to think, and you steer it with `effort`. Claude Opus 5.5, Sonnet 5.5, Haiku 5.5 and Fable 5.1 think by default, even when you send no thinking option at all. Older models (Opus 4.5, Sonnet 4.5, Sonnet 3.7 and earlier) use manual thinking with a fixed token budget.

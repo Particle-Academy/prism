@@ -17,6 +17,10 @@ readonly class Usage implements Arrayable
         public ?int $cacheWriteInputTokens = null,
         public ?int $cacheReadInputTokens = null,
         public ?int $thoughtTokens = null,
+        /** The part of cacheWriteInputTokens that was cached for 5 minutes. */
+        public ?int $cacheWrite5mInputTokens = null,
+        /** The part of cacheWriteInputTokens that was cached for 1 hour. */
+        public ?int $cacheWrite1hInputTokens = null,
     ) {}
 
     /**
@@ -31,6 +35,8 @@ readonly class Usage implements Arrayable
             'cache_write_input_tokens' => $this->cacheWriteInputTokens,
             'cache_read_input_tokens' => $this->cacheReadInputTokens,
             'thought_tokens' => $this->thoughtTokens,
+            'cache_write_5m_input_tokens' => $this->cacheWrite5mInputTokens,
+            'cache_write_1h_input_tokens' => $this->cacheWrite1hInputTokens,
         ];
     }
 }

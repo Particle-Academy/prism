@@ -253,8 +253,8 @@ it('can stream text with empty parameters tool calls when using gpt-5', function
     expect($streamEndEvents)->toHaveCount(1);
 
     expect(collect($events)->whereInstanceOf(StepFinishEvent::class)->map(fn (StepFinishEvent $event): array => $event->usage->toArray())->values()->all())->toBe([
-        ['prompt_tokens' => 50, 'completion_tokens' => 143, 'cache_write_input_tokens' => null, 'cache_read_input_tokens' => 0, 'thought_tokens' => 128],
-        ['prompt_tokens' => 75, 'completion_tokens' => 15, 'cache_write_input_tokens' => null, 'cache_read_input_tokens' => 0, 'thought_tokens' => 0],
+        ['prompt_tokens' => 50, 'completion_tokens' => 143, 'cache_write_input_tokens' => null, 'cache_read_input_tokens' => 0, 'thought_tokens' => 128, 'cache_write_5m_input_tokens' => null, 'cache_write_1h_input_tokens' => null],
+        ['prompt_tokens' => 75, 'completion_tokens' => 15, 'cache_write_input_tokens' => null, 'cache_read_input_tokens' => 0, 'thought_tokens' => 0, 'cache_write_5m_input_tokens' => null, 'cache_write_1h_input_tokens' => null],
     ]);
     expect(array_values($streamEndEvents)[0]->usage->toArray())->toBe([
         'prompt_tokens' => 125,
@@ -262,6 +262,8 @@ it('can stream text with empty parameters tool calls when using gpt-5', function
         'cache_write_input_tokens' => null,
         'cache_read_input_tokens' => 0,
         'thought_tokens' => 128,
+        'cache_write_5m_input_tokens' => null,
+        'cache_write_1h_input_tokens' => null,
     ]);
 });
 
@@ -731,8 +733,8 @@ describe('usage snapshots', function (): void {
             ->and($events->whereInstanceOf(TextCompleteEvent::class))->toHaveCount(1)
             ->and($stepFinishes->map->finishReason->all())->toBe([FinishReason::ToolCalls, FinishReason::Stop])
             ->and($stepFinishes->map(fn (StepFinishEvent $event): array => $event->usage->toArray())->all())->toBe([
-                ['prompt_tokens' => 100, 'completion_tokens' => 80, 'cache_write_input_tokens' => 100, 'cache_read_input_tokens' => 1000, 'thought_tokens' => 60],
-                ['prompt_tokens' => 100, 'completion_tokens' => 20, 'cache_write_input_tokens' => null, 'cache_read_input_tokens' => 1200, 'thought_tokens' => 0],
+                ['prompt_tokens' => 100, 'completion_tokens' => 80, 'cache_write_input_tokens' => 100, 'cache_read_input_tokens' => 1000, 'thought_tokens' => 60, 'cache_write_5m_input_tokens' => null, 'cache_write_1h_input_tokens' => null],
+                ['prompt_tokens' => 100, 'completion_tokens' => 20, 'cache_write_input_tokens' => null, 'cache_read_input_tokens' => 1200, 'thought_tokens' => 0, 'cache_write_5m_input_tokens' => null, 'cache_write_1h_input_tokens' => null],
             ])
             ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->usage->toArray())->toBe([
                 'prompt_tokens' => 200,
@@ -740,6 +742,8 @@ describe('usage snapshots', function (): void {
                 'cache_write_input_tokens' => 100,
                 'cache_read_input_tokens' => 2200,
                 'thought_tokens' => 60,
+                'cache_write_5m_input_tokens' => null,
+                'cache_write_1h_input_tokens' => null,
             ]);
 
         Http::assertSentCount(2);
@@ -766,7 +770,7 @@ describe('usage snapshots', function (): void {
             ->withPrompt('What is the weather in Detroit?')
             ->asStream(), false));
 
-        $expected = ['prompt_tokens' => 44, 'completion_tokens' => 40, 'cache_write_input_tokens' => null, 'cache_read_input_tokens' => 256, 'thought_tokens' => 30];
+        $expected = ['prompt_tokens' => 44, 'completion_tokens' => 40, 'cache_write_input_tokens' => null, 'cache_read_input_tokens' => 256, 'thought_tokens' => 30, 'cache_write_5m_input_tokens' => null, 'cache_write_1h_input_tokens' => null];
 
         expect($events->whereInstanceOf(StepFinishEvent::class)->sole()->usage->toArray())->toBe($expected)
             ->and($events->whereInstanceOf(StreamEndEvent::class)->sole()->usage->toArray())->toBe($expected);
@@ -792,6 +796,8 @@ describe('usage snapshots', function (): void {
             'cache_write_input_tokens' => null,
             'cache_read_input_tokens' => null,
             'thought_tokens' => null,
+            'cache_write_5m_input_tokens' => null,
+            'cache_write_1h_input_tokens' => null,
         ]);
     });
 

@@ -414,6 +414,8 @@ describe('Usage', function (): void {
             'cache_write_input_tokens' => null,
             'cache_read_input_tokens' => 12752,
             'thought_tokens' => 87,
+            'cache_write_5m_input_tokens' => null,
+            'cache_write_1h_input_tokens' => null,
         ]);
     });
 
@@ -438,6 +440,8 @@ describe('Usage', function (): void {
             'cache_write_input_tokens' => null,
             'cache_read_input_tokens' => 0,
             'thought_tokens' => 0,
+            'cache_write_5m_input_tokens' => null,
+            'cache_write_1h_input_tokens' => null,
         ]);
     });
 });

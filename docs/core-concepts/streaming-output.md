@@ -369,7 +369,9 @@ Based on actual streaming output:
         "completion_tokens": 96,
         "cache_write_input_tokens": 0,
         "cache_read_input_tokens": 0,
-        "thought_tokens": 41
+        "thought_tokens": 41,
+        "cache_write_5m_input_tokens": 0,
+        "cache_write_1h_input_tokens": 0
     }
 }
 
@@ -383,7 +385,9 @@ Based on actual streaming output:
         "completion_tokens": 192,
         "cache_write_input_tokens": 0,
         "cache_read_input_tokens": 0,
-        "thought_tokens": 0
+        "thought_tokens": 0,
+        "cache_write_5m_input_tokens": 0,
+        "cache_write_1h_input_tokens": 0
     }
 }
 ```

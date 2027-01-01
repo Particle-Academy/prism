@@ -412,6 +412,8 @@ it('addUsage sums each field and keeps optional fields null only when no step re
         'cache_write_input_tokens' => null,
         'cache_read_input_tokens' => 64,
         'thought_tokens' => 4,
+        'cache_write_5m_input_tokens' => null,
+        'cache_write_1h_input_tokens' => null,
     ]);
 });
 
