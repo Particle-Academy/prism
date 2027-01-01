@@ -38,7 +38,8 @@ use Tests\Property\FakeTransport;
  * 8. an error without a reason is no good answer by itself, and changes nothing
  *    beside one;
  * 9. a stream that breaks off behind its calls and the reason of its end runs
- *    each call once, and one that breaks off before that runs none;
+ *    each call once, and one that breaks off before that runs none, as does one
+ *    that the app stops;
  * 10. OpenAI: an error event is told the same in both of its shapes;
  * 11. a request goes only to the provider's own address.
  *
@@ -1278,6 +1279,44 @@ it('runs the calls of a stream that breaks off once when they were complete, and
             runPropertySorted($run['ran']) !== runPropertySorted($sent) => ($case['complete'] ? 'the calls were complete, and not each ran once; ' : 'the calls were not complete, and this ran; ').runPropertySeen($run),
             count($run['bodies']) !== ($case['complete'] ? 2 : 1) => 'this many requests were sent: '.runPropertySeen($run),
             ! $case['complete'] && ! $told => 'nobody is told that the stream broke off; '.runPropertySeen($run),
+            default => null,
+        };
+    });
+})->with('providers that run tools');
+
+it('runs no call when the app stops a stream, and lets its exception out', function (string $provider): void {
+    runProperty('stopped', $provider, fn (): array => [
+        'last' => runPropertyReply($provider, 'stream', ['calls' => array_map(fn (int $at): array => runPropertyCall($at, ['look', 'find']), range(1, mt_rand(1, 3))), 'end' => 'calls', ...(runPropertyChance(2) ? ['text' => ''] : [])]),
+        'complete' => ! runPropertyChance(4),
+        'at' => mt_rand(0, 99),
+        'class' => runPropertyPick([RuntimeException::class, ErrorException::class, JsonException::class]),
+        'says' => runPropertyPick(['stop', '', 'Syntax error', 'stop: Unable to read from stream', 'The user left']),
+    ], function (array $case) use ($provider): ?string {
+        if ($case['last']['calls'] === []) {
+            return null;
+        }
+
+        $frames = FakeProvider::frames($provider, $case['last']);
+        $end = array_key_first(array_filter($frames, fn (string $frame): bool => FakeProvider::endsReply($provider, $frame)));
+        $whole = $case['complete'] ? $end + 1 + $case['at'] % (count($frames) - $end) : $case['at'] % ($end + 1);
+        $stopped = false;
+        // What a callback of the app throws while the body is read, such as one that is told of the progress.
+        $stop = function () use (&$stopped, $case): never {
+            $stopped = true;
+
+            throw new $case['class']($case['says']);
+        };
+        $run = FakeProvider::run($provider, 'stream', fn (int $at): mixed => $at === 0 ? FakeProvider::breakingOff(implode('', array_slice($frames, 0, $whole)), 'stop', $stop) : FakeProvider::reply('done.'), 2);
+
+        // Nobody read on behind the end, so the app was not asked and the run is a good one.
+        if (! $stopped) {
+            return runPropertySorted($run['ran']) === runPropertySorted(array_map(fn (array $call): array => [$call['name'], $call['args']], $case['last']['calls'])) ? null : 'nobody stopped it, and not each call ran once; '.runPropertySeen($run);
+        }
+
+        return match (true) {
+            $run['ran'] !== [] => 'the app stopped it, and this ran; '.runPropertySeen($run),
+            count($run['bodies']) !== 1 => 'the app stopped it, and another request was sent; '.runPropertySeen($run),
+            $run['thrown'] !== "{$case['class']}: {$case['says']}" => 'the exception of the app did not come out; '.runPropertySeen($run),
             default => null,
         };
     });

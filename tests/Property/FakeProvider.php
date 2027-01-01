@@ -469,11 +469,12 @@ final class FakeProvider
 
     /**
      * A body that breaks off behind these bytes: it ends (`cut`), a read of it
-     * fails (`fail`), or it stays open and sends nothing any more (`silent`).
+     * fails (`fail`), it stays open and sends nothing any more (`silent`), or
+     * the app stops the run while it is read (`stop`, with what throws then).
      */
-    public static function breakingOff(string $body, string $how): StreamInterface
+    public static function breakingOff(string $body, string $how, ?\Closure $stop = null): StreamInterface
     {
-        return new class(Utils::streamFor($body), $how) implements StreamInterface
+        return new class(Utils::streamFor($body), $how, $stop) implements StreamInterface
         {
             use StreamDecoratorTrait;
 
@@ -483,8 +484,11 @@ final class FakeProvider
 
             private int $silent = 0;
 
-            public function __construct(StreamInterface $stream, string $how)
+            private ?\Closure $stop = null;
+
+            public function __construct(StreamInterface $stream, string $how, ?\Closure $stop)
             {
+                $this->stop = $stop;
                 $this->stream = $stream;
                 $this->how = $how;
             }
@@ -494,6 +498,10 @@ final class FakeProvider
                 // The position, as the end of a stream is known only after a read.
                 if ($this->how === 'cut' || $this->stream->tell() < $this->stream->getSize()) {
                     return $this->stream->read($length);
+                }
+
+                if ($this->stop instanceof \Closure) {
+                    ($this->stop)();
                 }
 
                 if ($this->how === 'fail') {

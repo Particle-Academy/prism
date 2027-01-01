@@ -56,6 +56,10 @@ final class FakeTransport
         try {
             return $this->body->read($count);
         } catch (RuntimeException $failure) {
+            if ($failure->getMessage() !== 'Unable to read from stream') {
+                throw $failure;
+            }
+
             // PHP tells of a read that fails with a warning.
             trigger_error('fgets(): '.$failure->getMessage(), E_USER_WARNING);
 
