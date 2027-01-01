@@ -134,7 +134,7 @@ it('fails the v1 stream with a piece that cannot be read, and runs nothing', fun
 ]);
 
 it('runs the call of the v1 stream once with the arguments of the first choice', function (array $between): void {
-    expect(azurePiecesSend($between))->toBe(['failed' => 'step limit', 'ran' => ['Bob'], 'text' => '', 'opened' => 1]);
+    expect(azurePiecesSend($between))->toBe(['failed' => null, 'ran' => ['Bob'], 'text' => '', 'opened' => 1]);
 })->with([
     'the first choice alone' => [[[azurePiecesChoice(['arguments' => '{"to":"Bob"}'])]]],
     'another choice before it in the chunk' => [[[azurePiecesChoice(['arguments' => '{"to":"Eve"}'], 1, 'OTHER'), azurePiecesChoice(['arguments' => '{"to":"Bob"}'])]]],
@@ -146,7 +146,7 @@ it('fails the v1 stream with an event that is no object, and runs nothing', func
 })->with(['"x"', '1', 'true', 'false', '[1]', '[{"choices":[]}]', '{"choices":', 'x']);
 
 it('goes on after an event of the v1 stream that says nothing', function (string $event): void {
-    expect(azurePiecesSend(['data: '.$event, [azurePiecesChoice(['arguments' => '{"to":"Bob"}'])]]))->toBe(['failed' => 'step limit', 'ran' => ['Bob'], 'text' => '', 'opened' => 1]);
+    expect(azurePiecesSend(['data: '.$event, [azurePiecesChoice(['arguments' => '{"to":"Bob"}'])]]))->toBe(['failed' => null, 'ran' => ['Bob'], 'text' => '', 'opened' => 1]);
 })->with(['null', '""', '{}', '[]', '']);
 
 it('ends a v1 stream that gave only another choice with an error', function (): void {

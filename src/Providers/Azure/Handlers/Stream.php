@@ -310,6 +310,8 @@ class Stream
                 $rawFinishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
                 if ($rawFinishReason === 'tool_calls') {
                     if ($this->state->hasTextStarted() && $text !== '') {
+                        $this->state->markTextCompleted();
+
                         yield new TextCompleteEvent(
                             id: EventID::generate(),
                             timestamp: time(),
@@ -372,10 +374,7 @@ class Stream
         }
 
         if ($failed) {
-            // The end of a finished reply closes its text.
-            if (! $stepFinishReason instanceof FinishReason) {
-                yield from $this->completeFailedBlocks($this->state);
-            }
+            yield from $this->completeFailedBlocks($this->state);
 
             $this->state->withFinishReason(FinishReason::Error);
         } elseif ($stepFinishReason instanceof FinishReason) {
@@ -395,7 +394,12 @@ class Stream
             return;
         }
 
-        yield new StreamEndEvent(
+        yield $this->emitStreamEndEvent();
+    }
+
+    protected function emitStreamEndEvent(): StreamEndEvent
+    {
+        return new StreamEndEvent(
             id: EventID::generate(),
             timestamp: time(),
             finishReason: $this->state->finishReason() ?? FinishReason::Stop,
@@ -611,12 +615,7 @@ class Stream
             return;
         }
 
-        yield new StreamEndEvent(
-            id: EventID::generate(),
-            timestamp: time(),
-            finishReason: $this->state->finishReason() ?? FinishReason::Stop,
-            usage: $this->state->usage()
-        );
+        yield $this->emitStreamEndEvent();
     }
 
     /**
@@ -753,6 +752,12 @@ class Stream
         $this->state->markStepFinished();
         $this->state->resetTextState();
         $this->state->withMessageId(EventID::generate());
+
+        if ($depth + 1 >= $request->maxSteps()) {
+            yield $this->emitStreamEndEvent();
+
+            return;
+        }
 
         if ($this->provider->usesV1ForModel($request->model())) {
             yield from $this->processV1NativeStream($request, $depth + 1);
@@ -954,12 +959,7 @@ class Stream
             $this->state->addUsage($usage);
         }
 
-        yield new StreamEndEvent(
-            id: EventID::generate(),
-            timestamp: time(),
-            finishReason: $this->state->finishReason() ?? FinishReason::Stop,
-            usage: $this->state->usage()
-        );
+        yield $this->emitStreamEndEvent();
     }
 
     /**

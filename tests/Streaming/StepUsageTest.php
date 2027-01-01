@@ -108,9 +108,9 @@ function stepUsageChunk(string $provider, string $holds, ?string $finish = null,
 
 /**
  * @param  list<list<string>>  $replies  the chunks of each reply
- * @return array{total: array{int|null, int|null}, steps: list<array{int|null, int|null}>, errors: int, ran: int, finish: FinishReason}
+ * @return array{total: array{int|null, int|null}, steps: list<array{int|null, int|null}>, errors: int, ran: int, sent: int, finish: FinishReason}
  */
-function stepUsageRun(string $provider, array $replies, bool $approval = false): array
+function stepUsageRun(string $provider, array $replies, bool $approval = false, int $maxSteps = 3): array
 {
     $name = $provider === 'azure v1' ? 'azure' : $provider;
     config()->set("prism.providers.{$name}.api_key", 'k');
@@ -125,6 +125,7 @@ function stepUsageRun(string $provider, array $replies, bool $approval = false):
         config()->set('prism.providers.azure.api_version', 'v1');
     }
 
+    $sent = count($replies);
     $mark = in_array($provider, ['qwen', 'gemini', 'vertex'], true) ? '' : "data: [DONE]\n\n";
     $bodies = array_map(fn (array $chunks): string => implode('', $chunks).$mark, $replies);
     StepUsageTransport::$replies = $bodies;
@@ -146,7 +147,7 @@ function stepUsageRun(string $provider, array $replies, bool $approval = false):
     }
 
     try {
-        $events = iterator_to_array(Prism::text()->using($name, 'm')->withTools([$approval ? $tool->requiresApproval() : $tool])->withMaxSteps(3)->withPrompt('go')->asStream(), false);
+        $events = iterator_to_array(Prism::text()->using($name, 'm')->withTools([$approval ? $tool->requiresApproval() : $tool])->withMaxSteps($maxSteps)->withPrompt('go')->asStream(), false);
     } finally {
         if ($provider === 'azure v1') {
             stream_wrapper_restore('https');
@@ -160,6 +161,7 @@ function stepUsageRun(string $provider, array $replies, bool $approval = false):
         'steps' => collect($events)->whereInstanceOf(StepFinishEvent::class)->map(fn (StepFinishEvent $step): array => [$step->usage?->promptTokens, $step->usage?->completionTokens])->values()->all(),
         'errors' => collect($events)->whereInstanceOf(ErrorEvent::class)->count(),
         'ran' => $ran,
+        'sent' => $sent - count($provider === 'azure v1' ? StepUsageTransport::$replies : $bodies),
         'finish' => $end->finishReason,
     ];
 }
@@ -245,3 +247,12 @@ it('reads nothing of Azure and Requesty after the end mark', function (string $p
 
     expect($run['ran'])->toBe(1)->and($run['total'])->toBe([30, 12]);
 })->with(['azure', 'azure v1', 'requesty']);
+
+it('stops after the last allowed step and asks no more', function (string $provider, string $shape, int $maxSteps): void {
+    $run = stepUsageRun($provider, array_fill(0, 4, stepUsageReply($provider, 'call', $shape)), maxSteps: $maxSteps);
+
+    expect($run['ran'])->toBe($maxSteps)
+        ->and($run['sent'])->toBe($maxSteps)
+        ->and($run['errors'])->toBe(0)
+        ->and($run['total'])->toBe([10 * $maxSteps, 5 * $maxSteps]);
+})->with(STEP_USAGE_PROVIDERS)->with(['in a chunk of its own', 'beside the content and the end'])->with([1, 2, 3]);
