@@ -173,7 +173,7 @@ class Stream
             }
 
             if ($this->hasToolCalls($data)) {
-                $toolCalls = $this->extractToolCalls($data, $toolCalls);
+                $toolCalls = $this->readWithFailureUsage(fn (): array => $this->extractToolCalls($data, $toolCalls));
 
                 // Some servers send the last fragment and the finish reason in
                 // one chunk; that chunk must still reach the finish handling.

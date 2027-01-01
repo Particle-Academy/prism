@@ -293,7 +293,7 @@ class Stream
             }
 
             if ($this->hasToolCalls($data)) {
-                $toolCalls = $this->extractToolCalls($data, $toolCalls);
+                $toolCalls = $this->readWithFailureUsage(fn (): array => $this->extractToolCalls($data, $toolCalls));
 
                 $rawFinishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
                 if ($rawFinishReason === 'tool_calls') {
@@ -484,7 +484,7 @@ class Stream
             }
 
             if ($this->hasToolCalls($data)) {
-                $toolCalls = $this->extractToolCalls($data, $toolCalls);
+                $toolCalls = $this->readWithFailureUsage(fn (): array => $this->extractToolCalls($data, $toolCalls));
 
                 $rawFinishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
                 if ($rawFinishReason === 'tool_calls') {

@@ -200,7 +200,7 @@ class Stream
             }
 
             if ($this->hasToolCalls($data)) {
-                $toolCalls = $this->extractToolCalls($data, $toolCalls);
+                $toolCalls = $this->readWithFailureUsage(fn (): array => $this->extractToolCalls($data, $toolCalls));
             }
 
             if (ToolCallPieces::endWith($this->mapFinishReason($data), $toolCalls)) {

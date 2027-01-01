@@ -23,6 +23,24 @@ trait TracksStreamFailureUsage
     }
 
     /**
+     * For reading what a chunk holds: a refusal carries the usage the stream
+     * has reported so far.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $read
+     * @return T
+     */
+    protected function readWithFailureUsage(Closure $read): mixed
+    {
+        try {
+            return $read();
+        } catch (PrismException $exception) {
+            throw $exception->withStreamFailureUsage($this->streamFailureUsage());
+        }
+    }
+
+    /**
      * The catch surrounds the native body read/decoder only. Consumer, listener
      * and tool code runs outside it and keeps its own exception semantics.
      *
