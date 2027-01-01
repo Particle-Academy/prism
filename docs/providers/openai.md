@@ -448,6 +448,35 @@ foreach ($response->additionalContent['citations'] ?? [] as $part) {
 }
 ```
 
+### Image Generation Tool
+
+With the `image_generation` tool, the model can draw an image as part of its answer:
+
+```php
+use Prism\Prism\Facades\Prism;
+use Prism\Prism\ValueObjects\ProviderTool;
+
+$response = Prism::text()
+    ->using('openai', 'gpt-5.2')
+    ->withPrompt('Draw a prism that refracts daylight')
+    ->withProviderTools([
+        new ProviderTool('image_generation'),
+    ])
+    ->asText();
+
+foreach ($response->additionalContent['generatedImages'] ?? [] as $index => $image) {
+    file_put_contents("image-{$index}.png", $image->rawContent());
+
+    echo $image->revisedPrompt;
+}
+```
+
+`generatedImages` holds the same `GeneratedImage` objects that [image generation](#image-generation) returns. What OpenAI reports about each call, such as its status, size and quality, is in the `data` of the step's `providerToolCalls`.
+
+`$response->additionalContent` belongs to the last step. If the model also calls your own tools, look in the `additionalContent` of each of the `$response->steps`.
+
+For the image in a streamed answer, see [Streaming with Provider Tools](#streaming-with-provider-tools).
+
 ## Additional Message Attributes
 
 Adding optional parameters to a `UserMessage` like the `name` field can be done through the `additionalAttributes` parameter.

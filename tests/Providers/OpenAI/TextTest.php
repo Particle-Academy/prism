@@ -13,6 +13,7 @@ use Prism\Prism\Enums\Provider;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
+use Prism\Prism\ValueObjects\GeneratedImage;
 use Prism\Prism\ValueObjects\Media\Document;
 use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\MessagePartWithCitations;
@@ -617,6 +618,61 @@ it('sends reasoning effort when defined', function (): void {
 });
 
 describe('provider tool results', function (): void {
+    it('returns the image that the image generation tool made', function (): void {
+        FixtureResponse::fakeResponseSequence('v1/responses', 'openai/generate-text-with-image-generation');
+
+        $response = Prism::text()
+            ->using(Provider::OpenAI, 'gpt-5.2')
+            ->withPrompt('Draw a prism that refracts daylight')
+            ->withProviderTools([new ProviderTool('image_generation')])
+            ->asText();
+
+        expect($response->text)->toBe('Here is the prism you asked for.')
+            ->and($response->steps[0]->additionalContent['generatedImages'])->toBe($response->additionalContent['generatedImages'])
+            ->and($response->additionalContent['generatedImages'])->toHaveCount(1);
+
+        $image = $response->additionalContent['generatedImages'][0];
+
+        expect($image)->toBeInstanceOf(GeneratedImage::class)
+            ->and($image->mimeType())->toBe('image/png')
+            ->and($image->revisedPrompt)->toBe('A photorealistic prism refracting daylight onto a pale wall');
+    });
+
+    it('adds no images when the image generation call failed', function (): void {
+        Http::fake(['v1/responses' => Http::response([
+            'id' => 'resp_1',
+            'model' => 'gpt-5.2',
+            'status' => 'completed',
+            'output' => [
+                ['id' => 'ig_1', 'type' => 'image_generation_call', 'status' => 'failed', 'result' => null],
+                ['id' => 'msg_1', 'type' => 'message', 'status' => 'completed', 'role' => 'assistant', 'content' => [
+                    ['type' => 'output_text', 'annotations' => [], 'text' => 'I could not draw that.'],
+                ]],
+            ],
+            'usage' => ['input_tokens' => 1, 'output_tokens' => 1],
+        ])]);
+
+        $response = Prism::text()
+            ->using(Provider::OpenAI, 'gpt-5.2')
+            ->withPrompt('Draw a prism that refracts daylight')
+            ->withProviderTools([new ProviderTool('image_generation')])
+            ->asText();
+
+        expect($response->additionalContent)->not->toHaveKey('generatedImages');
+    });
+
+    it('adds no images to an answer without the image generation tool', function (): void {
+        FixtureResponse::fakeResponseSequence('v1/responses', 'openai/generate-text-with-web-search-citations');
+
+        $response = Prism::text()
+            ->using(Provider::OpenAI, 'gpt-4.1-2025-04-14')
+            ->withPrompt('What is the weather going to be like in London today?')
+            ->withProviderTools([new ProviderTool(type: 'web_search_preview', name: 'web_search_preview')])
+            ->asText();
+
+        expect($response->additionalContent)->not->toHaveKey('generatedImages');
+    });
+
     it('captures web search provider tool in providerToolCalls', function (): void {
         FixtureResponse::fakeResponseSequence('v1/responses', 'openai/generate-text-with-web-search-citations');
 
