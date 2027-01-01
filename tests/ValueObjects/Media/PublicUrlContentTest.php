@@ -187,6 +187,8 @@ it('limits the size of the content', function (int $maxBytes, ?string $code): vo
  */
 function withRealServer(string $script, array $arguments, Closure $request): void
 {
+    Http::allowStrayRequests();
+
     $server = proc_open([PHP_BINARY, '-r', $script, '--', ...$arguments], [1 => ['pipe', 'w']], $pipes);
 
     try {
