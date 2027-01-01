@@ -16,7 +16,8 @@ trait ExtractsCitations
      */
     protected function extractCitations(array $data): ?array
     {
-        if (data_get($data, 'content.*.citations', []) === []) {
+        // The wildcard gives null for every block without citations
+        if (array_filter(data_get($data, 'content.*.citations', [])) === []) {
             return null;
         }
 

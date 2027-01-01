@@ -943,3 +943,29 @@ it('allows automatic caching enabled via providerOptions', function (): void {
 
     expect($payload['cache_control'])->toBe(['type' => 'ephemeral']);
 });
+
+it('reports no citations when the answer cites nothing', function (array $content): void {
+    Http::fake([
+        '*' => Http::response([
+            'id' => 'msg_1',
+            'type' => 'message',
+            'role' => 'assistant',
+            'model' => 'claude-sonnet-4-5',
+            'content' => $content,
+            'stop_reason' => 'end_turn',
+            'usage' => ['input_tokens' => 11, 'output_tokens' => 5],
+        ]),
+    ])->preventStrayRequests();
+
+    $response = Prism::text()
+        ->using('anthropic', 'claude-sonnet-4-5')
+        ->withPrompt('Hello')
+        ->asText();
+
+    expect($response->text)->toBe('Hello!')
+        ->and($response->additionalContent)->not->toHaveKey('citations');
+})->with([
+    'no citations key' => [[['type' => 'text', 'text' => 'Hello!']]],
+    'null citations' => [[['type' => 'text', 'text' => 'Hello!', 'citations' => null]]],
+    'an empty list' => [[['type' => 'text', 'text' => 'Hello!', 'citations' => []]]],
+]);

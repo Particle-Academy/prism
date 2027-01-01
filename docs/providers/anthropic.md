@@ -508,7 +508,7 @@ $response = Prism::text()
 
 ### Accessing citations
 
-You can access the chunked output with its citations via the additionalContent property on a response, which returns an array of `MessagePartWithCitations`s.
+You can access the chunked output with its citations via the additionalContent property on a response, which returns an array of `MessagePartWithCitations`s. The `citations` key is only there when the answer cites something.
 
 As a rough worked example, let's assume you want to implement footnotes. You'll need to loop through those chunks and (1) re-construct the message with links to the footnotes; and (2) build an array of footnotes to loop through in your frontend.
 
@@ -516,7 +516,7 @@ As a rough worked example, let's assume you want to implement footnotes. You'll 
 use Prism\Prism\ValueObjects\MessagePartWithCitations;
 use Prism\Prism\ValueObjects\Citation;
 
-$messageChunks = $response->additionalContent['citations'];
+$messageChunks = $response->additionalContent['citations'] ?? [];
 
 $text = '';
 $footnotes = [];
