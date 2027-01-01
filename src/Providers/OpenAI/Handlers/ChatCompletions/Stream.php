@@ -55,7 +55,7 @@ class Stream
 
     protected StreamState $state;
 
-    public function __construct(protected PendingRequest $client)
+    public function __construct(protected PendingRequest $client, protected bool $asksForUsage = false)
     {
         $this->state = new StreamState;
     }
@@ -96,14 +96,24 @@ class Stream
         $failed = false;
         $stepFinishReason = null;
         $endedAs = null;
-        $lateUsage = null;
+        $usage = null;
+        $callsToRun = false;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
             $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($response->getBody()));
 
             if ($data === null) {
+                // A server may keep the connection open after its end mark.
+                if ($callsToRun && $this->state->hasEndMark()) {
+                    break;
+                }
+
                 continue;
             }
+
+            // The last one counts: it stands for the whole reply, also where a
+            // server sends the count so far with every chunk.
+            $usage = $this->extractUsage($data) ?? $usage;
 
             // Emit stream start event if not already started
             if ($this->state->shouldEmitStreamStart()) {
@@ -129,8 +139,6 @@ class Stream
 
             // An error ends the reply: of what comes after it, only usage counts.
             if ($failed) {
-                $lateUsage = $this->extractUsage($data) ?? $lateUsage;
-
                 continue;
             }
 
@@ -138,7 +146,6 @@ class Stream
                 yield from $this->handleErrors($data, $request);
 
                 $failed = true;
-                $lateUsage = $this->extractUsage($data) ?? $lateUsage;
 
                 continue;
             }
@@ -157,6 +164,12 @@ class Stream
             // or executing tools, while retaining all refusal fragments.
             if ($refusal !== '' && FinishReasonText::of(data_get($data, 'choices.0.finish_reason')) !== null) {
                 throw (new PrismRefusalException($refusal))->withStreamFailureUsage($this->streamFailureUsage());
+            }
+
+            // The calls are complete. They run once the rest is read, which may
+            // hold the usage, a refusal or an error.
+            if ($callsToRun) {
+                continue;
             }
 
             if ($this->hasToolCalls($data)) {
@@ -181,9 +194,9 @@ class Stream
                     );
                 }
 
-                yield from $this->handleToolCalls($request, $text, $toolCalls, $depth);
+                $callsToRun = true;
 
-                return;
+                continue;
             }
 
             $content = data_get($data, 'choices.0.delta.content', '') ?? '';
@@ -238,17 +251,8 @@ class Stream
 
                 $this->state->withFinishReason($finishReason);
 
-                $usage = $this->extractUsage($data);
-                if ($usage instanceof Usage) {
-                    $this->state->addUsage($usage);
-                }
-
                 // `stop`: the text of its chunk comes before the calls.
-                if (ToolCallPieces::endWith($finishReason, $toolCalls)) {
-                    yield from $this->handleToolCalls($request, $text, $toolCalls, $depth);
-
-                    return;
-                }
+                $callsToRun = ToolCallPieces::endWith($finishReason, $toolCalls);
             }
         }
 
@@ -260,11 +264,17 @@ class Stream
 
         yield from $this->completeFailedBlocks($this->state);
 
-        if ($failed) {
-            if ($lateUsage instanceof Usage) {
-                $this->state->addUsage($lateUsage);
-            }
+        if ($usage instanceof Usage) {
+            $this->state->addUsage($usage);
+        }
 
+        if ($callsToRun && ! $failed) {
+            yield from $this->handleToolCalls($request, $text, $toolCalls, $depth);
+
+            return;
+        }
+
+        if ($failed) {
             $stepFinishReason = FinishReason::Error;
         }
 
@@ -491,7 +501,7 @@ class Stream
                 ->withOptions(['stream' => true])
                 ->throw()
                 ->post('chat/completions',
-                    RequestPayloadMap::chatStream($request)
+                    RequestPayloadMap::chatStream($request, $this->asksForUsage)
                 );
 
             return $response;

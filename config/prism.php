@@ -41,9 +41,12 @@ return [
             'allow_private_per_call_url' => env('OPENAI_ALLOW_PRIVATE_PER_CALL_URL', false),
             'url' => env('OPENAI_URL', 'https://api.openai.com/v1'),
             'api_key' => env('OPENAI_API_KEY', ''),
-            'organization' => env('OPENAI_ORGANIZATION', null),
-            'project' => env('OPENAI_PROJECT', null),
+            'organization' => env('OPENAI_ORGANIZATION'),
+            'project' => env('OPENAI_PROJECT'),
             'api_format' => env('OPENAI_API_FORMAT', 'responses'),
+            // Ask a server other than OpenAI for the usage of a Chat Completions
+            // stream. OpenAI itself is always asked.
+            'stream_usage' => env('OPENAI_STREAM_USAGE', false),
         ],
         'anthropic' => [
             'allow_private_per_call_url' => env('ANTHROPIC_ALLOW_PRIVATE_PER_CALL_URL', false),
@@ -52,7 +55,7 @@ return [
             'url' => env('ANTHROPIC_URL', 'https://api.anthropic.com/v1'),
             'default_thinking_budget' => env('ANTHROPIC_DEFAULT_THINKING_BUDGET', 1024),
             // Include beta strings as a comma separated list.
-            'anthropic_beta' => env('ANTHROPIC_BETA', null),
+            'anthropic_beta' => env('ANTHROPIC_BETA'),
         ],
         'ollama' => [
             'allow_private_per_call_url' => env('OLLAMA_ALLOW_PRIVATE_PER_CALL_URL', false),
@@ -98,15 +101,15 @@ return [
             'api_key' => env('OPENROUTER_API_KEY', ''),
             'url' => env('OPENROUTER_URL', 'https://openrouter.ai/api/v1'),
             'site' => [
-                'http_referer' => env('OPENROUTER_SITE_HTTP_REFERER', null),
-                'x_title' => env('OPENROUTER_SITE_X_TITLE', null),
+                'http_referer' => env('OPENROUTER_SITE_HTTP_REFERER'),
+                'x_title' => env('OPENROUTER_SITE_X_TITLE'),
             ],
         ],
         'replicate' => [
             'allow_private_per_call_url' => env('REPLICATE_ALLOW_PRIVATE_PER_CALL_URL', false),
             'api_key' => env('REPLICATE_API_KEY', ''),
             'url' => env('REPLICATE_URL', 'https://api.replicate.com/v1'),
-            'webhook_url' => env('REPLICATE_WEBHOOK_URL', null),
+            'webhook_url' => env('REPLICATE_WEBHOOK_URL'),
             'use_sync_mode' => env('REPLICATE_USE_SYNC_MODE', true), // Use Prefer: wait header
             'polling_interval' => env('REPLICATE_POLLING_INTERVAL', 1000),
             'max_wait_time' => env('REPLICATE_MAX_WAIT_TIME', 60),
@@ -131,8 +134,8 @@ return [
             'api_key' => env('REQUESTY_API_KEY', ''),
             'url' => env('REQUESTY_URL', 'https://router.requesty.ai/v1'),
             'site' => [
-                'http_referer' => env('REQUESTY_SITE_HTTP_REFERER', null),
-                'x_title' => env('REQUESTY_SITE_X_TITLE', null),
+                'http_referer' => env('REQUESTY_SITE_HTTP_REFERER'),
+                'x_title' => env('REQUESTY_SITE_X_TITLE'),
             ],
         ],
         'perplexity' => [
@@ -147,8 +150,8 @@ return [
             'allow_private_per_call_url' => env('VERTEX_ALLOW_PRIVATE_PER_CALL_URL', false),
             'project_id' => env('VERTEX_PROJECT_ID', ''),
             'region' => env('VERTEX_REGION', 'us-central1'),
-            'access_token' => env('VERTEX_ACCESS_TOKEN', null),
-            'credentials_path' => env('VERTEX_CREDENTIALS_PATH', null),
+            'access_token' => env('VERTEX_ACCESS_TOKEN'),
+            'credentials_path' => env('VERTEX_CREDENTIALS_PATH'),
         ],
         'z' => [
             'allow_private_per_call_url' => env('Z_ALLOW_PRIVATE_PER_CALL_URL', false),

@@ -22,7 +22,7 @@ class RequestPayloadMap
      * @param  'text'|'structured'|'stream'  $mode
      * @return array<string, mixed>
      */
-    public static function project(TextRequest|StructuredRequest $request, string $mode, bool $chatCompletions = false): array
+    public static function project(TextRequest|StructuredRequest $request, string $mode, bool $chatCompletions = false, bool $asksForUsage = false): array
     {
         // The legacy Chat Completions structured sender does not resolve tools.
         if (! ($chatCompletions && $mode === 'structured')) {
@@ -50,7 +50,7 @@ class RequestPayloadMap
         if ($request instanceof TextRequest) {
             return match ($mode) {
                 'text' => $chatCompletions ? self::chatText($request) : self::text($request),
-                'stream' => $chatCompletions ? self::chatStream($request) : self::stream($request),
+                'stream' => $chatCompletions ? self::chatStream($request, $asksForUsage) : self::stream($request),
                 default => throw new InvalidArgumentException('Mode must match the request type'),
             };
         }
@@ -243,9 +243,15 @@ class RequestPayloadMap
         ]));
     }
 
-    /** @return array<string, mixed> */
-    public static function chatStream(TextRequest $request): array
+    /**
+     * The `stream_options` of the caller are sent as given, in place of ours.
+     *
+     * @return array<string, mixed>
+     */
+    public static function chatStream(TextRequest $request, bool $asksForUsage = false): array
     {
+        $streamOptions = $request->providerOptions('stream_options') ?? ($asksForUsage ? ['include_usage' => true] : null);
+
         return array_merge([
             'stream' => true,
             'model' => $request->model(),
@@ -257,6 +263,7 @@ class RequestPayloadMap
             'tools' => ChatCompletionsToolMap::map($request->tools()),
             'tool_choice' => ChatCompletionsToolChoiceMap::map($request->toolChoice()),
             'store' => $request->providerOptions('store'),
+            'stream_options' => $streamOptions === [] ? null : $streamOptions,
         ]));
     }
 }

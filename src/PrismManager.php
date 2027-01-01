@@ -335,6 +335,7 @@ class PrismManager
             organization: $this->optionalString($config, 'organization', $key),
             project: $this->optionalString($config, 'project', $key),
             apiFormat: $format,
+            streamUsage: $this->isSwitchedOn($config['stream_usage'] ?? false),
         );
     }
 
@@ -354,6 +355,12 @@ class PrismManager
         }
 
         return $value === '' ? null : $value;
+    }
+
+    /** An environment variable may hold the switch as text. */
+    protected function isSwitchedOn(#[SensitiveParameter] mixed $value): bool
+    {
+        return filter_var($value, FILTER_VALIDATE_BOOL);
     }
 
     protected function isAbsoluteHttpUrl(#[SensitiveParameter] string $url): bool
@@ -516,6 +523,7 @@ class PrismManager
             organization: $config['organization'] ?? null,
             project: $config['project'] ?? null,
             apiFormat: $config['api_format'] ?? 'responses',
+            streamUsage: $this->isSwitchedOn($config['stream_usage'] ?? false),
         );
     }
 
