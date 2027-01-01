@@ -141,10 +141,9 @@ function runPropertyIsOpen(string $property, string $provider, array $case): boo
 
     return match (true) {
         // An error field that is there and empty ends a good stream as an error.
-        $property === 'errors' && $way === 'stream' && ! $case['bad'] => match ($provider) {
-            'deepseek', 'groq', 'mistral', 'openai chat', 'openrouter', 'requesty', 'z', 'vertex' => in_array($case['reply']['error'], ['', []], true),
-            'gemini', 'xai' => $case['reply']['error'] === [],
-            'ollama' => in_array($case['reply']['error'], ['', []], true),
+        $property === 'errors' && $way === 'stream' && ! $case['bad'] => match ($case['reply']['error']) {
+            [] => ! in_array($provider, ['anthropic', 'openai', 'perplexity', 'qwen', 'replicate'], true),
+            '' => in_array($provider, ['groq', 'ollama'], true),
             default => false,
         },
         // An error beside an answer is not told, and neither is one behind the last counts.
