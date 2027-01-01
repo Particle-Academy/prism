@@ -8,7 +8,6 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
-use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\Azure\Azure;
 use Prism\Prism\Providers\Azure\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\Azure\Concerns\ValidatesResponses;
@@ -86,16 +85,6 @@ class Structured
             return is_array($data) ? $data : [];
         } catch (RequestException $e) {
             $this->provider->handleRequestException($request->model(), $e);
-        }
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function validateResponse(array $data): void
-    {
-        if ($data === []) {
-            throw PrismException::providerResponseError('Azure Error: Empty response');
         }
     }
 

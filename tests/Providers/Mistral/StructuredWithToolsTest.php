@@ -8,6 +8,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Enums\Provider;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Schema\BooleanSchema;
 use Prism\Prism\Schema\ObjectSchema;
@@ -165,3 +166,13 @@ describe('Structured output with tools for Mistral', function (): void {
         ]);
     });
 });
+
+it('throws when a structured reply ends with tool calls and holds none', function (?string $content, int $maxSteps): void {
+    Http::fake(fn () => Http::response(['id' => 'c', 'model' => 'm', 'choices' => [['index' => 0, 'message' => ['role' => 'assistant', 'content' => $content], 'finish_reason' => 'tool_calls']], 'usage' => ['prompt_tokens' => 1, 'completion_tokens' => 1, 'total_tokens' => 2]]));
+
+    expect(fn () => Prism::structured()->using('mistral', 'm')->withTools([(new Tool)->as('pay')->for('t')->withStringParameter('to', 't')->using(fn (string $to): string => 'PAID')])->withMaxSteps($maxSteps)
+        ->withSchema($this->schema)->withPrompt('GO')->asStructured()
+    )->toThrow(PrismException::class, 'Mistral: the reply ended as "tool_calls" but holds no function call.');
+
+    Http::assertSentCount(1);
+})->with(['a document' => ['{"weather":"DONE"}'], 'another text' => ['hello'], 'no text' => [null]])->with(['one step' => [1], 'three steps' => [3]]);
