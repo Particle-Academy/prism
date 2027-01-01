@@ -743,6 +743,7 @@ class Stream
         $request->addMessage(new ToolResultMessage($toolResults));
         $request->resetToolChoice();
 
+        $this->state->markStepFinished();
         $this->state->resetTextState();
         $this->state->withMessageId(EventID::generate());
 

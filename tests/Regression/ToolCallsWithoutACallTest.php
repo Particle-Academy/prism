@@ -123,3 +123,10 @@ it('still throws for a text of xAI and Z', function (string $provider, string $m
     expect(fn (): array => noCallRun($provider, 'text', [[['role' => 'assistant', 'content' => 'Hello'], 'tool_calls']], 3))
         ->toThrow(PrismException::class, $message);
 })->with([['xai', 'XAI: finish reason is tool_calls but no tool calls found in response'], ['z', 'Z: finish reason is tool_calls but no tool calls found in response']]);
+
+it('does not hold an unread field of an earlier step against the last one', function (string $provider): void {
+    $call = ['role' => 'assistant', 'content' => '', 'function_call' => ['name' => 'pay', 'arguments' => '{}'], 'tool_calls' => [['index' => 0, 'id' => 'call_1', 'type' => 'function', 'function' => ['name' => 'pay', 'arguments' => '{"to":"Bob"}']]]];
+    $run = noCallRun($provider, 'stream', [[$call, 'tool_calls'], [['role' => 'assistant', 'content' => 'Hello'], 'tool_calls']], 5);
+
+    expect([$run['sent'], $run['ran'], $run['text'], $run['end']])->toBe([2, 1, 'Hello', FinishReason::ToolCalls]);
+})->with(['openai', 'azure', 'deepseek', 'groq', 'mistral', 'openrouter', 'qwen', 'requesty', 'xai', 'z']);
