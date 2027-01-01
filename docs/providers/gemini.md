@@ -619,7 +619,7 @@ $response = Prism::text()
         new UserMessage(
             'What is happening in this video?',
             additionalContent: [
-                Video::fromUrl('https://example.com/sample-video.mp4'),
+                Video::fromUrl('https://example.com/sample-video.mp4')->fetchUrlContent(),
             ],
         ),
     ])

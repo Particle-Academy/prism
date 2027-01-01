@@ -47,7 +47,7 @@ $response = Prism::text()
     ->using(Provider::Gemini, 'gemini-1.5-flash')
     ->withPrompt(
         'Analyze this audio:',
-        [Audio::fromUrl(url: 'https://example.com/audio.mp3')]
+        [Audio::fromUrl(url: 'https://example.com/audio.mp3')->fetchUrlContent()]
     )
     ->asText();
 
@@ -113,7 +113,7 @@ Providers are not consistent in their support of sending raw contents, base64 an
 Prism tries to smooth over these rough edges, but its not always possible.
 
 ### Supported conversions
-- Where a provider does not support URLs: Prism will fetch the URL and use base64 or rawContent.
+- Where a provider does not support URLs: call `fetchUrlContent()` on the media first, and Prism will send the content as base64 or rawContent. Prism does not download a URL by itself. `fetchUrlContent()` requests the URL from your server without any checks, so only use it with a URL you trust.
 - Where you provide a file, base64 or rawContent: Prism will switch between base64 and rawContent depending on what the provider accepts.
 
 ### Limitations

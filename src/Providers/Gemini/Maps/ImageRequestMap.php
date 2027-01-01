@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prism\Prism\Providers\Gemini\Maps;
 
 use Illuminate\Support\Arr;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Images\Request;
 
 class ImageRequestMap
@@ -27,6 +28,10 @@ class ImageRequestMap
 
         // Add images first (Gemini best practice for multimodal prompts)
         foreach ($request->additionalContent() as $image) {
+            if ($image->isUrl() && ! $image->hasRawContent()) {
+                throw new PrismException('The gemini provider cannot take this image by URL. Call fetchUrlContent() on it first to send its content.');
+            }
+
             $parts[] = [
                 'inlineData' => [
                     'mimeType' => $image->mimeType(),

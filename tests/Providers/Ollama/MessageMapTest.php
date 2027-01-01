@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\Http;
 use Prism\Prism\Contracts\Message;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\Ollama\Maps\MessageMap;
 use Prism\Prism\ValueObjects\Media\Image;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -203,4 +205,16 @@ describe('content that is exactly "0"', function (): void {
             'content' => '0',
         ]]);
     });
+});
+
+it('refuses an image url, without fetching it', function (): void {
+    Http::fake();
+
+    $messageMap = new MessageMap([
+        new UserMessage('What is this?', [Image::fromUrl('https://example.com/image.png')]),
+    ]);
+
+    expect(fn (): array => $messageMap->map())->toThrow(PrismException::class, 'fetchUrlContent()');
+
+    Http::assertNothingSent();
 });

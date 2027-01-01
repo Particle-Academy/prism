@@ -95,10 +95,10 @@ describe('inspection', function (): void {
         expect($media->hasRawContent())->toBeTrue();
     });
 
-    test('hasRawContent returns true for url', function (): void {
+    test('hasRawContent returns false for a url that was not fetched', function (): void {
         $media = Media::fromUrl('https://prismphp.com/storage/diamond.png');
 
-        expect($media->hasRawContent())->toBeTrue();
+        expect($media->hasRawContent())->toBeFalse();
     });
 
     test('hasBase64 returns true for local path', function (): void {
@@ -117,10 +117,10 @@ describe('inspection', function (): void {
         expect($media->hasBase64())->toBeTrue();
     });
 
-    test('hasBase64 returns true for url', function (): void {
+    test('hasBase64 returns false for a url that was not fetched', function (): void {
         $media = Media::fromUrl('https://prismphp.com/storage/diamond.png');
 
-        expect($media->hasBase64())->toBeTrue();
+        expect($media->hasBase64())->toBeFalse();
     });
 });
 
@@ -141,26 +141,54 @@ describe('conversion', function (): void {
         expect($media->rawContent())->toBe(file_get_contents('tests/Fixtures/diamond.png'));
     });
 
-    it('converts url to rawContent', function (): void {
-        Http::fake([
-            'https://prismphp.com/storage/diamond.png' => Http::sequence()
-                ->push(file_get_contents('tests/Fixtures/diamond.png'))
-                ->push(file_get_contents('tests/Fixtures/diamond.png')),
-        ])->preventStrayRequests();
+    it('does not fetch a url when its content is read', function (): void {
+        Http::fake();
 
         $media = Media::fromUrl('https://prismphp.com/storage/diamond.png');
 
-        expect($media->rawContent())->toBe(file_get_contents('tests/Fixtures/diamond.png'));
+        expect($media->rawContent())->toBeNull()
+            ->and($media->base64())->toBeNull()
+            ->and($media->mimeType())->toBeNull()
+            ->and($media->toArray()['base64'])->toBeNull();
+
+        Http::assertNothingSent();
     });
 
-    it('converts url to a resource', function (): void {
+    it('refuses to make a resource from a url that was not fetched', function (): void {
+        Http::fake();
+
+        $media = Media::fromUrl('https://prismphp.com/storage/diamond.png');
+
+        expect(fn () => $media->resource())->toThrow(InvalidArgumentException::class, 'fetchUrlContent()');
+
+        Http::assertNothingSent();
+    });
+
+    it('reads the content of a url after fetchUrlContent', function (): void {
         Http::fake([
             'https://prismphp.com/storage/diamond.png' => Http::response(file_get_contents('tests/Fixtures/diamond.png')),
         ])->preventStrayRequests();
 
-        $media = Media::fromUrl('https://prismphp.com/storage/diamond.png');
+        $media = Media::fromUrl('https://prismphp.com/storage/diamond.png')->fetchUrlContent();
 
-        expect($media->resource())->toBeResource();
+        expect($media->hasRawContent())->toBeTrue()
+            ->and($media->rawContent())->toBe(file_get_contents('tests/Fixtures/diamond.png'))
+            ->and($media->base64())->toBe(base64_encode(file_get_contents('tests/Fixtures/diamond.png')))
+            ->and($media->mimeType())->toBe('image/png')
+            ->and($media->resource())->toBeResource();
+
+        Http::assertSentCount(1);
+    });
+
+    it('uses the content it already has when there is also a url', function (): void {
+        Http::fake();
+
+        $media = new Media(url: 'https://prismphp.com/storage/diamond.png', base64: base64_encode('content'));
+
+        expect($media->rawContent())->toBe('content')
+            ->and(stream_get_contents($media->resource()))->toBe('content');
+
+        Http::assertNothingSent();
     });
 
     it('converts base64 to rawContent', function (): void {
