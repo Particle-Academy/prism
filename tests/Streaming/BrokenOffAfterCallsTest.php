@@ -9,16 +9,20 @@ use GuzzleHttp\Psr7\Exception\TimeoutException;
 use GuzzleHttp\Psr7\FnStream;
 use GuzzleHttp\Psr7\Request as PsrRequest;
 use GuzzleHttp\Psr7\Response as PsrResponse;
+use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Psr7\Utils;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismStreamDeadlineExceededException;
+use Prism\Prism\Exceptions\PrismStreamDecodeException;
 use Prism\Prism\Facades\Prism;
 use Prism\Prism\Facades\Tool;
 use Prism\Prism\Streaming\Events\ErrorEvent;
 use Prism\Prism\Streaming\Events\StreamEndEvent;
 use Prism\Prism\Streaming\Events\TextDeltaEvent;
+use Prism\Prism\Support\StreamReadFailure;
+use Psr\Http\Message\RequestInterface;
 
 /*
  * Once a reply has ended with its calls, only usage can follow. A stream that
@@ -187,6 +191,7 @@ function brokenOffThrows(Throwable $exception): Closure
 dataset('reads that fail', [
     'a failed read' => fn (): Throwable => new RuntimeException('Unable to read from stream'),
     'a failed read that says why' => fn (): Throwable => new RuntimeException('Unable to read from stream', 0, new ErrorException('fread(): SSL: Connection reset by peer')),
+    'a warning of fread' => fn (): Throwable => new ErrorException('fread(): SSL: Connection reset by peer'),
     // Newer versions of Guzzle only.
     ...class_exists(TimeoutException::class) ? ['a read that timed out' => fn (): Throwable => new TimeoutException('Unable to read from stream: timed out')] : [],
     'a lost connection' => fn (): Throwable => new ConnectException('gone', new PsrRequest('POST', 'https://offline.invalid')),
@@ -236,11 +241,77 @@ it('runs no call when the application or its deadline stops the run after they a
     expect([$run['ran'], $run['requests'], $run['thrown']])->toBe([0, 1, $exception]);
 })->with(BROKEN_OFF_PROVIDERS)->with('ends with a call')->with([
     'an exception of the application' => fn (): Throwable => new DomainException('stop'),
+    'a plain RuntimeException' => fn (): Throwable => new RuntimeException('stop'),
+    'a plain ErrorException' => fn (): Throwable => new ErrorException('stop'),
+    'a plain JsonException' => fn (): Throwable => new JsonException('Syntax error'),
     'one of its own kind' => fn (): Throwable => new class('stop') extends RuntimeException {},
     'one a failed read holds' => fn (): Throwable => new RuntimeException('Unable to read from stream', 0, new DomainException('stop')),
     'one of Prism' => fn (): Throwable => new PrismException('stop'),
     'a wrong type' => fn (): Throwable => new TypeError('stop'),
     'the deadline' => fn (): Throwable => new PrismStreamDeadlineExceededException(1.0, 1.5),
+]);
+
+it('runs no call when a progress callback stops the run after they are complete', function (string $provider, Closure $exception): void {
+    $folder = sys_get_temp_dir().DIRECTORY_SEPARATOR.'prism-progress-'.bin2hex(random_bytes(6));
+    mkdir($folder);
+    $first = brokenOffReply($provider, 'tool_calls', true, [10, 5]);
+    file_put_contents($folder.'/first.txt', $first);
+    $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+    $server = proc_open([PHP_BINARY, __DIR__.'/../Fixtures/reply-then-pings-server.php', $folder], [['file', $null, 'r'], ['file', $null, 'w'], ['file', $null, 'w']], $pipes);
+
+    try {
+        for ($until = microtime(true) + 10; ! is_file($folder.'/ready.txt') && microtime(true) < $until;) {
+            usleep(20_000);
+        }
+
+        $address = new Uri((string) file_get_contents($folder.'/ready.txt'));
+        expect($address->getHost())->toBe('127.0.0.1');
+        $name = ['openai chat' => 'openai'][$provider] ?? $provider;
+        config()->set("prism.providers.{$name}.api_key", 'k');
+        config()->set('prism.providers.openai.api_format', 'chat_completions');
+        config()->set('prism.providers.vertex.project_id', 'p');
+        config()->set('prism.providers.vertex.access_token', 't');
+        config()->set('prism.providers.azure.url', 'https://azure.test');
+        config()->set('prism.providers.azure.deployment_name', 'd');
+        config()->set('prism.providers.azure.api_version', '2024-10-21');
+        Http::swap(new Factory);
+        $requests = 0;
+        // Every request goes to the local server, whatever address it has.
+        Http::globalRequestMiddleware(function (RequestInterface $request) use ($address, &$requests): RequestInterface {
+            $requests++;
+
+            return $request->withUri($address);
+        });
+        $ran = 0;
+        $tool = Tool::as('pay')->for('t')->withStringParameter('to', 't')->using(function (string $to) use (&$ran): string {
+            $ran++;
+
+            return 'PAID';
+        });
+        $stop = $exception();
+        $thrown = null;
+
+        try {
+            iterator_to_array(Prism::text()->using($name, 'm')->withTools([$tool])->withMaxSteps(3)->withPrompt('go')->withClientOptions([
+                'timeout' => 10,
+                // Stops the run once more than the complete reply has arrived.
+                'progress' => fn (int $total, int $arrived): mixed => $arrived > strlen($first) ? throw $stop : null,
+            ])->asStream(), false);
+        } catch (Throwable $e) {
+            $thrown = $e;
+        }
+
+        expect([$ran, $requests])->toBe([0, 1])
+            ->and($thrown === $stop || $thrown?->getPrevious() === $stop)->toBeTrue();
+    } finally {
+        proc_terminate($server);
+        proc_close($server);
+        array_map(unlink(...), glob($folder.'/*.txt') ?: []);
+        rmdir($folder);
+    }
+})->with(['azure', 'qwen', 'requesty', 'vertex', 'openai chat'])->with([
+    'RuntimeException' => [fn (): Throwable => new RuntimeException('stop')],
+    'ErrorException' => [fn (): Throwable => new ErrorException('stop')],
 ]);
 
 it('throws a failed read after an error that ended the reply', function (string $provider, Throwable $failure): void {
@@ -261,3 +332,24 @@ it('runs no call when a chunk before the end of the reply cannot be read', funct
 
     expect([$run['ran'], $run['requests'], $run['thrown']?->getMessage()])->toBe([0, 1, 'Could not decode stream from '.(['azure v1' => 'Azure', 'openai chat' => 'OpenAI'][$provider] ?? ucfirst($provider))]);
 })->with(BROKEN_OFF_PROVIDERS);
+
+it('tells a failed read from an exception of the application by its text', function (Closure $exception, bool $failed): void {
+    expect(StreamReadFailure::is($exception()))->toBe($failed);
+})->with([
+    'contents that cannot be read' => [fn (): Throwable => new RuntimeException('Unable to read stream contents'), true],
+    'contents that cannot be read, and why' => [fn (): Throwable => new RuntimeException('Unable to read stream contents: stream_get_contents(): SSL: Connection reset by peer'), true],
+    'a stream that was closed' => [fn (): Throwable => new RuntimeException('Stream is detached'), true],
+    'a warning of fgets' => [fn (): Throwable => new ErrorException('fgets(): SSL: Connection reset by peer'), true],
+    'a warning of feof' => [fn (): Throwable => new ErrorException('feof(): SSL: Connection reset by peer'), true],
+    'a warning of a stream function' => [fn (): Throwable => new ErrorException('stream_get_contents(): SSL: Connection reset by peer'), true],
+    'a silent stream' => [fn (): Throwable => new RuntimeException('The stream sent nothing for a whole read timeout.'), true],
+    'a chunk that is not JSON' => [fn (): Throwable => new PrismStreamDecodeException('X', new JsonException('Syntax error')), true],
+    'a chunk in no form Prism reads' => [fn (): Throwable => PrismStreamDecodeException::unreadablePiece('X'), true],
+    'one that names a failed read later' => [fn (): Throwable => new RuntimeException('stop: Unable to read from stream'), false],
+    'one that starts like a failed read' => [fn (): Throwable => new RuntimeException('Unable to read from streaming user'), false],
+    'one that names fread later' => [fn (): Throwable => new ErrorException('stop: fread(): failed'), false],
+    'one that holds a failed read' => [fn (): Throwable => new RuntimeException('stop', 0, new RuntimeException('Unable to read from stream')), false],
+    'a plain one a failed read holds' => [fn (): Throwable => new RuntimeException('Unable to read from stream', 0, new RuntimeException('stop')), false],
+    'a JsonException a failed read holds' => [fn (): Throwable => new RuntimeException('Unable to read from stream', 0, new JsonException('Syntax error')), false],
+    'a chunk reader that holds one of the application' => [fn (): Throwable => new PrismStreamDecodeException('X', new RuntimeException('stop')), false],
+]);
