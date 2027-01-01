@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Providers\Perplexity;
 
+use Prism\Prism\Support\BodyError;
+
 /** Provider-owned diagnostics. Never append partial output to an exception. */
 class ResponseDiagnostics
 {
@@ -34,7 +36,7 @@ class ResponseDiagnostics
     /** @param array<string, mixed> $data */
     public static function message(array $data, ?string $requestId): string
     {
-        $message = self::text(data_get($data, 'error.message')) ?? self::text($data['error'] ?? null);
+        $message = BodyError::text(data_get($data, 'error.message')) ?? BodyError::text($data['error'] ?? null);
         $reason = self::text(data_get($data, 'incomplete_details.reason'));
         $type = self::text(data_get($data, 'error.type'));
         $code = data_get($data, 'error.code');

@@ -44,6 +44,7 @@ use Prism\Prism\Streaming\Events\ToolCallDeltaEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\MessagePartWithCitations;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -118,8 +119,8 @@ class Stream
             }
 
             if ($data['type'] === 'error') {
-                $code = data_get($data, 'error.code', 'unknown_error');
-                $message = data_get($data, 'error.message', 'No error message provided');
+                $code = BodyError::label(data_get($data, 'error.code'), 'unknown_error');
+                $message = BodyError::message($data, 'No error message provided') ?? 'No error message provided';
 
                 if ($code === 'rate_limit_exceeded') {
                     throw (new PrismRateLimitedException([]))->withStreamFailureUsage($this->streamFailureUsage());
@@ -538,8 +539,8 @@ class Stream
             yield new ErrorEvent(
                 id: EventID::generate(),
                 timestamp: time(),
-                errorType: (string) data_get($response, 'error.code', 'response_failed'),
-                message: (string) data_get($response, 'error.message', 'The response failed.'),
+                errorType: BodyError::label(data_get($response, 'error.code'), 'response_failed'),
+                message: BodyError::message($response, 'The response failed.') ?? 'The response failed.',
                 recoverable: false,
                 metadata: Arr::whereNotNull(['response_id' => data_get($response, 'id')]),
                 failureUsage: $this->streamFailureUsage(),

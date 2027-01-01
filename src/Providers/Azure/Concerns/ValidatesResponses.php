@@ -6,6 +6,7 @@ namespace Prism\Prism\Providers\Azure\Concerns;
 
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismRefusalException;
+use Prism\Prism\Support\BodyError;
 
 trait ValidatesResponses
 {
@@ -18,10 +19,10 @@ trait ValidatesResponses
             throw PrismException::providerResponseError('Azure Error: Empty response');
         }
 
-        if (data_get($data, 'error')) {
-            throw PrismException::providerResponseError(
-                sprintf('Azure Error: %s', data_get($data, 'error.message', 'Unknown error'))
-            );
+        $error = BodyError::message($data);
+
+        if ($error !== null) {
+            throw PrismException::providerResponseError("Azure Error: {$error}");
         }
     }
 

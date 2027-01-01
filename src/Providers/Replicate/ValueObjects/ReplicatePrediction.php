@@ -51,6 +51,12 @@ readonly class ReplicatePrediction
         return $this->status === 'succeeded';
     }
 
+    /** Why the run failed, in words. */
+    public function failure(): string
+    {
+        return BodyError::text($this->error) ?? ($this->status === 'canceled' ? 'the run was canceled' : 'Unknown error');
+    }
+
     public function isFailed(): bool
     {
         return in_array($this->status, ['failed', 'canceled']);

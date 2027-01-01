@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\Perplexity\Concerns;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismRunException;
 use Prism\Prism\Providers\Perplexity\ResponseDiagnostics;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\Support\FinishReasonText;
 
 /**
@@ -74,7 +75,7 @@ trait ExtractsAgentResponse
      */
     protected function assertNoBodyError(#[\SensitiveParameter] array $data, ?string $requestId = null): void
     {
-        if (data_get($data, 'status') !== null || ! data_get($data, 'error')) {
+        if (data_get($data, 'status') !== null || ! BodyError::in($data)) {
             return;
         }
 

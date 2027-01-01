@@ -39,6 +39,7 @@ use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Streaming\ToolCallId;
 use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\Support\FinishReasonText;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
@@ -536,8 +537,8 @@ class Stream
     protected function handleErrors(array $data, Request $request): Generator
     {
         $error = data_get($data, 'error', []);
-        $type = data_get($error, 'type', 'unknown_error');
-        $message = data_get($error, 'message', 'No error message provided');
+        $type = BodyError::label(data_get($error, 'type'), 'unknown_error');
+        $message = BodyError::message($data, 'No error message provided') ?? 'No error message provided';
 
         if ($type === 'rate_limit_exceeded') {
             throw (new PrismRateLimitedException([]))->withStreamFailureUsage($this->streamFailureUsage());

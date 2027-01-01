@@ -34,6 +34,7 @@ use Prism\Prism\Streaming\Events\TextDeltaEvent;
 use Prism\Prism\Streaming\Events\TextStartEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Citation;
 use Prism\Prism\ValueObjects\MessagePartWithCitations;
@@ -410,8 +411,8 @@ class Stream
     protected function handleErrors(array $data, Request $request): Generator
     {
         $error = data_get($data, 'error', []);
-        $type = (string) data_get($error, 'type', 'unknown_error');
-        $message = (string) data_get($error, 'message', 'No error message provided');
+        $type = BodyError::label(data_get($error, 'type'), 'unknown_error');
+        $message = BodyError::message($data, 'No error message provided') ?? 'No error message provided';
 
         // If rate limit, throw so caller can handle retry semantics
         if ($this->isRateLimitError($data)) {

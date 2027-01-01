@@ -6,6 +6,7 @@ namespace Prism\Prism\Providers\XAI\Concerns;
 
 use Illuminate\Http\Client\Response;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Support\BodyError;
 
 trait ValidatesResponses
 {
@@ -13,14 +14,8 @@ trait ValidatesResponses
     {
         $data = $response->json();
 
-        if (! $data || data_get($data, 'error')) {
-            throw PrismException::providerResponseError(vsprintf(
-                'XAI Error:  [%s] %s',
-                [
-                    data_get($data, 'error.type', 'unknown'),
-                    data_get($data, 'error.message', 'unknown'),
-                ]
-            ));
+        if (! $data || BodyError::in($data)) {
+            throw PrismException::providerResponseError('XAI Error:  '.BodyError::line($data));
         }
     }
 }

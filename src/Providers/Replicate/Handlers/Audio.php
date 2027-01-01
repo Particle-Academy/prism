@@ -58,7 +58,7 @@ class Audio
         // Check for errors
         if ($prediction->isFailed()) {
             throw new PrismException(
-                "Replicate TTS prediction failed: {$prediction->error}"
+                "Replicate TTS prediction failed: {$prediction->failure()}"
             );
         }
 
@@ -134,7 +134,7 @@ class Audio
         // Check for errors
         if ($prediction->isFailed()) {
             throw new PrismException(
-                "Replicate STT prediction failed: {$prediction->error}"
+                "Replicate STT prediction failed: {$prediction->failure()}"
             );
         }
 

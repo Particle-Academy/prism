@@ -26,6 +26,7 @@ use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Structured\ResponseBuilder;
 use Prism\Prism\Structured\Step;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\Support\LostToolCall;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
@@ -175,14 +176,8 @@ class Structured
      */
     protected function validateResponse(array $data): void
     {
-        if (! $data || data_get($data, 'error')) {
-            throw PrismException::providerResponseError(vsprintf(
-                'Gemini Error: [%s] %s',
-                [
-                    data_get($data, 'error.code', 'unknown'),
-                    data_get($data, 'error.message', 'unknown'),
-                ]
-            ));
+        if (! $data || BodyError::in($data)) {
+            throw PrismException::providerResponseError('Gemini Error: '.BodyError::line($data, 'code'));
         }
 
         $finishReason = data_get($data, 'candidates.0.finishReason');

@@ -14,6 +14,7 @@ use Prism\Prism\Streaming\Events\TextCompleteEvent;
 use Prism\Prism\Streaming\Events\ThinkingCompleteEvent;
 use Prism\Prism\Streaming\StreamedChoice;
 use Prism\Prism\Streaming\StreamState;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\Support\LostToolCall;
 
 /**
@@ -55,7 +56,7 @@ trait ReportsStreamErrors
             id: EventID::generate(),
             timestamp: time(),
             errorType: $type,
-            message: $read('message') ?? (is_string($error) ? $error : 'No error message provided'),
+            message: $read('message') ?? BodyError::text(data_get($error, 'message')) ?? BodyError::text($error) ?? 'No error message provided',
             recoverable: false,
             failureUsage: $this->streamFailureUsage(),
         );

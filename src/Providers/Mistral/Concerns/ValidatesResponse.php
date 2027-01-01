@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\Mistral\Concerns;
 use Illuminate\Http\Client\Response;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\Mistral\Support\ErrorText;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\ValueObjects\ProviderRateLimit;
 
 trait ValidatesResponse
@@ -19,22 +20,18 @@ trait ValidatesResponse
             throw PrismException::providerResponseError(vsprintf(
                 'Mistral Error: [%s] %s',
                 [
-                    data_get($data, 'type', 'unknown'),
-                    ErrorText::of(data_get($data, 'message')) ?? 'unknown',
+                    BodyError::label(data_get($data, 'type')),
+                    BodyError::text(ErrorText::of(data_get($data, 'message')) ?? data_get($data, 'message')) ?? 'unknown',
                 ]
             ));
         }
 
-        $error = data_get($data, 'error');
-
-        if ($error) {
-            $type = data_get($error, 'type');
-
+        if (BodyError::in($data)) {
             throw PrismException::providerResponseError(vsprintf(
                 'Mistral Error: [%s] %s',
                 [
-                    is_string($type) ? $type : 'unknown',
-                    ErrorText::of(is_array($error) ? ($error['message'] ?? null) : $error) ?? 'unknown',
+                    BodyError::label(data_get($data, 'error.type')),
+                    BodyError::text(ErrorText::of(data_get($data, 'error.message'))) ?? BodyError::message($data, 'unknown'),
                 ]
             ));
         }

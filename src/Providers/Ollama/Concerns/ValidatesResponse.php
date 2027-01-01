@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prism\Prism\Providers\Ollama\Concerns;
 
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Support\BodyError;
 
 trait ValidatesResponse
 {
@@ -13,11 +14,8 @@ trait ValidatesResponse
      */
     protected function validateResponse(array $data): void
     {
-        if (! $data || data_get($data, 'error')) {
-            throw PrismException::providerResponseError(sprintf(
-                'Ollama Error: %s',
-                data_get($data, 'error', 'unknown'),
-            ));
+        if (! $data || BodyError::in($data)) {
+            throw PrismException::providerResponseError('Ollama Error: '.(BodyError::message($data, 'unknown') ?? 'unknown'));
         }
     }
 }

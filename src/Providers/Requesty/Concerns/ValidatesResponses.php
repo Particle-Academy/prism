@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prism\Prism\Providers\Requesty\Concerns;
 
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Support\BodyError;
 
 trait ValidatesResponses
 {
@@ -17,7 +18,7 @@ trait ValidatesResponses
             throw PrismException::providerResponseError('Requesty Error: Empty response');
         }
 
-        if (data_get($data, 'error')) {
+        if (BodyError::in($data)) {
             $this->handleRequestyError($data);
         }
     }
@@ -28,9 +29,11 @@ trait ValidatesResponses
     protected function handleRequestyError(array $data): void
     {
         $error = data_get($data, 'error', []);
-        $code = data_get($error, 'code', 'unknown');
-        $message = data_get($error, 'message', 'Unknown error');
+        $code = data_get($error, 'code');
+        $message = BodyError::message($data) ?? 'Unknown error';
         $metadata = data_get($error, 'metadata', []);
+
+        $provider = BodyError::text(data_get($metadata, 'provider_name'));
 
         if ($code === 403 && isset($metadata['reasons'])) {
             throw PrismException::providerResponseError(sprintf(
@@ -40,17 +43,17 @@ trait ValidatesResponses
             ));
         }
 
-        if (isset($metadata['provider_name'])) {
+        if ($provider !== null) {
             throw PrismException::providerResponseError(sprintf(
                 'Requesty Provider Error (%s): %s',
-                data_get($metadata, 'provider_name'),
+                $provider,
                 $message
             ));
         }
 
         throw PrismException::providerResponseError(sprintf(
             'Requesty Error [%s]: %s',
-            $code,
+            BodyError::label($code),
             $message
         ));
     }

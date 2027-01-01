@@ -36,6 +36,7 @@ use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\ToolCallId;
 use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\Support\FinishReasonText;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
@@ -378,7 +379,7 @@ class Stream
      */
     protected function hasError(array $data): bool
     {
-        return is_array($data['error'] ?? null);
+        return ! in_array($data['error'] ?? null, [null, false, ''], true);
     }
 
     /**
@@ -389,8 +390,8 @@ class Stream
         return new ErrorEvent(
             id: EventID::generate(),
             timestamp: time(),
-            errorType: (string) data_get($data, 'error.code', 'unknown_error'),
-            message: (string) data_get($data, 'error.message', 'No error message provided'),
+            errorType: BodyError::label(data_get($data, 'error.code'), 'unknown_error'),
+            message: BodyError::message($data, 'No error message provided') ?? 'No error message provided',
             recoverable: false,
             failureUsage: $this->streamFailureUsage(),
         );

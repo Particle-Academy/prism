@@ -35,6 +35,7 @@ use Prism\Prism\Streaming\Events\ThinkingEvent;
 use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -291,7 +292,7 @@ class Stream
             id: EventID::generate(),
             timestamp: time(),
             errorType: 'stream_error',
-            message: is_string($data['error']) ? $data['error'] : (string) data_get($data, 'error.message', 'No error message provided'),
+            message: BodyError::message($data, 'No error message provided') ?? 'No error message provided',
             recoverable: false,
             failureUsage: $this->streamFailureUsage(),
         );

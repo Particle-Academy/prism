@@ -48,7 +48,7 @@ class Text
         // Check for errors
         if ($prediction->isFailed()) {
             throw new PrismException(
-                "Replicate prediction failed: {$prediction->error}"
+                "Replicate prediction failed: {$prediction->failure()}"
             );
         }
 
