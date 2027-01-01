@@ -201,3 +201,20 @@ it('sends the reasoning of a finished step when its conversation goes on from th
         ->and($bodies[0])->toContain('PAID_Bob')
         ->and(substr_count($bodies[0], PAUSED_REASONING))->toBe(1);
 })->with('providers that read their reasoning again');
+
+it('carries the id of the OpenAI response at the end of a stream that waits', function (bool $client): void {
+    $bodies = [];
+    $tool = $client ? Tool::as('pay')->for('t')->withStringParameter('to', 't')->clientExecuted() : pausedTool()->requiresApproval();
+    $waiting = pausedStream('openai', $tool, [new UserMessage('pay Bob')], [true], $bodies);
+    $finished = pausedStream('openai', pausedTool(), [new UserMessage('pay Bob')], [true, false], $bodies);
+
+    expect(end($waiting)->additionalContent['response_id'] ?? null)->toBe('resp_1')
+        ->and(end($finished)->additionalContent['response_id'] ?? null)->toBe('resp_1');
+})->with(['an approval' => [false], 'the client' => [true]]);
+
+it('carries no id at the end of a stream that waits when the reply holds none', function (): void {
+    $bodies = [];
+    $events = pausedStream('openai chat', pausedTool()->requiresApproval(), [new UserMessage('pay Bob')], [true], $bodies);
+
+    expect(end($events)->additionalContent)->toBe([]);
+});
