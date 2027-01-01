@@ -19,10 +19,17 @@ class Embedding implements Arrayable
     ) {}
 
     /**
-     * @param  array<int, int|string|float>  $embedding
+     * Takes the vector itself, or what `toArray()` returns.
+     *
+     * @param  array<int, int|string|float>|array{embedding: array<int, int|string|float>}  $embedding
      */
     public static function fromArray(array $embedding): self
     {
+        if (isset($embedding['embedding']) && is_array($embedding['embedding'])) {
+            return new self(embedding: $embedding['embedding']);
+        }
+
+        /** @var array<int, int|string|float> $embedding */
         return new self(embedding: $embedding);
     }
 
