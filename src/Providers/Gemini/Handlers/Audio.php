@@ -7,6 +7,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Prism\Prism\Audio\AudioResponse;
 use Prism\Prism\Audio\TextToSpeechRequest;
 use Prism\Prism\Providers\Gemini\Concerns\ValidatesResponse;
+use Prism\Prism\Support\RequestPath;
 use Prism\Prism\ValueObjects\GeneratedAudio;
 
 class Audio
@@ -19,7 +20,7 @@ class Audio
     {
         $mapper = new TextToSpeechRequestMapper($request);
 
-        $response = $this->client->post("{$request->model()}:generateContent", $mapper->toPayload());
+        $response = $this->client->post(RequestPath::name($request->model(), 'model name').':generateContent', $mapper->toPayload());
 
         if (! $response->successful()) {
             throw new Exception('Failed to generate audio: '.$response->body());

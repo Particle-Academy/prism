@@ -15,6 +15,7 @@ use Illuminate\Support\ItemNotFoundException;
 use Illuminate\Support\MultipleItemsFoundException;
 use Prism\Prism\Contracts\Message;
 use Prism\Prism\Enums\FinishReason;
+use Prism\Prism\Enums\ToolChoice;
 use Prism\Prism\Exceptions\PrismDuplicateToolCallId;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismInvalidToolCallId;
@@ -51,6 +52,7 @@ use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Tool;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
 use Prism\Prism\ValueObjects\Messages\ToolResultMessage;
+use Prism\Prism\ValueObjects\Messages\UserMessage;
 use Prism\Prism\ValueObjects\StepContext;
 use Prism\Prism\ValueObjects\StepRejection;
 use Prism\Prism\ValueObjects\ToolApprovalRequest;
@@ -478,10 +480,17 @@ trait CallsTools
      * step and stream end with FinishReason::ToolCalls so the consumer can
      * collect the pending calls and resume.
      *
+     * `$additionalContent` is what the handler puts on the step it finishes
+     * after running its calls. A conversation rebuilt from the stream reads it
+     * there, and the provider may need it back with the results.
+     * `$endContent` is what it puts on the end of the stream.
+     *
      * @param  list<string>  $droppedToolCallIds
+     * @param  array<string, mixed>  $additionalContent
+     * @param  array<string, mixed>  $endContent
      * @return Generator<StepFinishEvent|StreamEndEvent>
      */
-    protected function yieldToolCallsFinishEvents(StreamState $state, array $droppedToolCallIds = []): Generator
+    protected function yieldToolCallsFinishEvents(StreamState $state, array $droppedToolCallIds = [], array $additionalContent = [], array $endContent = []): Generator
     {
         // The STEP's usage, not the running total. `$state->usage()` is the
         // whole turn so far and belongs on the StreamEndEvent below; handed to
@@ -490,6 +499,8 @@ trait CallsTools
             id: EventID::generate(),
             timestamp: time(),
             usage: $state->takeStepUsage(),
+            additionalContent: $additionalContent,
+            finishReason: FinishReason::ToolCalls,
             droppedToolCallIds: $droppedToolCallIds,
         );
 
@@ -499,6 +510,7 @@ trait CallsTools
             finishReason: FinishReason::ToolCalls,
             usage: $state->usage(),
             citations: $state->citations() !== [] ? $state->citations() : null,
+            additionalContent: $endContent,
         );
     }
 
@@ -542,7 +554,70 @@ trait CallsTools
      */
     protected function resolveToolApprovalsAndYieldEvents(StructuredRequest|TextRequest $request, string $messageId): Generator
     {
-        yield from $this->resolveOrRehearseToolApprovals($request, $messageId, true);
+        $answered = [];
+
+        foreach ($this->resolveOrRehearseToolApprovals($request, $messageId, true) as $key => $event) {
+            if ($event instanceof ToolResultEvent) {
+                $answered[$event->toolResult->toolCallId] = true;
+            }
+
+            yield $key => $event;
+        }
+
+        if ($this->goesOnAfterForcedCall($request, $answered)) {
+            // A choice the provider does not take is still refused, not forgotten.
+            ReplayPreflight::buildTools(static::class, $request);
+            $request->resetToolChoice();
+        }
+    }
+
+    /**
+     * Whether the request goes on with a turn that waited, and the turn already
+     * made the call its tool choice forces. A handler takes the choice back
+     * after a step with calls; a step that waited ended the run before that.
+     *
+     * @param  array<string, true>  $answered  the call ids that got a result just now
+     */
+    private function goesOnAfterForcedCall(StructuredRequest|TextRequest $request, array $answered): bool
+    {
+        $choice = $request->toolChoice();
+
+        if (! is_string($choice) && $choice !== ToolChoice::Any) {
+            return false;
+        }
+
+        $newestStep = null;
+        $called = [];
+
+        foreach (array_reverse($request->messagesBeforeResume()) as $message) {
+            if ($message instanceof UserMessage) {
+                break;
+            }
+
+            if (! $message instanceof AssistantMessage) {
+                continue;
+            }
+
+            $newestStep ??= $message;
+            $called = [...$called, ...array_map(fn (ToolCall $call): string => $call->name, $message->toolCalls)];
+        }
+
+        if (! $newestStep instanceof AssistantMessage || (is_string($choice) && ! in_array($choice, $called, true))) {
+            return false;
+        }
+
+        $ofTheClient = array_map(
+            fn (Tool $tool): string => $tool->name(),
+            array_filter($request->tools(), fn (Tool $tool): bool => $tool->isClientExecuted()),
+        );
+
+        foreach ($newestStep->toolCalls as $call) {
+            if (isset($answered[$call->id]) || in_array($call->name, $ofTheClient, true)) {
+                return true;
+            }
+        }
+
+        return $newestStep->toolApprovalRequests !== [];
     }
 
     /**

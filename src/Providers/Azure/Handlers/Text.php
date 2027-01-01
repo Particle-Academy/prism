@@ -19,6 +19,7 @@ use Prism\Prism\Providers\Azure\Maps\ToolCallMap;
 use Prism\Prism\Providers\Azure\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Azure\Maps\ToolMap;
 use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\LostToolCall;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\Text\Response as TextResponse;
@@ -57,9 +58,14 @@ class Text
 
         $finishReason = $this->mapFinishReason($data);
 
-        return match (ToolCallPieces::endWith($finishReason, data_get($data, 'choices.0.message.tool_calls')) ? FinishReason::ToolCalls : $finishReason) {
-            FinishReason::ToolCalls => $this->handleToolCalls($data, $request),
-            FinishReason::Stop => $this->handleStop($data, $request),
+        LostToolCall::refuseUnread('Azure', $finishReason, data_get($data, 'choices.0.message'));
+
+        if (ToolCallPieces::endWith($finishReason, data_get($data, 'choices.0.message.tool_calls'))) {
+            return $this->handleToolCalls($data, $request);
+        }
+
+        return match ($finishReason) {
+            FinishReason::ToolCalls, FinishReason::Stop => $this->handleStop($data, $request),
             FinishReason::Length => throw new PrismException('Azure: max tokens exceeded'),
             FinishReason::ContentFilter => throw new PrismException('Azure: content filter triggered'),
             default => throw new PrismException('Azure: unknown finish reason'),
@@ -87,6 +93,7 @@ class Text
             toolApprovalRequests: $approvalRequests,
         ));
         $request->addMessage(new ToolResultMessage($toolResults));
+        $request->resetToolChoice();
 
         if (! $hasPendingToolCalls && $this->shouldContinue($request)) {
             return $this->handle($request);
@@ -160,7 +167,7 @@ class Text
         $this->responseBuilder->addStep(new Step(
             text: data_get($data, 'choices.0.message.content') ?? '',
             finishReason: $toolCalls === null ? $this->mapFinishReason($data) : FinishReason::ToolCalls,
-            toolCalls: $toolCalls ?? ToolCallIds::receivedOnChat(ToolCallMap::map(data_get($data, 'choices.0.message.tool_calls', [])), $request->messages()),
+            toolCalls: $toolCalls ?? ToolCallIds::receivedOnChat(ToolCallMap::map(data_get($data, 'choices.0.message.tool_calls') ?? []), $request->messages()),
             toolResults: $toolResults,
             providerToolCalls: [],
             usage: new Usage(

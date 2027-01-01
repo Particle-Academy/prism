@@ -40,6 +40,10 @@ trait MapsFinishReason
             return FinishReason::ToolCalls;
         }
 
+        if ($topLevelStatus === 'completed' && OutputItems::hostedToolFollowsOpenCall($output)) {
+            return FinishReason::ToolCalls;
+        }
+
         return FinishReasonMap::map(
             data_get($data, 'output.{last}.status', ''),
             data_get($data, 'output.{last}.type', ''),

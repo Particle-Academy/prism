@@ -216,6 +216,22 @@ class ReplayPreflight
     }
 
     /**
+     * Builds the tools and the tool choice of a request as its handler does, so
+     * that what the handler would refuse is refused here.
+     */
+    public static function buildTools(string $handler, TextRequest|StructuredRequest $request): void
+    {
+        // An application may extend one of ours.
+        foreach ([$handler, ...class_parents($handler) ?: []] as $class) {
+            if (preg_match(self::HANDLER, $class, $match) === 1) {
+                RequestTools::build($match[1], $request);
+
+                return;
+            }
+        }
+    }
+
+    /**
      * The handler that sends a request for this provider. A provider class of
      * this package, or one extending it, sends with that provider's handlers;
      * any other provider is a custom one, and there is none.

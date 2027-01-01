@@ -88,6 +88,7 @@ class OpenAI extends Provider implements DescribesProjectedPayload
         public readonly ?string $organization,
         public readonly ?string $project,
         public readonly string $apiFormat = 'responses',
+        public readonly bool $streamUsage = false,
     ) {}
 
     /** @return list<Model> */
@@ -116,7 +117,7 @@ class OpenAI extends Provider implements DescribesProjectedPayload
         try {
             $this->markRequestFormat($request);
 
-            return RequestPayloadMap::project($request, $mode, $this->apiFormat === 'chat_completions');
+            return RequestPayloadMap::project($request, $mode, $this->apiFormat === 'chat_completions', $this->asksForStreamUsage());
         } catch (Throwable $error) {
             throw TraceArguments::remove($error);
         }
@@ -223,7 +224,7 @@ class OpenAI extends Provider implements DescribesProjectedPayload
         $this->markRequestFormat($request);
 
         $handler = $this->apiFormat === 'chat_completions'
-            ? new ChatCompletionsStream($this->client($request->clientOptions(), $request->clientRetry()))
+            ? new ChatCompletionsStream($this->client($request->clientOptions(), $request->clientRetry()), $this->asksForStreamUsage())
             : new Stream($this->client($request->clientOptions(), $request->clientRetry()));
 
         return $handler->handle($request);
@@ -335,6 +336,18 @@ class OpenAI extends Provider implements DescribesProjectedPayload
             413 => throw PrismRequestTooLargeException::make(ProviderName::OpenAI),
             default => $this->handleResponseErrors($e),
         };
+    }
+
+    /**
+     * Whether a Chat Completions stream asks for its usage. OpenAI takes the
+     * field at every address of its own; another server may refuse a request
+     * with a field it does not know, so there the configuration decides.
+     */
+    protected function asksForStreamUsage(): bool
+    {
+        $host = strtolower((string) parse_url($this->url, PHP_URL_HOST));
+
+        return $this->streamUsage || $host === 'api.openai.com' || str_ends_with($host, '.api.openai.com');
     }
 
     protected function handleResponseErrors(RequestException $e): never

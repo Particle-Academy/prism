@@ -9,6 +9,7 @@ use Illuminate\Http\Client\Response as ClientResponse;
 use Illuminate\Support\Arr;
 use Prism\Prism\Providers\Z\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\Z\Concerns\MapsUsage;
+use Prism\Prism\Providers\Z\Concerns\ValidatesResponses;
 use Prism\Prism\Providers\Z\Maps\StructuredMap;
 use Prism\Prism\Structured\Request;
 use Prism\Prism\Structured\Response as StructuredResponse;
@@ -21,6 +22,7 @@ class Structured
 {
     use MapsFinishReason;
     use MapsUsage;
+    use ValidatesResponses;
 
     protected ResponseBuilder $responseBuilder;
 
@@ -34,6 +36,9 @@ class Structured
         $response = $this->sendRequest($request);
 
         $data = $response->json();
+        $data = is_array($data) ? $data : [];
+
+        $this->validateResponse($data);
 
         $content = data_get($data, 'choices.0.message.content');
 

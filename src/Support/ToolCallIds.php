@@ -96,6 +96,15 @@ class ToolCallIds
     }
 
     /**
+     * Whether received() made this id, for a call that arrived without one on
+     * a format that pairs by name.
+     */
+    public static function isMintedForNamePairing(string $id): bool
+    {
+        return preg_match('/\A(?:gm|vx|ol)_[0-9A-HJKMNP-TV-Z]{26}\z/i', $id) === 1;
+    }
+
+    /**
      * The id of a call as a provider sent it: the string it gave, or an
      * empty one when it gave none. An empty id is given one by
      * receivedOnChat() on the formats that pair a result by the call's id.

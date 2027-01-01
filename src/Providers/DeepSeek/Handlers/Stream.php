@@ -190,7 +190,7 @@ class Stream
             }
 
             if ($this->hasToolCalls($data)) {
-                $toolCalls = $this->extractToolCalls($data, $toolCalls);
+                $toolCalls = $this->readWithFailureUsage(fn (): array => $this->extractToolCalls($data, $toolCalls));
             }
 
             $rawFinishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
@@ -429,6 +429,10 @@ class Stream
             );
         }
 
+        // DeepSeek rejects a later request whose tool call turn lacks the reasoning that led to it
+        $reasoningContent = $this->state->currentThinking();
+        $stepAdditionalContent = $reasoningContent !== '' ? ['reasoning_content' => $reasoningContent] : [];
+
         $toolResults = [];
         $hasPendingToolCalls = false;
         yield from $this->callToolsAndYieldEventsWithPending($request->tools(), $mappedToolCalls, $this->state->messageId(), $toolResults, $hasPendingToolCalls, $request);
@@ -437,7 +441,7 @@ class Stream
             // Client-executed or approval-required tool calls: end the stream
             // with FinishReason::ToolCalls so the consumer resolves and resumes.
             $this->state->markStepFinished();
-            yield from $this->yieldToolCallsFinishEvents($this->state);
+            yield from $this->yieldToolCallsFinishEvents($this->state, additionalContent: $stepAdditionalContent);
 
             return;
         }
@@ -455,16 +459,11 @@ class Stream
             id: EventID::generate(),
             timestamp: time(),
             usage: $stepUsage,
+            additionalContent: $stepAdditionalContent,
             finishReason: FinishReason::ToolCalls,
         );
 
-        // DeepSeek rejects a later request whose tool call turn lacks the reasoning that led to it
-        $reasoningContent = $this->state->currentThinking();
-        $request->addMessage(new AssistantMessage(
-            $text,
-            $mappedToolCalls,
-            $reasoningContent !== '' ? ['reasoning_content' => $reasoningContent] : []
-        ));
+        $request->addMessage(new AssistantMessage($text, $mappedToolCalls, $stepAdditionalContent));
         $request->addMessage(new ToolResultMessage($toolResults));
         $request->resetToolChoice();
 

@@ -5,8 +5,10 @@ declare(strict_types=1);
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Prism\Prism\Enums\Provider;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismStructuredDecodingException;
 use Prism\Prism\Facades\Prism;
+use Prism\Prism\Facades\Tool;
 use Prism\Prism\Schema\BooleanSchema;
 use Prism\Prism\Schema\ObjectSchema;
 use Prism\Prism\Schema\StringSchema;
@@ -175,6 +177,41 @@ it('throws enriched exception when content is empty', function (): void {
         ->asStructured()
     )->toThrow(PrismStructuredDecodingException::class);
 });
+
+it('throws the error OpenRouter sends in the body of a 200 response', function (array $error, string $message): void {
+    Http::fake([
+        'v1/chat/completions' => Http::response(['id' => 'gen-abc123', 'error' => $error]),
+    ])->preventStrayRequests();
+
+    $schema = new ObjectSchema('output', 'the output object', [new StringSchema('data', 'Some data')], ['data']);
+
+    expect(fn () => Prism::structured()
+        ->withSchema($schema)
+        ->using(Provider::OpenRouter, 'openai/gpt-4o')
+        ->withPrompt('Give me some data')
+        ->asStructured()
+    )->toThrow(PrismException::class, $message);
+})->with([
+    'an error of OpenRouter' => [
+        ['code' => 429, 'message' => 'Rate limit exceeded', 'metadata' => ['error_type' => 'rate_limit_exceeded']],
+        'OpenRouter Error [429]: Rate limit exceeded',
+    ],
+    'an error of the provider' => [
+        ['code' => 502, 'message' => 'Provider returned error', 'metadata' => ['provider_name' => 'Azure', 'raw' => '{"error":{"message":"The server had an error"}}']],
+        'OpenRouter Provider Error (Azure): The server had an error',
+    ],
+]);
+
+it('throws when a structured reply ends with tool calls and holds none', function (?string $content, int $maxSteps): void {
+    config()->set('prism.providers.openrouter.api_key', 'k');
+    Http::fake(fn () => Http::response(['id' => 'c', 'model' => 'm', 'choices' => [['index' => 0, 'message' => ['role' => 'assistant', 'content' => $content], 'finish_reason' => 'tool_calls']], 'usage' => ['prompt_tokens' => 1, 'completion_tokens' => 1, 'total_tokens' => 2]]));
+
+    expect(fn () => Prism::structured()->using('openrouter', 'm')->withTools([Tool::as('pay')->for('t')->withStringParameter('to', 't')->using(fn (string $to): string => 'PAID')])->withMaxSteps($maxSteps)
+        ->withSchema(new ObjectSchema('reply', 'r', [new StringSchema('answer', 'a')], ['answer']))->withPrompt('GO')->asStructured()
+    )->toThrow(PrismException::class, 'OpenRouter: the reply ended as "tool_calls" but holds no function call.');
+
+    Http::assertSentCount(1);
+})->with(['a document' => ['{"answer":"DONE"}'], 'another text' => ['hello'], 'no text' => [null]])->with(['one step' => [1], 'three steps' => [3]]);
 
 it('includes raw response context in decoding exception', function (): void {
     FixtureResponse::fakeResponseSequence('v1/chat/completions', 'openrouter/structured-empty-content');

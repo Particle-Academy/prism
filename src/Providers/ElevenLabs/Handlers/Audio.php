@@ -13,6 +13,7 @@ use Prism\Prism\Audio\TextResponse;
 use Prism\Prism\Audio\TextToSpeechRequest;
 use Prism\Prism\Concerns\GeneratesAudioFilename;
 use Prism\Prism\Providers\ElevenLabs\Maps\TextToSpeechRequestMapper;
+use Prism\Prism\Support\RequestPath;
 use Prism\Prism\ValueObjects\GeneratedAudio;
 
 class Audio
@@ -25,7 +26,7 @@ class Audio
     {
         $mapper = new TextToSpeechRequestMapper($request);
 
-        $response = $this->client->post('text-to-speech/'.$request->voice(), $mapper->toPayload());
+        $response = $this->client->post('text-to-speech/'.RequestPath::segment($request->voice(), 'voice'), $mapper->toPayload());
 
         if (! $response->successful()) {
             throw new Exception('Failed to generate audio: '.$response->body());

@@ -9,6 +9,7 @@ use Prism\Prism\Contracts\PrismRequest;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\Anthropic\Support\ContentBlocks;
 use Prism\Prism\Streaming\EventID;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\Support\ToolCallIds;
 
 trait HandlesHttpRequests
@@ -67,14 +68,8 @@ trait HandlesHttpRequests
     {
         $data = $this->httpResponse->json();
 
-        if (data_get($data, 'type') === 'error') {
-            throw PrismException::providerResponseError(vsprintf(
-                'Anthropic Error: [%s] %s',
-                [
-                    data_get($data, 'error.type', 'unknown'),
-                    data_get($data, 'error.message'),
-                ]
-            ));
+        if (data_get($data, 'type') === 'error' || BodyError::endsReply($data)) {
+            throw PrismException::providerResponseError('Anthropic Error: '.BodyError::line($data));
         }
     }
 }

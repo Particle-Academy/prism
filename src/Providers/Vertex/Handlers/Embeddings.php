@@ -10,6 +10,7 @@ use Illuminate\Support\Arr;
 use Prism\Prism\Embeddings\Request;
 use Prism\Prism\Embeddings\Response as EmbeddingsResponse;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Support\RequestPath;
 use Prism\Prism\ValueObjects\Embedding;
 use Prism\Prism\ValueObjects\EmbeddingsUsage;
 use Prism\Prism\ValueObjects\Meta;
@@ -56,7 +57,7 @@ class Embeddings
 
         /** @var Response $response */
         $response = $this->client->post(
-            "{$this->model}:predict",
+            RequestPath::name($this->model, 'model name').':predict',
             Arr::whereNotNull([
                 'instances' => [
                     [

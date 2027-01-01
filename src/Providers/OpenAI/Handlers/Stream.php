@@ -44,6 +44,7 @@ use Prism\Prism\Streaming\Events\ToolCallDeltaEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\MessagePartWithCitations;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -118,10 +119,12 @@ class Stream
             }
 
             if ($data['type'] === 'error') {
-                $code = data_get($data, 'error.code', 'unknown_error');
-                $message = data_get($data, 'error.message', 'No error message provided');
+                // The API writes the fields of the error into the event itself.
+                $event = BodyError::in($data) ? $data : ['error' => ['code' => $data['code'] ?? null, 'message' => $data['message'] ?? null]];
+                $code = BodyError::label(data_get($event, 'error.code'), 'unknown_error');
+                $message = BodyError::message($event, 'No error message provided') ?? 'No error message provided';
 
-                if ($code === 'rate_limit_exceeded') {
+                if ($this->isRateLimit($event)) {
                     throw (new PrismRateLimitedException([]))->withStreamFailureUsage($this->streamFailureUsage());
                 }
 
@@ -535,16 +538,27 @@ class Stream
         }
 
         if (data_get($data, 'type') === 'response.failed') {
+            if ($this->isRateLimit($response)) {
+                throw (new PrismRateLimitedException([]))->withStreamFailureUsage($this->streamFailureUsage());
+            }
+
             yield new ErrorEvent(
                 id: EventID::generate(),
                 timestamp: time(),
-                errorType: (string) data_get($response, 'error.code', 'response_failed'),
-                message: (string) data_get($response, 'error.message', 'The response failed.'),
+                errorType: BodyError::label(data_get($response, 'error.code'), 'response_failed'),
+                message: BodyError::message($response, 'The response failed.') ?? 'The response failed.',
                 recoverable: false,
                 metadata: Arr::whereNotNull(['response_id' => data_get($response, 'id')]),
                 failureUsage: $this->streamFailureUsage(),
             );
         }
+    }
+
+    /** @param  array<string, mixed>  $data  what holds the error */
+    protected function isRateLimit(array $data): bool
+    {
+        return data_get($data, 'error.code') === 'rate_limit_exceeded'
+            || data_get($data, 'error.type') === 'rate_limit_exceeded';
     }
 
     /**
@@ -871,7 +885,12 @@ class Stream
             // Client-executed or approval-required tool calls: end the stream
             // with FinishReason::ToolCalls so the consumer resolves and resumes.
             $this->state->markStepFinished();
-            yield from $this->yieldToolCallsFinishEvents($this->state, $this->state->functionCalls()->droppedIds());
+            yield from $this->yieldToolCallsFinishEvents(
+                $this->state,
+                $this->state->functionCalls()->droppedIds(),
+                $this->stepAdditionalContent(),
+                Arr::whereNotNull(['response_id' => $this->state->metadata()['response_id'] ?? null]),
+            );
 
             return;
         }

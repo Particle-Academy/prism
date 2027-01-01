@@ -44,6 +44,9 @@ return [
             'organization' => env('OPENAI_ORGANIZATION', null),
             'project' => env('OPENAI_PROJECT', null),
             'api_format' => env('OPENAI_API_FORMAT', 'responses'),
+            // Ask a server other than OpenAI for the usage of a Chat Completions
+            // stream. OpenAI itself is always asked.
+            'stream_usage' => env('OPENAI_STREAM_USAGE', false),
         ],
         'anthropic' => [
             'allow_private_per_call_url' => env('ANTHROPIC_ALLOW_PRIVATE_PER_CALL_URL', false),

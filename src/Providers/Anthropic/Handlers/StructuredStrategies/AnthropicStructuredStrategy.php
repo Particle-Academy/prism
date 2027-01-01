@@ -26,5 +26,8 @@ abstract class AnthropicStructuredStrategy
 
     abstract public function mutateResponse(HttpResponse $httpResponse, PrismResponse $prismResponse): PrismResponse;
 
+    /** For a reply that ends the run and holds no document. By default the response builder reads its text. */
+    public function refuseWithoutDocument(HttpResponse $httpResponse, PrismResponse $prismResponse): void {}
+
     abstract protected function checkStrategySupport(): void;
 }

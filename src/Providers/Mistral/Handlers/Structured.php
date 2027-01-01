@@ -9,6 +9,7 @@ use Illuminate\Http\Client\Response as ClientResponse;
 use Illuminate\Support\Arr;
 use Prism\Prism\Concerns\CallsTools;
 use Prism\Prism\Enums\FinishReason;
+use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\Mistral\Concerns\ExtractsText;
 use Prism\Prism\Providers\Mistral\Concerns\ExtractsThinking;
 use Prism\Prism\Providers\Mistral\Concerns\MapsFinishReason;
@@ -76,7 +77,14 @@ class Structured
         $finishReason = $this->mapFinishReason($data);
         $calls = data_get($data, 'choices.0.message.tool_calls');
 
-        LostToolCall::refuse('Mistral', data_get($data, 'choices.0.finish_reason'), $finishReason, ToolCallPieces::holdsCall($calls));
+        $holdsCall = ToolCallPieces::holdsCall($calls);
+
+        LostToolCall::refuse('Mistral', data_get($data, 'choices.0.finish_reason'), $finishReason, $holdsCall);
+
+        // There is no call to run, and asking again would only repeat the request.
+        if ($finishReason === FinishReason::ToolCalls && ! $holdsCall) {
+            throw new PrismException('Mistral: the reply ended as "tool_calls" but holds no function call.');
+        }
 
         if (ToolCallPieces::endWith($finishReason, $calls)) {
             return $this->handleToolCalls($data, $request, $response);

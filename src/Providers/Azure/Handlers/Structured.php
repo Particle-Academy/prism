@@ -47,6 +47,10 @@ class Structured
         $this->validateResponse($data);
         $this->throwOnRefusal($data);
 
+        if (in_array(data_get($data, 'choices'), [null, []], true)) {
+            throw new PrismException('Azure: unknown finish reason');
+        }
+
         return $this->createResponse($request, $data);
     }
 
@@ -86,16 +90,6 @@ class Structured
             return is_array($data) ? $data : [];
         } catch (RequestException $e) {
             $this->provider->handleRequestException($request->model(), $e);
-        }
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function validateResponse(array $data): void
-    {
-        if ($data === []) {
-            throw PrismException::providerResponseError('Azure Error: Empty response');
         }
     }
 

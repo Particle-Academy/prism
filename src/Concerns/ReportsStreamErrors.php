@@ -14,6 +14,7 @@ use Prism\Prism\Streaming\Events\TextCompleteEvent;
 use Prism\Prism\Streaming\Events\ThinkingCompleteEvent;
 use Prism\Prism\Streaming\StreamedChoice;
 use Prism\Prism\Streaming\StreamState;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\Support\LostToolCall;
 
 /**
@@ -24,13 +25,13 @@ use Prism\Prism\Support\LostToolCall;
 trait ReportsStreamErrors
 {
     /**
-     * @param  mixed  $error  what the chunk holds as its error; null, false and '' are none
+     * @param  mixed  $error  what the chunk holds as its error; one whose values are all empty is none
      *
      * @throws PrismRateLimitedException
      */
     protected function streamErrorEvent(mixed $error): ?ErrorEvent
     {
-        if (in_array($error, [null, false, ''], true)) {
+        if (! BodyError::holds($error)) {
             return null;
         }
 
@@ -55,7 +56,7 @@ trait ReportsStreamErrors
             id: EventID::generate(),
             timestamp: time(),
             errorType: $type,
-            message: $read('message') ?? (is_string($error) ? $error : 'No error message provided'),
+            message: $read('message') ?? BodyError::text(data_get($error, 'message')) ?? BodyError::text($error) ?? 'No error message provided',
             recoverable: false,
             failureUsage: $this->streamFailureUsage(),
         );
@@ -87,8 +88,16 @@ trait ReportsStreamErrors
     {
         $read = StreamedChoice::first($chunk, $provider, $holds);
 
+        if (BodyError::givesNoReason($chunk)) {
+            $this->state->noteUnexplainedError();
+        }
+
         if (is_array($chunk) && ! in_array($chunk['choices'] ?? null, [null, '', []], true)) {
             $this->state->noteChoices(($read['choices'] ?? []) !== []);
+        }
+
+        if (LostToolCall::isUnread(data_get($read, "choices.0.{$holds}"))) {
+            $this->state->noteUnreadCall();
         }
 
         return $read;
@@ -99,13 +108,14 @@ trait ReportsStreamErrors
      * of the provider says that the reply is whole, and it says nothing about a
      * call: one that stands without a finish reason may be cut off. The same is
      * so when only choices with another index came, as the reply Prism reads
-     * never did. That is reported and the step ends in an error.
+     * never did, and when an error without a reason is all that came. That is
+     * reported and the step ends in an error.
      *
      * @return Generator<int, ErrorEvent, mixed, FinishReason>
      */
     protected function endWithoutReason(string $provider, bool $holdsCall): Generator
     {
-        if ($this->state->hasEndMark() && ! $holdsCall && ! $this->state->holdsOnlyOtherChoices()) {
+        if ($this->state->hasEndMark() && ! $holdsCall && ! $this->state->holdsOnlyOtherChoices() && ! $this->state->holdsOnlyAnError()) {
             return FinishReason::Stop;
         }
 
@@ -126,7 +136,8 @@ trait ReportsStreamErrors
      */
     protected function refuseLostCall(string $provider, mixed $reason, FinishReason $finishReason, bool $holdsCall): void
     {
-        $lost = LostToolCall::text($reason, $finishReason, $holdsCall);
+        $lost = LostToolCall::text($reason, $finishReason, $holdsCall)
+            ?? LostToolCall::unreadText($finishReason, $holdsCall, $this->state->holdsUnreadCall());
 
         if ($lost !== null) {
             throw (new PrismStreamDecodeException($provider, reason: $lost))->withStreamFailureUsage($this->streamFailureUsage());

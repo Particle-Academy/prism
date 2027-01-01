@@ -8,6 +8,7 @@ use Prism\Prism\Batch\BatchJob;
 use Prism\Prism\Batch\BatchJobRequestCounts;
 use Prism\Prism\Batch\BatchStatus;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Support\BodyError;
 
 trait HandlesBatchResponse
 {
@@ -16,14 +17,8 @@ trait HandlesBatchResponse
      */
     protected function handleResponseErrors(?array $data): void
     {
-        if (data_get($data, 'type') === 'error') {
-            throw PrismException::providerResponseError(vsprintf(
-                'Anthropic Error: [%s] %s',
-                [
-                    data_get($data, 'error.type', 'unknown'),
-                    data_get($data, 'error.message'),
-                ]
-            ));
+        if (data_get($data, 'type') === 'error' || BodyError::endsReply($data, 'id')) {
+            throw PrismException::providerResponseError('Anthropic Error: '.BodyError::line($data));
         }
     }
 

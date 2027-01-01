@@ -36,6 +36,7 @@ use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
 use Prism\Prism\Streaming\ToolCallId;
 use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\Support\FinishReasonText;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
@@ -55,7 +56,7 @@ class Stream
 
     protected StreamState $state;
 
-    public function __construct(protected PendingRequest $client)
+    public function __construct(protected PendingRequest $client, protected bool $asksForUsage = false)
     {
         $this->state = new StreamState;
     }
@@ -96,12 +97,28 @@ class Stream
         $failed = false;
         $stepFinishReason = null;
         $endedAs = null;
-        $lateUsage = null;
+        $usage = null;
+        $callsToRun = false;
+        $usageFollows = data_get(RequestPayloadMap::chatStreamOptions($request, $this->asksForUsage), 'include_usage') === true;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
-            $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($response->getBody()));
+            $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($this->streamBody($response->getBody(), $callsToRun)), $callsToRun);
 
             if ($data === null) {
+                // A server may keep the connection open after its end mark.
+                if ($this->streamBrokeOff || ($callsToRun && $this->state->hasEndMark())) {
+                    break;
+                }
+
+                continue;
+            }
+
+            // The last one counts: it stands for the whole reply, also where a
+            // server sends the count so far with every chunk.
+            $usage = $this->extractUsage($data) ?? $usage;
+
+            // The calls are complete: of what comes after them, only usage counts.
+            if ($callsToRun) {
                 continue;
             }
 
@@ -129,8 +146,6 @@ class Stream
 
             // An error ends the reply: of what comes after it, only usage counts.
             if ($failed) {
-                $lateUsage = $this->extractUsage($data) ?? $lateUsage;
-
                 continue;
             }
 
@@ -138,7 +153,6 @@ class Stream
                 yield from $this->handleErrors($data, $request);
 
                 $failed = true;
-                $lateUsage = $this->extractUsage($data) ?? $lateUsage;
 
                 continue;
             }
@@ -160,7 +174,7 @@ class Stream
             }
 
             if ($this->hasToolCalls($data)) {
-                $toolCalls = $this->extractToolCalls($data, $toolCalls);
+                $toolCalls = $this->readWithFailureUsage(fn (): array => $this->extractToolCalls($data, $toolCalls));
 
                 // Some servers send the last fragment and the finish reason in
                 // one chunk; that chunk must still reach the finish handling.
@@ -169,7 +183,7 @@ class Stream
                 }
             }
 
-            if ($this->mapFinishReason($data) === FinishReason::ToolCalls) {
+            if ($toolCalls !== [] && $this->mapFinishReason($data) === FinishReason::ToolCalls) {
                 // Complete any ongoing text
                 if ($this->state->hasTextStarted() && $text !== '') {
                     $this->state->markTextCompleted();
@@ -181,9 +195,13 @@ class Stream
                     );
                 }
 
-                yield from $this->handleToolCalls($request, $text, $toolCalls, $depth);
+                $callsToRun = true;
 
-                return;
+                if (! $usageFollows) {
+                    break;
+                }
+
+                continue;
             }
 
             $content = data_get($data, 'choices.0.delta.content', '') ?? '';
@@ -238,16 +256,11 @@ class Stream
 
                 $this->state->withFinishReason($finishReason);
 
-                $usage = $this->extractUsage($data);
-                if ($usage instanceof Usage) {
-                    $this->state->addUsage($usage);
-                }
-
                 // `stop`: the text of its chunk comes before the calls.
-                if (ToolCallPieces::endWith($finishReason, $toolCalls)) {
-                    yield from $this->handleToolCalls($request, $text, $toolCalls, $depth);
+                $callsToRun = ToolCallPieces::endWith($finishReason, $toolCalls);
 
-                    return;
+                if ($callsToRun && ! $usageFollows) {
+                    break;
                 }
             }
         }
@@ -260,11 +273,17 @@ class Stream
 
         yield from $this->completeFailedBlocks($this->state);
 
-        if ($failed) {
-            if ($lateUsage instanceof Usage) {
-                $this->state->addUsage($lateUsage);
-            }
+        if ($usage instanceof Usage) {
+            $this->state->addUsage($usage);
+        }
 
+        if ($callsToRun) {
+            yield from $this->handleToolCalls($request, $text, $toolCalls, $depth);
+
+            return;
+        }
+
+        if ($failed) {
             $stepFinishReason = FinishReason::Error;
         }
 
@@ -451,7 +470,7 @@ class Stream
      */
     protected function hasError(array $data): bool
     {
-        return ! in_array($data['error'] ?? null, [null, false, ''], true);
+        return BodyError::in($data);
     }
 
     /**
@@ -491,7 +510,7 @@ class Stream
                 ->withOptions(['stream' => true])
                 ->throw()
                 ->post('chat/completions',
-                    RequestPayloadMap::chatStream($request)
+                    RequestPayloadMap::chatStream($request, $this->asksForUsage)
                 );
 
             return $response;

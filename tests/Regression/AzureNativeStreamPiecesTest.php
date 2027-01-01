@@ -134,7 +134,7 @@ it('fails the v1 stream with a piece that cannot be read, and runs nothing', fun
 ]);
 
 it('runs the call of the v1 stream once with the arguments of the first choice', function (array $between): void {
-    expect(azurePiecesSend($between))->toBe(['failed' => 'step limit', 'ran' => ['Bob'], 'text' => '', 'opened' => 1]);
+    expect(azurePiecesSend($between))->toBe(['failed' => null, 'ran' => ['Bob'], 'text' => '', 'opened' => 1]);
 })->with([
     'the first choice alone' => [[[azurePiecesChoice(['arguments' => '{"to":"Bob"}'])]]],
     'another choice before it in the chunk' => [[[azurePiecesChoice(['arguments' => '{"to":"Eve"}'], 1, 'OTHER'), azurePiecesChoice(['arguments' => '{"to":"Bob"}'])]]],
@@ -146,7 +146,7 @@ it('fails the v1 stream with an event that is no object, and runs nothing', func
 })->with(['"x"', '1', 'true', 'false', '[1]', '[{"choices":[]}]', '{"choices":', 'x']);
 
 it('goes on after an event of the v1 stream that says nothing', function (string $event): void {
-    expect(azurePiecesSend(['data: '.$event, [azurePiecesChoice(['arguments' => '{"to":"Bob"}'])]]))->toBe(['failed' => 'step limit', 'ran' => ['Bob'], 'text' => '', 'opened' => 1]);
+    expect(azurePiecesSend(['data: '.$event, [azurePiecesChoice(['arguments' => '{"to":"Bob"}'])]]))->toBe(['failed' => null, 'ran' => ['Bob'], 'text' => '', 'opened' => 1]);
 })->with(['null', '""', '{}', '[]', '']);
 
 it('ends a v1 stream that gave only another choice with an error', function (): void {
@@ -154,4 +154,32 @@ it('ends a v1 stream that gave only another choice with an error', function (): 
     $sent = azurePiecesSend([[azurePiecesChoice(['name' => 'pay', 'arguments' => '{"to":"Eve"}'], 1, 'OTHER')], [['index' => 1, 'delta' => (object) [], 'finish_reason' => 'tool_calls']]], true, $ends);
 
     expect([$sent, $ends])->toBe([['failed' => null, 'ran' => [], 'text' => '', 'opened' => 1], ['incomplete_stream', 'Error']]);
+});
+
+it('reports the usage so far when the v1 stream is refused for a piece of a call', function (): void {
+    config()->set('prism.providers.azure.api_key', 'k');
+    config()->set('prism.providers.azure.url', 'https://offline.invalid/openai/v1');
+    Http::fake()->preventStrayRequests();
+    AzurePiecesTransport::$opened = 0;
+    AzurePiecesTransport::$reply = implode('', array_map(fn (array $call): string => 'data: '.json_encode([
+        'id' => 'c', 'model' => 'm', 'usage' => ['prompt_tokens' => 11, 'completion_tokens' => 3],
+        'choices' => [['index' => 0, 'delta' => ['tool_calls' => [['index' => 0, ...$call]]], 'finish_reason' => null]],
+    ])."\n\n", [
+        ['id' => null, 'type' => 'function', 'function' => ['name' => 'pay', 'arguments' => '{}']],
+        ['id' => 'LateID123'],
+    ]));
+    $usage = null;
+
+    stream_wrapper_unregister('https');
+    stream_wrapper_register('https', AzurePiecesTransport::class);
+
+    try {
+        iterator_to_array(Prism::text()->using('azure', 'm')->withTools([Tool::as('pay')->for('t')->using(fn (): string => 'PAID')])->withPrompt('GO')->asStream(), false);
+    } catch (PrismStreamDecodeException $e) {
+        $usage = $e->streamFailureUsage()?->usage;
+    } finally {
+        stream_wrapper_restore('https');
+    }
+
+    expect([$usage?->promptTokens, $usage?->completionTokens, AzurePiecesTransport::$opened])->toBe([11, 3, 1]);
 });

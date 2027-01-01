@@ -57,7 +57,14 @@ class Structured
 
         $finishReason = $this->mapFinishReason($data);
 
-        LostToolCall::refuse('OpenRouter', data_get($data, 'choices.0.finish_reason'), $finishReason, ToolCallPieces::holdsCall(data_get($data, 'choices.0.message.tool_calls')));
+        $holdsCall = ToolCallPieces::holdsCall(data_get($data, 'choices.0.message.tool_calls'));
+
+        LostToolCall::refuse('OpenRouter', data_get($data, 'choices.0.finish_reason'), $finishReason, $holdsCall);
+
+        // There is no call to run, and asking again would only repeat the request.
+        if ($finishReason === FinishReason::ToolCalls && ! $holdsCall) {
+            throw new PrismException('OpenRouter: the reply ended as "tool_calls" but holds no function call.');
+        }
 
         return match (ToolCallPieces::endWith($finishReason, data_get($data, 'choices.0.message.tool_calls')) ? FinishReason::ToolCalls : $finishReason) {
             FinishReason::ToolCalls => $this->handleToolCalls($data, $request),
@@ -93,16 +100,6 @@ class Structured
         );
 
         return $response->json() ?? [];
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function validateResponse(array $data): void
-    {
-        if ($data === []) {
-            throw PrismException::providerResponseError('OpenRouter Error: Empty response');
-        }
     }
 
     /**

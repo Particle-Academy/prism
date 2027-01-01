@@ -8,6 +8,7 @@
     'organization' => env('OPENAI_ORGANIZATION', null),
     'project' => env('OPENAI_PROJECT', null),
     'api_format' => env('OPENAI_API_FORMAT', 'responses'),
+    'stream_usage' => env('OPENAI_STREAM_USAGE', false),
 ]
 ```
 
@@ -95,6 +96,8 @@ How an entry behaves:
   (see [per-call urls](/getting-started/configuration#per-call-urls-may-not-choose-a-private-address)).
 - **`api_format`** is `chat_completions` (the default, and what vLLM, LM Studio,
   llama.cpp and most gateways speak) or `responses`.
+- **`stream_usage`** asks the endpoint for the token usage of a stream. It is off
+  by default (see [usage of a stream](#usage-of-a-chat-completions-stream)).
 - **The name is yours, and it cannot take over a built-in.** It must start with
   an ASCII letter or digit and contain only ASCII letters, digits, `.`, `_` and
   `-`, up to 64 characters. An entry named after a built-in provider (`openai`,
@@ -104,6 +107,47 @@ How an entry behaves:
 - **The entry name is the provider name.** Telemetry events carry `my-vllm` as
   the provider, not `openai`, and so does anything keyed by provider name, such
   as prism-harness pricing.
+
+## Usage of a Chat Completions stream
+
+With `api_format` set to `chat_completions`, a stream reports its token usage
+only when the request asks for it with `stream_options`. At OpenAI's own address
+(`api.openai.com` and its regional addresses) Prism asks by itself, and the usage
+is on the `StepFinishEvent` of each step and on the `StreamEndEvent`.
+
+Some other servers refuse a request with this field, so Prism doesn't send it
+there. If yours supports it, switch it on:
+
+```php
+'my-vllm' => [
+    'driver' => 'openai-compatible',
+    'url' => env('MY_VLLM_URL'),
+    'stream_usage' => true,
+],
+```
+
+For the `openai` provider with a changed `OPENAI_URL`, set
+`OPENAI_STREAM_USAGE=true`.
+
+With usage switched on, the tool calls of a step run once the stream has ended:
+with `data: [DONE]`, when the server closes the connection, or when the
+connection breaks or stays silent for the read timeout after the calls are
+complete. In the last two cases the step reports the usage received so far, or
+none. If the [stream deadline](/core-concepts/streaming-output#stream-deadline)
+passes first, the calls don't run and the exception is thrown.
+
+To choose the options for one request, set `stream_options` yourself. It is sent
+as you give it, in place of Prism's own, at every address:
+
+```php
+$stream = Prism::text()
+    ->using('openai', 'gpt-5-mini')
+    ->withPrompt('Explain dependency injection')
+    ->withProviderOptions(['stream_options' => ['include_usage' => false]])
+    ->asStream();
+```
+
+An empty array leaves the field out.
 
 ## Chat Completions refusals
 
@@ -544,7 +588,7 @@ Add `promptTokens`, `cacheReadInputTokens` and `cacheWriteInputTokens` together 
 
 OpenAI offers built-in provider tools that can be used alongside your custom tools. These tools are executed by OpenAI's infrastructure and provide specialized capabilities. For more information about the difference between custom tools and provider tools, see [Tools & Function Calling](/core-concepts/tools-function-calling#provider-tools).
 
-When a reply ends with a call to a tool that OpenAI runs itself (`web_search_call`, `file_search_call`, `code_interpreter_call`, `image_generation_call` or `mcp_call`), its finish reason is `Stop`. A call that your application has to run, such as `computer_call`, gives `ToolCalls`, and Prism ends there: it only goes on by itself after a function call.
+When a reply ends with a call to a tool that OpenAI runs itself (`web_search_call`, `file_search_call`, `code_interpreter_call`, `image_generation_call` or `mcp_call`), its finish reason is `Stop`. A call that your application has to run, such as `computer_call`, gives `ToolCalls`, and Prism ends there: it only goes on by itself after a function call. This also holds when a tool that OpenAI runs comes after that call. With a message after it, the finish reason is `Stop`. Read the call from the step's `raw` response or, for a text request, its `providerToolCalls`, and in a stream from the `ProviderToolEvent`.
 
 ### Code Interpreter
 

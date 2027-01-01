@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prism\Prism\Providers\Replicate\ValueObjects;
 
+use Prism\Prism\Support\BodyError;
+
 readonly class ReplicatePrediction
 {
     /**
@@ -32,7 +34,7 @@ readonly class ReplicatePrediction
             status: $data['status'],
             input: $data['input'] ?? [],
             output: $data['output'] ?? null,
-            error: $data['error'] ?? null,
+            error: is_string($data['error'] ?? null) && trim($data['error']) !== '' ? $data['error'] : BodyError::messageOfReply($data),
             logs: $data['logs'] ?? null,
             urls: $data['urls'] ?? [],
             metrics: $data['metrics'] ?? [],
@@ -49,8 +51,20 @@ readonly class ReplicatePrediction
         return $this->status === 'succeeded';
     }
 
+    /** Why the run failed, in words. */
+    public function failure(): string
+    {
+        return BodyError::text($this->error) ?? ($this->status === 'canceled' ? 'the run was canceled' : 'Unknown error');
+    }
+
     public function isFailed(): bool
     {
-        return in_array($this->status, ['failed', 'canceled']);
+        return in_array($this->status, ['failed', 'canceled']) || $this->contradictsItself();
+    }
+
+    /** Whether the run says that it succeeded and holds an error all the same. */
+    public function contradictsItself(): bool
+    {
+        return $this->status === 'succeeded' && BodyError::holds($this->error);
     }
 }

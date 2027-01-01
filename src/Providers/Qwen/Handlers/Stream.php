@@ -95,13 +95,28 @@ class Stream
         $stepFinishReason = null;
         $endedAs = null;
         $failed = false;
-        $lateUsage = null;
+        $usage = null;
+        $callsToRun = false;
         $thinkingOpen = false;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
-            $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($response->getBody()));
+            $callsComplete = ! $failed && ToolCallPieces::endWith($stepFinishReason, $toolCalls);
+            $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($this->streamBody($response->getBody(), $callsComplete)), $callsComplete);
 
             if ($data === null) {
+                if ($this->streamBrokeOff) {
+                    break;
+                }
+
+                continue;
+            }
+
+            // The last one counts: it stands for the whole reply, also where a
+            // server sends the count so far with every chunk.
+            $usage = $this->extractUsage($data) ?? $usage;
+
+            // The calls are complete: of what comes after them, only usage counts.
+            if ($callsToRun) {
                 continue;
             }
 
@@ -127,8 +142,6 @@ class Stream
 
             // An error ends the reply: of what comes after it, only usage counts.
             if ($failed) {
-                $lateUsage = $this->extractUsage($data) ?? $lateUsage;
-
                 continue;
             }
 
@@ -136,7 +149,6 @@ class Stream
                 yield $error;
 
                 $failed = true;
-                $lateUsage = $this->extractUsage($data) ?? $lateUsage;
 
                 continue;
             }
@@ -154,7 +166,7 @@ class Stream
             }
 
             if ($this->hasToolCalls($data)) {
-                $toolCalls = $this->extractToolCalls($data, $toolCalls);
+                $toolCalls = $this->readWithFailureUsage(fn (): array => $this->extractToolCalls($data, $toolCalls));
 
                 if ($rawFinishReason === 'tool_calls') {
                     if ($this->state->hasTextStarted() && $text !== '') {
@@ -175,9 +187,7 @@ class Stream
                         );
                     }
 
-                    yield from $this->handleToolCalls($request, $text, $toolCalls, $depth);
-
-                    return;
+                    $callsToRun = true;
                 }
 
                 continue;
@@ -262,12 +272,11 @@ class Stream
                 }
 
                 $this->state->withFinishReason($finishReason);
-
-                $usage = $this->extractUsage($data);
-                if ($usage instanceof Usage) {
-                    $this->state->addUsage($usage);
-                }
             }
+        }
+
+        if ($usage instanceof Usage) {
+            $this->state->addUsage($usage);
         }
 
         // Only a reply the server finished is acted on.
@@ -279,10 +288,6 @@ class Stream
 
         if ($failed) {
             yield from $this->completeFailedBlocks($this->state, $thinkingOpen);
-
-            if ($lateUsage instanceof Usage) {
-                $this->state->addUsage($lateUsage);
-            }
 
             $this->state->withFinishReason(FinishReason::Error);
         } elseif ($stepFinishReason instanceof FinishReason) {

@@ -6,6 +6,7 @@ namespace Prism\Prism\Support;
 
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Streaming\ToolCallPieces;
 
 /**
  * A call of the model that does not run is said, never left out of a reply
@@ -38,6 +39,44 @@ class LostToolCall
             is_string($reason) && preg_match('/\A[A-Za-z_]{1,64}\z/', $reason) === 1 => "ended as \"{$reason}\"",
             default => 'ended for an unknown reason',
         }.', so none of its calls ran';
+    }
+
+    /**
+     * Whether calls stand in the message, or in a piece of it, that Prism does
+     * not read: under `tool_calls` in another form, or in the older field.
+     */
+    public static function isUnread(mixed $message): bool
+    {
+        $calls = data_get($message, 'tool_calls');
+        if (! ToolCallPieces::holdsCall($calls) && ! in_array($calls, [null, '', []], true)) {
+            return true;
+        }
+
+        return ! in_array(data_get($message, 'function_call'), [null, '', []], true);
+    }
+
+    /** What to tell the caller when a reply ended with tool calls and only unread ones stand in it. */
+    public static function unreadText(FinishReason $finishReason, bool $hasToolCalls, bool $unread): ?string
+    {
+        return $finishReason === FinishReason::ToolCalls && ! $hasToolCalls && $unread
+            ? 'the reply ended with tool calls that cannot be read, so none of them ran'
+            : null;
+    }
+
+    /**
+     * For a Chat Completions reply that is not streamed.
+     *
+     * @param  mixed  $message  the message of the reply
+     *
+     * @throws PrismException
+     */
+    public static function refuseUnread(string $provider, FinishReason $finishReason, mixed $message): void
+    {
+        $text = self::unreadText($finishReason, ToolCallPieces::holdsCall(data_get($message, 'tool_calls')), self::isUnread($message));
+
+        if ($text !== null) {
+            throw new PrismException("{$provider}: {$text}.");
+        }
     }
 
     /**

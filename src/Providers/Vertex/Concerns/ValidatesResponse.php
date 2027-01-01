@@ -6,6 +6,7 @@ namespace Prism\Prism\Providers\Vertex\Concerns;
 
 use Illuminate\Http\Client\Response;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Support\BodyError;
 
 trait ValidatesResponse
 {
@@ -13,14 +14,8 @@ trait ValidatesResponse
     {
         $data = $response->json();
 
-        if (! $data || data_get($data, 'error')) {
-            throw PrismException::providerResponseError(vsprintf(
-                'Vertex Error: [%s] %s',
-                [
-                    data_get($data, 'error.code', 'unknown'),
-                    data_get($data, 'error.message', 'unknown'),
-                ]
-            ));
+        if (! $data || BodyError::endsReply($data)) {
+            throw PrismException::providerResponseError('Vertex Error: '.BodyError::line($data, 'code'));
         }
     }
 }

@@ -30,6 +30,7 @@ use Prism\Prism\Streaming\StreamDeadline;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
 use Prism\Prism\Support\ProviderKey;
+use Prism\Prism\Support\RequestPath;
 use Prism\Prism\Support\TraceArguments;
 use Prism\Prism\Text\Request as TextRequest;
 use Prism\Prism\Text\Response as TextResponse;
@@ -212,7 +213,7 @@ class Azure extends Provider
         }
 
         // Use deployment name from config, or model name as fallback
-        $deployment = $this->deploymentName ?: $model;
+        $deployment = RequestPath::name($this->deploymentName ?: $model, 'deployment name');
 
         // If URL already contains 'deployments', append the deployment
         if (str_contains($this->url, '/openai/deployments')) {

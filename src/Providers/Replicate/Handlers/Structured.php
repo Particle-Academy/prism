@@ -56,6 +56,12 @@ class Structured
             $this->maxWaitTime
         );
 
+        if ($completedPrediction->isFailed()) {
+            throw new PrismException(
+                "Replicate prediction failed: {$completedPrediction->failure()}"
+            );
+        }
+
         // Extract and parse JSON output
         $text = $this->extractTextFromOutput($completedPrediction->output ?? []);
         $structured = $this->parseStructuredOutput($text, $request);

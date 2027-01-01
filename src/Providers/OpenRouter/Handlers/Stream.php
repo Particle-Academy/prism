@@ -36,6 +36,7 @@ use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\ToolCallId;
 use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\Support\FinishReasonText;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
@@ -102,8 +103,11 @@ class Stream
             }
 
             $usageSnapshot = $this->extractUsage($data) ?? $usageSnapshot;
-
-            if ($stepFinishReason instanceof FinishReason) {
+            // The reply has ended: of what comes after it, only usage and an error count.
+            if ($stepFinishReason === FinishReason::Error) {
+                continue;
+            }
+            if ($stepFinishReason instanceof FinishReason && ! $this->hasError($data)) {
                 continue;
             }
 
@@ -192,7 +196,7 @@ class Stream
             }
 
             if ($this->hasToolCalls($data)) {
-                $toolCalls = $this->extractToolCalls($data, $toolCalls);
+                $toolCalls = $this->readWithFailureUsage(fn (): array => $this->extractToolCalls($data, $toolCalls));
             }
 
             $rawFinishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
@@ -378,7 +382,7 @@ class Stream
      */
     protected function hasError(array $data): bool
     {
-        return is_array($data['error'] ?? null);
+        return BodyError::in($data);
     }
 
     /**
@@ -389,8 +393,8 @@ class Stream
         return new ErrorEvent(
             id: EventID::generate(),
             timestamp: time(),
-            errorType: (string) data_get($data, 'error.code', 'unknown_error'),
-            message: (string) data_get($data, 'error.message', 'No error message provided'),
+            errorType: BodyError::label(data_get($data, 'error.code'), 'unknown_error'),
+            message: BodyError::message($data, 'No error message provided') ?? 'No error message provided',
             recoverable: false,
             failureUsage: $this->streamFailureUsage(),
         );
@@ -498,7 +502,7 @@ class Stream
             $this->state->withFinishReason(FinishReason::ToolCalls)->markStepFinished();
             $this->state->takeStepUsage();
             yield new StepFinishEvent(id: EventID::generate(), timestamp: time(), usage: $stepUsage,
-                additionalContent: ['openrouter_billing' => $this->state->stepBilling()], finishReason: FinishReason::ToolCalls);
+                additionalContent: [...$this->buildAdditionalContent(), 'openrouter_billing' => $this->state->stepBilling()], finishReason: FinishReason::ToolCalls);
             yield $this->emitStreamEndEvent();
 
             return;
@@ -516,7 +520,7 @@ class Stream
             id: EventID::generate(),
             timestamp: time(),
             usage: $stepUsage,
-            additionalContent: ['openrouter_billing' => $this->state->stepBilling()],
+            additionalContent: [...$this->buildAdditionalContent(), 'openrouter_billing' => $this->state->stepBilling()],
             finishReason: FinishReason::ToolCalls,
         );
 

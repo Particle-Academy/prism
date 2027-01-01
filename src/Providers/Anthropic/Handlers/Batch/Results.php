@@ -8,6 +8,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Prism\Prism\Batch\BatchResultItem;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\Anthropic\Concerns\MapsBatchResults;
+use Prism\Prism\Support\RequestPath;
 
 /**
  * @see https://platform.claude.com/docs/en/api/beta/messages/batches/results
@@ -28,9 +29,9 @@ class Results
     /**
      * @return BatchResultItem[]
      */
-    public function handle(string $batchId): array
+    public function handle(#[\SensitiveParameter] string $batchId): array
     {
-        $response = $this->client->withOptions(['stream' => true])->get("messages/batches/{$batchId}/results");
+        $response = $this->client->withOptions(['stream' => true])->get('messages/batches/'.RequestPath::segment($batchId, 'batch id').'/results');
 
         if ($response->failed()) {
             throw PrismException::providerResponseError(vsprintf(

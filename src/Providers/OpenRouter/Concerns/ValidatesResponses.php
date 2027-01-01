@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prism\Prism\Providers\OpenRouter\Concerns;
 
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Support\BodyError;
 
 trait ValidatesResponses
 {
@@ -19,7 +20,7 @@ trait ValidatesResponses
             throw PrismException::providerResponseError('OpenRouter Error: Empty response');
         }
 
-        if (data_get($data, 'error')) {
+        if (BodyError::endsReply($data)) {
             $this->handleOpenRouterError($data);
         }
     }
@@ -30,9 +31,9 @@ trait ValidatesResponses
     protected function handleOpenRouterError(array $data): void
     {
         $errorData = data_get($data, 'error', []);
-        $errorData = is_array($errorData) ? $errorData : [];
+        $errorData = is_array($errorData) ? $errorData : ['message' => $errorData];
 
-        $code = data_get($errorData, 'code', 'unknown');
+        $code = data_get($errorData, 'code');
         $metadata = data_get($errorData, 'metadata', []);
         $details = $this->extractErrorDetails($errorData);
         $message = $details['message'];
@@ -40,10 +41,10 @@ trait ValidatesResponses
 
         if ($code === 403 && isset($metadata['reasons'])) {
             throw PrismException::providerResponseError(sprintf(
-                'OpenRouter Moderation Error%s: %s. Flagged input: %s',
+                'OpenRouter Moderation Error%s: %s. Reasons: %s',
                 $providerLabel,
                 $message,
-                data_get($metadata, 'flagged_input', 'N/A')
+                BodyError::text($metadata['reasons']) ?? 'not given'
             ));
         }
 
@@ -57,7 +58,7 @@ trait ValidatesResponses
 
         throw PrismException::providerResponseError(sprintf(
             'OpenRouter Error [%s]: %s',
-            $code,
+            BodyError::label($code),
             $message
         ));
     }

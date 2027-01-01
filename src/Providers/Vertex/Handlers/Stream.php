@@ -36,6 +36,8 @@ use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Streaming\Events\ToolCallEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
+use Prism\Prism\Streaming\ToolCallPieces;
+use Prism\Prism\Support\RequestPath;
 use Prism\Prism\Support\ToolCallIds;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Messages\AssistantMessage;
@@ -97,12 +99,29 @@ class Stream
         $stepFinishReason = null;
         $reasonText = null;
         $failed = false;
+        $usage = null;
+        $callsToRun = false;
         $thinkingOpen = false;
 
         while (! (yield from $this->readStreamValue(fn (): bool => $response->getBody()->eof()))) {
-            $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($response->getBody()));
+            $callsComplete = ! $failed && ToolCallPieces::endWith($stepFinishReason, $this->state->toolCalls());
+            $data = yield from $this->readStreamValue(fn (): ?array => $this->parseNextDataLine($this->streamBody($response->getBody(), $callsComplete)), $callsComplete);
 
             if ($data === null) {
+                if ($this->streamBrokeOff) {
+                    break;
+                }
+
+                continue;
+            }
+
+            // The last one counts: every chunk holds the count so far.
+            if (isset($data['usageMetadata'])) {
+                $usage = $this->extractUsage($data);
+            }
+
+            // The calls are complete: of what comes after them, only usage counts.
+            if ($callsToRun) {
                 continue;
             }
 
@@ -129,10 +148,6 @@ class Stream
 
             // An error ends the reply: of what comes after it, only usage counts.
             if ($failed) {
-                if (isset($data['usageMetadata'])) {
-                    $this->state->withUsage($this->extractUsage($data));
-                }
-
                 continue;
             }
 
@@ -141,14 +156,10 @@ class Stream
 
                 $failed = true;
 
-                if (isset($data['usageMetadata'])) {
-                    $this->state->withUsage($this->extractUsage($data));
-                }
-
                 continue;
             }
 
-            $this->state->withUsage($this->extractUsage($data));
+            $usage ??= $this->extractUsage($data);
 
             if (is_string($reason = data_get($data, 'candidates.0.finishReason') ?? data_get($data, 'promptFeedback.blockReason')) && $reason !== '') {
                 $stepFinishReason = $this->mapFinishReason($data);
@@ -175,9 +186,7 @@ class Stream
                 }
 
                 if ($this->mapFinishReason($data) === FinishReason::ToolCalls) {
-                    yield from $this->handleToolCalls($request, $depth, $data);
-
-                    return;
+                    $callsToRun = true;
                 }
 
                 continue;
@@ -265,6 +274,10 @@ class Stream
             }
         }
 
+        if ($usage instanceof Usage) {
+            $this->state->addUsage($usage);
+        }
+
         if (! $failed && $stepFinishReason instanceof FinishReason) {
             $this->refuseLostCall('Vertex', $reasonText, $stepFinishReason, $this->state->hasToolCalls());
         }
@@ -294,7 +307,7 @@ class Stream
         yield new StepFinishEvent(
             id: EventID::generate(),
             timestamp: time(),
-            usage: $this->state->usage(),
+            usage: $this->state->takeStepUsage(),
             // Says that the calls already reported were not run.
             finishReason: $failed || $this->state->hasToolCalls() ? $this->state->finishReason() : null,
         );
@@ -410,7 +423,7 @@ class Stream
             yield new StepFinishEvent(
                 id: EventID::generate(),
                 timestamp: time(),
-                usage: $this->state->usage(),
+                usage: $this->state->takeStepUsage(),
             );
 
             $request->addMessage(new AssistantMessage($this->state->currentText(), $mappedToolCalls));
@@ -419,21 +432,10 @@ class Stream
 
             $depth++;
             if ($depth < $request->maxSteps()) {
-                $previousUsage = $this->state->usage();
                 $this->state->reset();
                 $this->currentThoughtSignature = null;
                 $nextResponse = $this->sendRequest($request);
                 yield from $this->processStream($nextResponse, $request, $depth);
-
-                if ($previousUsage instanceof Usage && $this->state->usage() instanceof Usage) {
-                    $this->state->withUsage(new Usage(
-                        promptTokens: $previousUsage->promptTokens + $this->state->usage()->promptTokens,
-                        completionTokens: $previousUsage->completionTokens + $this->state->usage()->completionTokens,
-                        cacheWriteInputTokens: ($previousUsage->cacheWriteInputTokens ?? 0) + ($this->state->usage()->cacheWriteInputTokens ?? 0),
-                        cacheReadInputTokens: ($previousUsage->cacheReadInputTokens ?? 0) + ($this->state->usage()->cacheReadInputTokens ?? 0),
-                        thoughtTokens: ($previousUsage->thoughtTokens ?? 0) + ($this->state->usage()->thoughtTokens ?? 0)
-                    ));
-                }
             } else {
                 yield $this->emitStreamEndEvent();
             }
@@ -452,7 +454,7 @@ class Stream
         }
 
         return new ToolCall(
-            id: empty($toolCallData['id']) ? EventID::generate('vx') : $toolCallData['id'],
+            id: in_array($toolCallData['id'] ?? null, [null, ''], true) ? EventID::generate('vx') : $toolCallData['id'],
             name: ToolCallIds::receivedName(data_get($toolCallData, 'name')),
             arguments: $arguments,
             reasoningId: data_get($toolCallData, 'reasoningId')
@@ -559,7 +561,7 @@ class Stream
         $response = $this->client
             ->withOptions(['stream' => true])
             ->post(
-                "{$this->model}:streamGenerateContent?alt=sse",
+                RequestPath::name($this->model, 'model name').':streamGenerateContent?alt=sse',
                 Arr::whereNotNull([
                     ...(new MessageMap($messages, $request->systemPrompts()))(),
                     'cachedContent' => $cachedContentName,

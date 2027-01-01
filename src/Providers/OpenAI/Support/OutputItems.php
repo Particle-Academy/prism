@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\OpenAI\Support;
 use Illuminate\Support\Arr;
 use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Providers\OpenAI\Maps\FinishReasonMap;
 use Prism\Prism\ValueObjects\ToolCall;
 
 class OutputItems
@@ -57,18 +58,7 @@ class OutputItems
      */
     public static function text(array $output): string
     {
-        $messages = self::messages($output);
-
-        if ($messages === []) {
-            return self::unlabelledText($output);
-        }
-
-        $finalAnswers = array_filter($messages, self::isFinalAnswer(...));
-
-        return implode('', array_map(
-            self::messageText(...),
-            $finalAnswers === [] ? $messages : $finalAnswers
-        ));
+        return self::joinTextParts(self::textParts($output));
     }
 
     /**
@@ -79,15 +69,32 @@ class OutputItems
      */
     public static function finalMessageText(array $output): string
     {
+        return self::joinTextParts(self::textParts($output, finalMessageOnly: true));
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $output
+     * @return iterable<array<string, mixed>>
+     */
+    public static function textParts(array $output, bool $finalMessageOnly = false): iterable
+    {
         $messages = self::messages($output);
 
         if ($messages === []) {
-            return self::unlabelledText($output);
+            $lastItem = Arr::last($output);
+            $messages = is_array($lastItem) ? [$lastItem] : [];
         }
 
-        $finalAnswer = Arr::last($messages, self::isFinalAnswer(...)) ?? Arr::last($messages);
+        $finalAnswers = array_filter($messages, self::isFinalAnswer(...));
+        $selected = $finalAnswers === [] ? $messages : $finalAnswers;
 
-        return is_array($finalAnswer) ? self::messageText($finalAnswer) : '';
+        foreach ($finalMessageOnly ? array_slice($selected, -1) : $selected as $message) {
+            foreach (self::contentParts($message) as $part) {
+                if (($part['type'] ?? null) === 'output_text') {
+                    yield $part;
+                }
+            }
+        }
     }
 
     /**
@@ -125,6 +132,44 @@ class OutputItems
     {
         foreach ($output as $item) {
             if (is_array($item) && ($item['type'] ?? null) === 'function_call') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the output ends with a tool that OpenAI ran itself and a call
+     * before it waits for the application. A message after the call is the
+     * answer, and a result in the output answers the call.
+     *
+     * @param  array<array-key, mixed>  $output
+     */
+    public static function hostedToolFollowsOpenCall(array $output): bool
+    {
+        $items = array_reverse(array_values(array_filter($output, is_array(...))));
+
+        if ($items === [] || ($items[0]['type'] ?? null) === 'message' || ! self::isOfType($items[0], FinishReason::Stop)) {
+            return false;
+        }
+
+        $answered = [];
+
+        foreach ($items as $item) {
+            $type = $item['type'] ?? null;
+
+            if ($type === 'message') {
+                return false;
+            }
+
+            if (is_string($type) && str_ends_with($type, '_output')) {
+                $answered[] = $item['call_id'] ?? null;
+            } elseif (
+                ($item['status'] ?? 'completed') === 'completed'
+                && ($type === 'mcp_approval_request' || self::isOfType($item, FinishReason::ToolCalls))
+                && ! in_array($item['call_id'] ?? null, $answered, true)
+            ) {
                 return true;
             }
         }
@@ -260,7 +305,7 @@ class OutputItems
     {
         $items = self::replayable($output);
 
-        if ($finishReason !== FinishReason::ToolCalls) {
+        if ($finishReason !== FinishReason::ToolCalls || ! self::hasFunctionCall($items)) {
             $items = self::withoutUnansweredCalls($items);
         }
 
@@ -305,6 +350,15 @@ class OutputItems
     }
 
     /**
+     * @param  array<string, mixed>  $item
+     * @param  FinishReason  $end  what a completed reply ends with when this is its last item
+     */
+    protected static function isOfType(array $item, FinishReason $end): bool
+    {
+        return is_string($item['type'] ?? null) && FinishReasonMap::map('completed', $item['type']) === $end;
+    }
+
+    /**
      * @param  array<array-key, mixed>  $output
      * @return array<int, array<string, mixed>>
      */
@@ -317,19 +371,6 @@ class OutputItems
     }
 
     /**
-     * Without any message item, fall back to the text content of the last
-     * output item (an item type Prism does not know yet).
-     *
-     * @param  array<array-key, mixed>  $output
-     */
-    protected static function unlabelledText(array $output): string
-    {
-        $lastItem = Arr::last($output);
-
-        return is_array($lastItem) ? self::messageText($lastItem) : '';
-    }
-
-    /**
      * @param  array<string, mixed>  $message
      */
     protected static function isFinalAnswer(array $message): bool
@@ -338,16 +379,14 @@ class OutputItems
     }
 
     /**
-     * @param  array<string, mixed>  $message
+     * @param  iterable<array<string, mixed>>  $parts
      */
-    protected static function messageText(array $message): string
+    protected static function joinTextParts(iterable $parts): string
     {
         $text = '';
 
-        foreach (self::contentParts($message) as $part) {
-            if (($part['type'] ?? null) === 'output_text') {
-                $text .= (string) ($part['text'] ?? '');
-            }
+        foreach ($parts as $part) {
+            $text .= (string) ($part['text'] ?? '');
         }
 
         return $text;

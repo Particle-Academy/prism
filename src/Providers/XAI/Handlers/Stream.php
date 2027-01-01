@@ -194,7 +194,7 @@ class Stream
             }
 
             if ($this->hasToolCalls($data)) {
-                $toolCalls = $this->extractToolCalls($data, $toolCalls);
+                $toolCalls = $this->readWithFailureUsage(fn (): array => $this->extractToolCalls($data, $toolCalls));
             }
 
             $rawFinishReason = FinishReasonText::of(data_get($data, 'choices.0.finish_reason'));
@@ -506,6 +506,7 @@ class Stream
                     'model' => $request->model(),
                     'messages' => (new MessageMap($request->messages(), $request->systemPrompts()))(),
                     'stream' => true,
+                    'stream_options' => ['include_usage' => true],
                     'max_tokens' => $request->maxTokens() ?? 2048,
                 ], Arr::whereNotNull([
                     'temperature' => $request->temperature(),

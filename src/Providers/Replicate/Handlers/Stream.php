@@ -25,6 +25,7 @@ use Prism\Prism\Streaming\Events\TextDeltaEvent;
 use Prism\Prism\Streaming\Events\TextStartEvent;
 use Prism\Prism\Streaming\StreamFailureUsageTracker;
 use Prism\Prism\Streaming\StreamState;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Usage;
 use Psr\Http\Message\StreamInterface;
@@ -126,7 +127,7 @@ class Stream
      *
      * @return Generator<StreamEvent>
      */
-    protected function processSSEStream(string $streamUrl, string $predictionId): Generator
+    protected function processSSEStream(string $streamUrl, #[\SensitiveParameter] string $predictionId): Generator
     {
         $this->streamFailureTracker ??= new StreamFailureUsageTracker('replicate', 0);
 
@@ -162,6 +163,7 @@ class Stream
 
         $textStarted = false;
         $finalStatus = 'succeeded';
+        $doneError = null;
         $metrics = [];
         $currentEvent = null;
 
@@ -219,6 +221,7 @@ class Stream
                             $doneData = json_decode($data, true, flags: JSON_THROW_ON_ERROR);
                             $finalStatus = $doneData['status'] ?? 'succeeded';
                             $metrics = $doneData['metrics'] ?? [];
+                            $doneError = $this->state->currentText() === '' ? BodyError::messageOfReply($doneData) : BodyError::message($doneData);
                             $this->streamFailureTracker->record($doneData);
                         } catch (Throwable) {
                             // Empty done event
@@ -229,7 +232,7 @@ class Stream
                         // Error event (data is JSON)
                         try {
                             $errorData = json_decode($data, true, flags: JSON_THROW_ON_ERROR);
-                            $errorMessage = $errorData['detail'] ?? $data;
+                            $errorMessage = BodyError::text($errorData['detail'] ?? null) ?? $data;
                             $this->streamFailureTracker->record($errorData);
                         } catch (Throwable) {
                             $errorMessage = $data;
@@ -245,6 +248,10 @@ class Stream
             throw $legacy ? $this->withoutTransportFailure($exception) : $exception;
         } finally {
             $stream->close();
+        }
+
+        if ($doneError !== null && FinishReasonMap::map($finalStatus) !== FinishReason::Error) {
+            throw (new PrismException("Replicate prediction failed: {$doneError}"))->withStreamFailureUsage($this->streamFailureUsage());
         }
 
         if (FinishReasonMap::map($finalStatus) === FinishReason::Error) {
@@ -324,6 +331,10 @@ class Stream
             );
         }
 
+        if (BodyError::holds($prediction->error) && FinishReasonMap::map($prediction->status) !== FinishReason::Error) {
+            throw (new PrismException('Replicate prediction failed: '.BodyError::text($prediction->error)))->withStreamFailureUsage($this->streamFailureUsage());
+        }
+
         $output = $prediction->output ?? [];
 
         if (! is_array($output)) {
@@ -370,7 +381,7 @@ class Stream
         );
     }
 
-    protected function getPrediction(PendingRequest $client, string $predictionId): ReplicatePrediction
+    protected function getPrediction(PendingRequest $client, #[\SensitiveParameter] string $predictionId): ReplicatePrediction
     {
         $prediction = $this->getPredictionWithoutStreamUsage($client, $predictionId);
         $this->streamFailureTracker?->record(['metrics' => $prediction->metrics]);

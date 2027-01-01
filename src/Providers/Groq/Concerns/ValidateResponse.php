@@ -6,6 +6,7 @@ namespace Prism\Prism\Providers\Groq\Concerns;
 
 use Illuminate\Http\Client\Response;
 use Prism\Prism\Exceptions\PrismException;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\ValueObjects\ProviderRateLimit;
 
 trait ValidateResponse
@@ -14,14 +15,8 @@ trait ValidateResponse
     {
         $data = $response->json();
 
-        if (! $data || data_get($data, 'error')) {
-            throw PrismException::providerResponseError(vsprintf(
-                'Groq Error:  [%s] %s',
-                [
-                    data_get($data, 'error.type', 'unknown'),
-                    data_get($data, 'error.message', 'unknown'),
-                ]
-            ));
+        if (! $data || BodyError::endsReply($data)) {
+            throw PrismException::providerResponseError('Groq Error:  '.BodyError::line($data));
         }
     }
 

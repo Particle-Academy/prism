@@ -16,6 +16,7 @@ use Prism\Prism\Providers\Gemini\Concerns\ValidatesResponse;
 use Prism\Prism\Providers\Gemini\Maps\AudioVideoMapper;
 use Prism\Prism\Providers\Gemini\Maps\DocumentMapper;
 use Prism\Prism\Providers\Gemini\Maps\ImageMapper;
+use Prism\Prism\Support\RequestPath;
 use Prism\Prism\ValueObjects\Embedding;
 use Prism\Prism\ValueObjects\EmbeddingsUsage;
 use Prism\Prism\ValueObjects\Media\Audio;
@@ -102,7 +103,7 @@ class Embeddings
 
         /** @var Response $response */
         $response = $this->client->post(
-            "{$request->model()}:embedContent",
+            RequestPath::name($request->model(), 'model name').':embedContent',
             Arr::whereNotNull([
                 'model' => $this->formatModel($request->model()),
                 'content' => $this->mapContent($request->contents()[0]),
@@ -119,6 +120,8 @@ class Embeddings
     {
         $providerOptions = $request->providerOptions();
         $model = $request->model();
+        // First, so nothing is read for the content when there is no such address.
+        $path = RequestPath::name($model, 'model name').':batchEmbedContents';
 
         $requests = array_map(
             fn (Content $content): array => Arr::whereNotNull([
@@ -133,7 +136,7 @@ class Embeddings
 
         /** @var Response $response */
         $response = $this->client->post(
-            "{$model}:batchEmbedContents",
+            $path,
             ['requests' => $requests],
         );
 

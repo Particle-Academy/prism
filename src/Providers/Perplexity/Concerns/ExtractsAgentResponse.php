@@ -7,6 +7,7 @@ namespace Prism\Prism\Providers\Perplexity\Concerns;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismRunException;
 use Prism\Prism\Providers\Perplexity\ResponseDiagnostics;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\Support\FinishReasonText;
 
 /**
@@ -61,6 +62,28 @@ trait ExtractsAgentResponse
             runData: $data,
             runUsage: is_array($data['usage'] ?? null) ? $this->extractUsage($data) : null,
             requestId: $requestId,
+        );
+    }
+
+    /**
+     * A body without a run can hold an error too, and so can a run that says
+     * it completed. Neither is a good answer.
+     *
+     * @param  array<string, mixed>  $data
+     *
+     * @throws PrismException
+     */
+    protected function assertNoBodyError(#[\SensitiveParameter] array $data, ?string $requestId = null): void
+    {
+        if (! BodyError::endsReply($data)) {
+            return;
+        }
+
+        throw PrismException::providerRequestErrorWithDetails(
+            provider: 'Perplexity',
+            statusCode: 200,
+            errorType: null,
+            errorMessage: ResponseDiagnostics::message($data, ResponseDiagnostics::requestId($data, $requestId)),
         );
     }
 

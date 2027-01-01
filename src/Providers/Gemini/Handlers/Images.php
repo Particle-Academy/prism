@@ -12,6 +12,7 @@ use Prism\Prism\Images\ResponseBuilder;
 use Prism\Prism\Providers\Gemini\Concerns\MapsUsage;
 use Prism\Prism\Providers\Gemini\Concerns\ValidatesResponse;
 use Prism\Prism\Providers\Gemini\Maps\ImageRequestMap;
+use Prism\Prism\Support\RequestPath;
 use Prism\Prism\ValueObjects\GeneratedImage;
 use Prism\Prism\ValueObjects\Meta;
 
@@ -46,7 +47,7 @@ class Images
 
     protected function sendRequest(Request $request): ClientResponse
     {
-        $endpoint = $request->model();
+        $endpoint = RequestPath::name($request->model(), 'model name');
         $endpoint .= (str_contains($request->model(), 'gemini') ? ':generateContent' : ':predict');
 
         /** @var ClientResponse $response */

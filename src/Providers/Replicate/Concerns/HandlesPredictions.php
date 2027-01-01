@@ -8,6 +8,8 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\Replicate\ValueObjects\ReplicatePrediction;
+use Prism\Prism\Support\BodyError;
+use Prism\Prism\Support\RequestPath;
 
 trait HandlesPredictions
 {
@@ -19,6 +21,7 @@ trait HandlesPredictions
      * @param  int  $waitTimeout  Timeout in seconds for sync mode (max 60)
      *
      * @throws RequestException
+     * @throws PrismException
      */
     protected function createPrediction(
         PendingRequest $client,
@@ -41,7 +44,14 @@ trait HandlesPredictions
             throw new RequestException($response);
         }
 
-        return ReplicatePrediction::fromArray($response->json());
+        $data = $response->json();
+        $error = isset($data['id']) ? null : BodyError::messageOfReply($data);
+
+        if ($error !== null) {
+            throw new PrismException("Replicate prediction failed: {$error}");
+        }
+
+        return ReplicatePrediction::fromArray($data);
     }
 
     /**
@@ -49,9 +59,9 @@ trait HandlesPredictions
      *
      * @throws RequestException
      */
-    protected function getPrediction(PendingRequest $client, string $predictionId): ReplicatePrediction
+    protected function getPrediction(PendingRequest $client, #[\SensitiveParameter] string $predictionId): ReplicatePrediction
     {
-        $response = $client->get("/predictions/{$predictionId}");
+        $response = $client->get('/predictions/'.RequestPath::segment($predictionId, 'prediction id'));
 
         if ($response->failed()) {
             throw new RequestException($response);
@@ -67,7 +77,7 @@ trait HandlesPredictions
      */
     protected function waitForPrediction(
         PendingRequest $client,
-        string $predictionId,
+        #[\SensitiveParameter] string $predictionId,
         int $pollingInterval = 1000,
         int $maxWaitTime = 60
     ): ReplicatePrediction {
@@ -97,9 +107,9 @@ trait HandlesPredictions
      *
      * @throws RequestException
      */
-    protected function cancelPrediction(PendingRequest $client, string $predictionId): ReplicatePrediction
+    protected function cancelPrediction(PendingRequest $client, #[\SensitiveParameter] string $predictionId): ReplicatePrediction
     {
-        $response = $client->post("/predictions/{$predictionId}/cancel");
+        $response = $client->post('/predictions/'.RequestPath::segment($predictionId, 'prediction id').'/cancel');
 
         if ($response->failed()) {
             throw new RequestException($response);

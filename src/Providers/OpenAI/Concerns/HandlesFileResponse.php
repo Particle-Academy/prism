@@ -6,6 +6,7 @@ namespace Prism\Prism\Providers\OpenAI\Concerns;
 
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Files\FileData;
+use Prism\Prism\Support\BodyError;
 
 trait HandlesFileResponse
 {
@@ -14,17 +15,8 @@ trait HandlesFileResponse
      */
     protected function handleResponseErrors(?array $data): void
     {
-        if ($data && data_get($data, 'error')) {
-            $message = data_get($data, 'error.message');
-            $message = is_array($message) ? implode(', ', $message) : $message;
-
-            throw PrismException::providerResponseError(vsprintf(
-                'OpenAI Error: [%s] %s',
-                [
-                    data_get($data, 'error.type', 'unknown'),
-                    $message,
-                ]
-            ));
+        if (BodyError::endsReply($data, 'id')) {
+            throw PrismException::providerResponseError('OpenAI Error: '.BodyError::line($data));
         }
     }
 

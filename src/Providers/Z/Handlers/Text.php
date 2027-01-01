@@ -12,6 +12,7 @@ use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\Z\Concerns\MapsFinishReason;
 use Prism\Prism\Providers\Z\Concerns\MapsUsage;
+use Prism\Prism\Providers\Z\Concerns\ValidatesResponses;
 use Prism\Prism\Providers\Z\Maps\MessageMap;
 use Prism\Prism\Providers\Z\Maps\ToolChoiceMap;
 use Prism\Prism\Providers\Z\Maps\ToolMap;
@@ -33,6 +34,7 @@ class Text
     use CallsTools;
     use MapsFinishReason;
     use MapsUsage;
+    use ValidatesResponses;
 
     protected ResponseBuilder $responseBuilder;
 
@@ -51,6 +53,9 @@ class Text
         $response = $this->sendRequest($request);
 
         $data = $response->json();
+        $data = is_array($data) ? $data : [];
+
+        $this->validateResponse($data);
 
         $finishReason = $this->mapFinishReason($data);
 
@@ -89,6 +94,7 @@ class Text
             toolApprovalRequests: $approvalRequests,
         ));
         $request->addMessage(new ToolResultMessage($toolResults));
+        $request->resetToolChoice();
 
         if (! $hasPendingToolCalls && $this->shouldContinue($request)) {
             return $this->handle($request);

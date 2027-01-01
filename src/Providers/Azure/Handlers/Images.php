@@ -11,6 +11,7 @@ use Prism\Prism\Images\Response;
 use Prism\Prism\Images\ResponseBuilder;
 use Prism\Prism\Providers\Azure\Azure;
 use Prism\Prism\Providers\Azure\Maps\ImageRequestMap;
+use Prism\Prism\Support\BodyError;
 use Prism\Prism\ValueObjects\GeneratedImage;
 use Prism\Prism\ValueObjects\Meta;
 use Prism\Prism\ValueObjects\Usage;
@@ -31,14 +32,8 @@ class Images
 
         $data = $response->json();
 
-        if (! $data || data_get($data, 'error')) {
-            throw PrismException::providerResponseError(vsprintf(
-                'Azure Image Error: [%s] %s',
-                [
-                    data_get($data, 'error.code', 'unknown'),
-                    data_get($data, 'error.message', 'unknown'),
-                ]
-            ));
+        if (! $data || BodyError::endsReply($data)) {
+            throw PrismException::providerResponseError('Azure Image Error: '.BodyError::line($data, 'code'));
         }
 
         $images = $this->extractImages($data);
