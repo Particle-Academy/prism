@@ -187,3 +187,24 @@ it('reads nothing after the finish reason of a call when no usage was asked for'
     expect($ran)->toBe(1)
         ->and(collect($events)->whereInstanceOf(StepFinishEvent::class)->first()->usage->completionTokens)->toBe(5);
 })->with(['tool_calls', 'stop']);
+
+it('reads only the usage after the finish reason of a call', function (string $finish): void {
+    ['events' => $events, 'ran' => $ran, 'bodies' => $bodies] = streamUsageRun([
+        [
+            streamUsageCall(),
+            streamUsageChunk(['finish_reason' => $finish]),
+            streamUsageChunk(['delta' => ['content' => 'LATE']]),
+            streamUsageChunk(['delta' => ['tool_calls' => [['index' => 1, 'id' => 'call_2', 'type' => 'function', 'function' => ['name' => 'pay', 'arguments' => '{"to":"Eve"}']]]]]),
+            streamUsageChunk(['finish_reason' => 'content_filter']),
+            streamUsageChunk(null, streamUsageOf(11, 3)),
+        ],
+        [streamUsageChunk(['delta' => ['content' => 'Hi'], 'finish_reason' => 'stop']), streamUsageChunk(null, streamUsageOf(5, 2))],
+    ]);
+
+    expect($ran)->toBe(1)
+        ->and($bodies)->toHaveCount(2)
+        ->and($bodies[1])->toContain('PAID Bob')->not->toContain('LATE')
+        ->and($bodies[1])->not->toContain('call_2')
+        ->and(json_encode($events))->not->toContain('LATE')
+        ->and([streamUsageEnd($events)->usage->promptTokens, streamUsageEnd($events)->usage->completionTokens])->toBe([16, 5]);
+})->with(['tool_calls', 'stop']);
